@@ -2,7 +2,7 @@
 export type TimestampScope = { batchId: string; tenantId: string; companyId: string; entityCode: string }
 export type TimestampDocument = { id: string; companyId: string; createdAt: string | null; modifiedAt: string | null; raw: Record<string, unknown> }
 export type TimestampMode = 'initialize' | 'incremental' | 'reconcile'
-export type TimestampQuery = { mode: 'full' | 'created' | 'modified'; from?: string; to?: string; after: {time: string | null; id: string} | null; limit: number; pageNo?:number; pagination?:'ordinary' }
+export type TimestampQuery = { mode: 'full' | 'created' | 'modified'; from?: string; to?: string; after: {time: string | null; id: string} | null; limit: number; pageNo?:number; pagination?:'ordinary'; verifiedTotal?:number; skippedOversizedIds?:string[]; replay?:{ checkpoint:string|null; metadata:Record<string,unknown> } }
 export type TimestampPage = { scope: TimestampScope; rows: TimestampDocument[]; complete: boolean }
 export interface TimestampSource {
   assertReady(scope: TimestampScope): void
@@ -13,6 +13,8 @@ export interface TimestampSource {
 export interface TimestampSession {
   checkpoint(): Promise<string | null>
   lastFullCapture?(): Promise<string | null>
+  replayComplete?(mode:TimestampMode, checkpoint:string|null): Promise<Record<string,unknown>|null>
+  deferredPurchaseIds?(): Promise<string[]>
   start(mode: TimestampMode, lower: string | null, upper: string | null): Promise<string>
   stage(runId: string, rows: TimestampDocument[], query: TimestampQuery): Promise<void>
   ids(): Promise<string[]>

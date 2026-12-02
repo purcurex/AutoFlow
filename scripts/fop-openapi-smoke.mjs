@@ -42,7 +42,7 @@ export function assertFopQueriesEnabled(config) {
   if (config.FOP_QUERIES_PAUSED?.trim().toLowerCase() === 'true') throw new Error('fop_queries_paused: FOP 测试环境访问已暂停')
 }
 
-export async function getToken(config, fetcher = fetch) {
+export async function getToken(config, fetcher = fetch, onIssued) {
   assertFopQueriesEnabled(config)
   fetcher = budgetedFetch(config, fetcher)
   const base = baseUrl(config)
@@ -53,7 +53,7 @@ export async function getToken(config, fetcher = fetch) {
     client_secret: required(config, 'FOP_OPENAPI_CLIENT_SECRET'),
     username: required(config, 'FOP_OPENAPI_USERNAME'),
     accountId: required(config, 'FOP_OPENAPI_ACCOUNT_ID'),
-    language: 'zh_CN', nonce: randomUUID(), timestamp: new Date().toISOString(),
+    language: 'zh_CN', nonce: randomUUID(), timestamp: new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 19).replace('T', ' '),
   }
   const { response, json } = await request(fetcher, `${base}/kapi/oauth2/getToken`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'x-acgw-identity': config.FOP_OPENAPI_IDENTITY }, body: JSON.stringify(body),
@@ -62,6 +62,7 @@ export async function getToken(config, fetcher = fetch) {
     throw new Error(`Token acquisition failed: HTTP ${response.status}, code ${safeCode(json?.errorCode) ?? 'unknown'}`)
   }
   // One token per CLI invocation, reused for its query; never returned in reports or written to disk.
+  onIssued?.(json.data.expires_in)
   return json.data.access_token
 }
 

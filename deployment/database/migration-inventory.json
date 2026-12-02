@@ -1,7 +1,7 @@
 {
-  "asOf": "2026-11-25T15:27:55.010Z",
+  "asOf": "2026-12-02T07:02:52.338Z",
   "initialization": "Run compiled migrations, do not import schema-reference.sql as initialization.",
-  "count": 79,
+  "count": 80,
   "migrations": [
     {
       "timestamp": "1784700000000",
@@ -318,6 +318,10 @@
     {
       "timestamp": "1795650000000",
       "name": "FopApiBudgets1795650000000"
+    },
+    {
+      "timestamp": "1795651000000",
+      "name": "FopOpenApiTokenCache1795651000000"
     }
   ],
   "sourceHashes": {
@@ -399,14 +403,15 @@
     "1795062000000-RetireLegacyBusinessRecords.ts": "ce76580617ff7e43b7b09d81d5845c48d0b2f3c7c67fa3a1da925ce445d14c56",
     "1795063000000-CollectedStockConsumptions.ts": "383e2c88ab947ad88707f2f8be132360bb172244ff63d5a1e45a4e3fa639e1fe",
     "1795560000000-AutomaticRelations.ts": "7164a10b1567140264169b3f1e591abc70166e91b0efe288484d78c7d99c0a00",
-    "1795650000000-FopApiBudgets.ts": "22037bf4d9e98356dede9dd76ba3290c4444e8368d6aed7f07adb3f6c5775681"
+    "1795650000000-FopApiBudgets.ts": "22037bf4d9e98356dede9dd76ba3290c4444e8368d6aed7f07adb3f6c5775681",
+    "1795651000000-FopOpenApiTokenCache.ts": "e84ceff1cca90e3c6a4d2ca8c9201bbcc60a76de1aa051d62bc988301a6e90a1"
   },
   "verification": {
     "emptyDatabase": true,
     "rerunExecuted": 0,
-    "tables": 111,
-    "indexes": 414,
-    "constraints": 685,
+    "tables": 112,
+    "indexes": 415,
+    "constraints": 686,
     "seedUsersBeforeBootstrap": 0,
     "bootstrapVerified": true,
     "invalidIndexes": 0,
@@ -453,6 +458,7 @@
     "hz_fop_inbound_bills",
     "hz_fop_inventory_balances",
     "hz_fop_inventory_line_details",
+    "hz_fop_openapi_tokens",
     "hz_fop_order_flags",
     "hz_fop_order_line_details",
     "hz_fop_order_packages",

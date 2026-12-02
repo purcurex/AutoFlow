@@ -28,31 +28,231 @@ const canonical=(v:any):string=>v&&typeof v==='object'?(Array.isArray(v)?'['+v.m
 const quantity=(v:unknown):number|null=>{try{if(v===null||v===undefined||v==='')return null;const d=new Decimal(String(v)),n=d.toNumber();return d.isFinite()&&d.gte(0)&&n<=Number.MAX_SAFE_INTEGER&&new Decimal(String(n)).eq(d)?n:null}catch{return null}}
 const time=(v:any)=>v instanceof Date?v.toISOString():String(v)
 
+export type PublicationProgress = (event: {phase:string; processed:number; total:number; elapsedMs?:number; mergeMs?:number; publishMs?:number; commitMs?:number})=>void
+
+/** Retain the normal INSERT defaults and update only the columns supplied by each row shape. */
+async function batchUpsert(q:QueryRunner,table:string,keys:string[],rows:Row[],progress?:PublicationProgress){
+ const groups=new Map<string,Row[]>()
+ for(const row of rows){
+  const shape=Object.keys(row).sort().join(',')
+  const group=groups.get(shape)
+  if(group)group.push(row);else groups.set(shape,[row])
+ }
+ let processed=0
+ for(const [shape,group] of groups){
+  const columns=shape.split(','),quoted=columns.map(k=>'"'+k+'"')
+  for(let start=0;start<group.length;start+=100){
+   const values:unknown[]=[]
+   const tuples=group.slice(start,start+100).map(row=>'('+columns.map(k=>{
+    const value=row[k]
+    values.push(typeof value==='object'&&value!==null&&!(value instanceof Date)?json(value):value)
+    return '$'+values.length
+   }).join(',')+')')
+   await q.query(`INSERT INTO ${table}(${quoted.join(',')}) VALUES ${tuples.join(',')} ON CONFLICT(${keys.join(',')}) DO UPDATE SET ${columns.filter(k=>!keys.includes(k)).map(k=>'"'+k+'"=excluded."'+k+'"').join(',')}`,values)
+   const previous=processed
+   processed+=tuples.length
+   if(processed===rows.length||Math.floor(processed/1000)>Math.floor(previous/1000))progress?.({phase:table,processed,total:rows.length})
+  }
+ }
+}
+const publishedColumns=(row:Row)=>Object.fromEntries(Object.entries(row).filter(([k])=>k!=='is_exception'&&!k.startsWith('exception_')))
+
+function projectionTask(task:Row,companyId:string,previous?:Row):{raw:Row}|{reason:string}{
+ if(task.removed)return {reason:'timestamp_projection_deletion_requires_verified_rebuild'}
+ const kind=kinds[task.entity_code]
+ let raw:Row
+ try{raw=normalizeTimestampProjectionRaw(task.entity_code,task.current_raw,companyId,kind==='purchase'?previous:undefined)}catch(error){
+  return {reason:error instanceof Error&&/^timestamp_projection_[a-z_]+$/.test(error.message)?error.message:'timestamp_projection_source_shape_incomplete'}
+ }
+ if(kind==='fulfillment'){
+  try{assertOutboundFieldCoverage(raw,previous);assertInboundFieldCoverage(raw,previous)}catch(error){return {reason:(error as Error).message}}
+ }else if(kind!=='purchase'){
+  const field=kind==='allocation'?'hzkj_order_id':kind==='dispatch'?'hzkj_order_no':'hzkj_deliver_billno'
+  if(!Object.prototype.hasOwnProperty.call(task.current_raw,field))return {reason:'timestamp_projection_missing_'+field}
+ }
+ raw.timestampProjection={...raw.timestampProjection,capturedAt:time(task.captured_at),runId:task.run_id}
+ return {raw}
+}
+
+type BlockedProjection={entityCode:string;sourceId:string;reason:string}
+async function recordBlocked(q:QueryRunner,batchId:string,blocked:BlockedProjection[]){
+ for(let i=0;i<blocked.length;i+=200)
+  await q.query(`UPDATE hz_fop_timestamp_projection_tasks t SET reason=b.reason,updated_at=now()
+   FROM jsonb_to_recordset($2::jsonb) b("entityCode" text,"sourceId" text,reason text)
+   WHERE t.batch_id=$1 AND t.entity_code=b."entityCode" AND t.source_id=b."sourceId"
+     AND t.state='pending' AND t.reason IS DISTINCT FROM b.reason`,[batchId,json(blocked.slice(i,i+200))])
+}
+
+/** Locally invalid payloads cannot affect other orders until the source supplies a usable version. */
+async function blockedOnly(q:QueryRunner,scope:TimestampScope,tasks:Row[]){
+ const known=tasks.filter(t=>Object.prototype.hasOwnProperty.call(kinds,t.entity_code))
+ const orderIds=known.filter(t=>t.entity_code==='hzkj_orders'&&!t.removed).map(t=>t.source_id)
+ const purchaseIds=known.filter(t=>t.entity_code==='hzkj_purorderbill'&&!t.removed).map(t=>t.source_id)
+ const orderRows:Row[]=orderIds.length?await q.query('SELECT source_id,raw FROM hz_fop_collected_orders WHERE batch_id=$1 AND source_id=ANY($2::text[])',[scope.batchId,orderIds]):[]
+ const purchaseRows:Row[]=purchaseIds.length?await q.query("SELECT source_id,raw FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type='purchase' AND source_id=ANY($2::text[])",[scope.batchId,purchaseIds]):[]
+ const priorOrders=new Map(orderRows.map(r=>[r.source_id,r.raw])),priorPurchases=new Map(purchaseRows.map(r=>[r.source_id,r.raw]))
+ const blocked:BlockedProjection[]=[]
+ for(const task of known){
+  const prior=task.entity_code==='hzkj_orders'?priorOrders.get(task.source_id):priorPurchases.get(task.source_id)
+  const result=projectionTask(task,scope.companyId,prior)
+  if('raw' in result)return null
+  blocked.push({entityCode:task.entity_code,sourceId:task.source_id,reason:result.reason})
+ }
+ return blocked
+}
+
+async function readProjectionRows(q:QueryRunner,batchId:string,table:'hz_fop_collected_orders'|'hz_fop_collected_entities'|'hz_fop_collected_analytics_facts',consume:(row:Row)=>void){
+ // Use the current transaction snapshot and cap each driver result, including on legacy recovery.
+ await q.query(`DECLARE hz_projection_rows NO SCROLL CURSOR FOR SELECT * FROM ${table} WHERE batch_id=$1`,[batchId])
+ for(;;){
+  const page:Row[]=await q.query('FETCH FORWARD 200 FROM hz_projection_rows')
+  for(const row of page)consume(row)
+  if(page.length<200)break
+ }
+ await q.query('CLOSE hz_projection_rows')
+}
+
+function dispatchDisplay(raw:Row){
+ const track=(field:string,type:string)=>text(raw[field])?[{type,number:text(raw[field])}]:[]
+ return {id:raw.id,number:raw.billno,rawBillStatus:raw.billstatus??null,status:({A:'draft',B:'submitted',C:'approved'} as Row)[raw.billstatus]??'unknown',deliveryStatus:text(raw.hzkj_delivery_status),sourceFulfillmentStatus:raw.hzkj_fulfillment_status??null,rawInterceptStatus:raw.hzkj_ship_block_state??null,approvedAt:raw.auditdate??null,channelName:actualChannelChineseName(ref(raw,'hzkj_logistics_channel1','name')),channelCode:ref(raw,'hzkj_logistics_channel1','number'),carrierName:ref(raw,'hzkj_logistics_providers','name'),trackingNumbers:[...track('hzkj_logistics_orderno','full'),...track('hzkj_logistics_trackno','last_mile')]}
+}
+
+/** Reuse native projection rules against only this page's referenced parents. */
+export async function publishRelatedTimestampPage(q:QueryRunner,scope:TimestampScope,runId:string,ids:string[]){
+ const kind=kinds[scope.entityCode]
+ if(!ids.length||!['allocation','dispatch','purchase','delivery_notice'].includes(kind))return 0
+ const [batch]=await q.query('SELECT metadata FROM hz_fop_collected_batches WHERE id=$1',[scope.batchId])
+ if(batch?.metadata?.timestampOwnershipPending)return 0
+ const documents:Row[]=await q.query(`SELECT d.source_id,d.raw,d.captured_at,e.raw prior_raw,e.display prior_display,e.owner_employee_id prior_owner
+  FROM hz_fop_timestamp_documents d LEFT JOIN hz_fop_collected_entities e
+    ON e.batch_id=d.batch_id AND e.source_id=d.source_id AND e.entity_type=$5
+  WHERE d.batch_id=$1 AND d.entity_code=$2 AND d.last_run_id=$3 AND d.source_id=ANY($4::text[])`,
+  [scope.batchId,scope.entityCode,runId,ids,kind])
+ const normalized:Row[]=[]
+ for(const doc of documents){
+  try{
+   const raw=normalizeTimestampProjectionRaw(scope.entityCode,doc.raw,scope.companyId,doc.prior_raw)
+   raw.timestampProjection={...raw.timestampProjection,capturedAt:time(doc.captured_at),runId}
+   normalized.push({...doc,raw})
+  }catch{/* Full publication records the incomplete-payload diagnostic. */}
+ }
+ const dispatchNumbers=kind==='delivery_notice'?normalized.map(d=>d.raw.hzkj_deliver_billno).filter(Boolean):[]
+ const dispatches:Row[]=dispatchNumbers.length?await q.query(
+  "SELECT source_id,raw,display,owner_employee_id FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type='dispatch' AND raw->>'billno'=ANY($2::text[])",
+  [scope.batchId,dispatchNumbers]):[]
+ const dispatchByNumber=new Map<string,Row|null>()
+ for(const d of dispatches)dispatchByNumber.set(d.raw.billno,dispatchByNumber.has(d.raw.billno)?null:d)
+ const parentIds=(kind==='allocation'?normalized.map(d=>d.raw.hzkj_order_id):dispatches.map(d=>d.display?.sourceOrderId)).filter(Boolean)
+ const numbers=(kind==='dispatch'||kind==='allocation'?normalized.map(d=>d.raw.hzkj_order_no):
+  kind==='purchase'?normalized.flatMap(d=>d.raw.hzkj_billentry.map((line:Row)=>purchaseSalesReference(line).number)):[]).filter(Boolean)
+ const parents:Row[]=parentIds.length||numbers.length?await q.query(
+  `SELECT o.source_id,o.order_number,o.raw,o.display,o.owner_employee_id,o.customer_id,
+    EXISTS(SELECT 1 FROM hz_fop_timestamp_projection_tasks t WHERE t.batch_id=o.batch_id AND t.entity_code='hzkj_orders'
+      AND t.source_id=o.source_id AND t.state='pending' AND t.run_id::text IS DISTINCT FROM o.raw->'timestampProjection'->>'runId') AS pending_parent
+   FROM hz_fop_collected_orders o WHERE o.batch_id=$1 AND (o.source_id=ANY($2::text[]) OR o.order_number=ANY($3::text[]))`,
+  [scope.batchId,parentIds,numbers]):[]
+ const byId=new Map(parents.filter(p=>!p.pending_parent).map(p=>[p.source_id,p])),byNumber=new Map<string,Row|null>()
+ for(const p of parents)byNumber.set(p.order_number,byNumber.has(p.order_number)||p.pending_parent?null:p)
+ const rows:Row[]=[]
+ for(const doc of normalized){
+  const {raw}=doc
+  let display:Row,owner:string|null=null
+  if(kind==='purchase'){
+   if(doc.prior_raw?.versions)continue
+   const projected=projectPurchaseOrderRows(raw,n=>byNumber.get(n)?.raw,id=>byId.get(id)?.display)
+   display=scopedPurchaseGroup(purchaseGroupFacts(raw,projected.rows,projected.unresolved),null)
+   // Unverified or changed access scope stays on the atomic publication path.
+   if(display.association?.state!=='verified')continue
+   const access=(d:Row)=>[...new Set((d.rows??[]).map((r:Row)=>JSON.stringify([r.orderId,r.ownerEmployeeId])))].sort()
+   if(doc.prior_display&&json(access(doc.prior_display))!==json(access(display)))continue
+  }else if(kind==='delivery_notice'){
+   const dispatch=dispatchByNumber.get(raw.hzkj_deliver_billno)
+   const parent=dispatch?.display?.association?.state==='verified'?byId.get(dispatch.display.sourceOrderId):null
+   if(!dispatch||!parent?.owner_employee_id||dispatch.owner_employee_id!==parent.owner_employee_id)continue
+   owner=parent.owner_employee_id
+   display={id:raw.id,number:raw.billno,rawBillStatus:raw.billstatus??null,sourceDispatchId:dispatch.source_id,
+    sourceOrderId:parent.source_id,association:{state:'verified',basis:'unique_dispatch_number'}}
+  }else{
+   const parent=kind==='allocation'?byId.get(raw.hzkj_order_id):byNumber.get(raw.hzkj_order_no)
+   const customer=ref(raw,'hzkj_customer')
+   if(!parent?.owner_employee_id||kind==='allocation'&&raw.hzkj_order_no&&raw.hzkj_order_no!==parent.order_number||
+      kind==='dispatch'&&customer&&customer!==parent.customer_id)continue
+   try{display=kind==='allocation'?normalizeCollectedAllocation(raw,scope.companyId):dispatchDisplay(raw)}catch{continue}
+   owner=parent.owner_employee_id
+   display={...display,sourceOrderId:parent.source_id,association:{state:'verified',basis:'current_local_source_reference',consistentSnapshot:false}}
+  }
+  if(doc.prior_display&&(doc.prior_owner!==owner||doc.prior_display.sourceOrderId!==display.sourceOrderId||
+    doc.prior_display.sourceDispatchId!==display.sourceDispatchId||
+    doc.prior_display.number!==display.number))continue
+  rows.push({batch_id:scope.batchId,entity_type:kind,source_id:doc.source_id,owner_employee_id:owner,
+   search_text:json(display).toLowerCase(),display,raw,captured_at:time(doc.captured_at)})
+ }
+ await batchUpsert(q,'hz_fop_collected_entities',['batch_id','entity_type','source_id'],rows)
+ return rows.length
+}
+
+/** Publish page-local order details while leaving dependent facts in the durable projection queue. */
+export async function publishFulfillmentPage(q:QueryRunner,scope:TimestampScope,runId:string,ids:string[]){
+ if(!ids.length)return 0
+ const documents:Row[]=await q.query(`SELECT d.source_id,d.raw,d.captured_at,o.raw AS prior_raw,o.display AS prior_display,
+   o.owner_employee_id,o.customer_id,o.order_number
+  FROM hz_fop_timestamp_documents d LEFT JOIN hz_fop_collected_orders o USING(batch_id,source_id)
+  WHERE d.batch_id=$1 AND d.entity_code=$2 AND d.last_run_id=$3 AND d.source_id=ANY($4::text[])`,
+  [scope.batchId,scope.entityCode,runId,ids])
+ const rows:Row[]=[]
+ for(const document of documents){
+  let raw:Row
+  try{
+   raw=normalizeTimestampProjectionRaw(scope.entityCode,document.raw,scope.companyId)
+   assertInboundFieldCoverage(raw,document.prior_raw??undefined)
+   assertOutboundFieldCoverage(raw,document.prior_raw??undefined)
+  }catch{continue} // The existing projection worker records diagnostics for incomplete source rows.
+  raw.timestampProjection={...raw.timestampProjection,capturedAt:time(document.captured_at),runId}
+  const prior=document.prior_raw?{...document,raw:document.prior_raw,display:document.prior_display}:undefined
+  const row=retainCapturedStoreName(normalizeCollectedOrder(raw,{companyId:scope.companyId}),prior)
+  // A change to the order's identity or access scope needs an atomic dependent-fact refresh.
+  if(prior&&(row.owner_employee_id!==document.owner_employee_id||row.customer_id!==document.customer_id||row.order_number!==document.order_number))continue
+  row.display.timestampProjection=raw.timestampProjection
+  row.display.dataQuality={...row.display.dataQuality,mode:'collected',syncMode:'timestamp',
+   reasons:['eventual_timestamp_capture','linked_workbench_facts_require_reprojection']}
+  rows.push({batch_id:scope.batchId,...publishedColumns(row)})
+ }
+ await batchUpsert(q,'hz_fop_collected_orders',['batch_id','source_id'],rows)
+ return rows.length
+}
+
 /** Per-record publication, not full-family import. All calls run inside the capture commit transaction. */
-export async function publishTimestampProjections(q:QueryRunner,scope:TimestampScope){
+export async function publishTimestampProjections(q:QueryRunner,scope:TimestampScope,progress?:PublicationProgress){
  const required=['hz_fop_collected_analytics_facts','hz_fop_collected_chains','hz_fop_source_documents','hz_fop_document_relations']
  for(const name of required){const [{present}]=await q.query('SELECT to_regclass($1) IS NOT NULL AS present',[name]);if(!present)return {available:false,applied:0,blocked:[{reason:'timestamp_projection_schema_missing',table:name}],rebuildChain:false}}
  const [batch]=await q.query('SELECT * FROM hz_fop_collected_batches WHERE id=$1 FOR UPDATE',[scope.batchId])
  const tasks:Row[]=await q.query("SELECT p.entity_code,p.source_id,p.run_id,p.removed,p.current_raw,d.captured_at FROM hz_fop_timestamp_projection_tasks p JOIN hz_fop_timestamp_documents d USING(batch_id,entity_code,source_id) WHERE p.batch_id=$1 AND p.state='pending' ORDER BY CASE p.entity_code WHEN 'hzkj_orders' THEN 0 WHEN 'hzkj_alloc_bill' THEN 1 WHEN 'hzkj_deliver_bill' THEN 2 ELSE 3 END,p.source_id",[scope.batchId])
  // Empty captures with no pending work do not scan/rebuild the entire collected graph.
  if(!tasks.length&&!batch.metadata?.timestampOwnershipPending)return {available:true,applied:0,blocked:[],rebuildChain:false,remaining:0,publishedEntities:[]}
- const orderRows:Row[]=await q.query('SELECT * FROM hz_fop_collected_orders WHERE batch_id=$1',[scope.batchId])
- const entityRows:Row[]=await q.query('SELECT * FROM hz_fop_collected_entities WHERE batch_id=$1',[scope.batchId])
- const analytics:Row[]=await q.query('SELECT * FROM hz_fop_collected_analytics_facts WHERE batch_id=$1',[scope.batchId])
- const orders=new Map<string,Row>(orderRows.map(r=>[r.source_id,r])),entities=new Map<string,Row>(entityRows.map(r=>[key(r.entity_type,r.source_id),r]))
- const touchedOrders=new Set<string>(),headerIds=new Set<string>(),touchedEntities=new Set<string>(),deletedDemand=new Set<string>(),accepted:Row[]=[],blocked:Row[]=[]
+ if(tasks.length<=200&&!batch.metadata?.timestampOwnershipPending){
+  const blocked=await blockedOnly(q,scope,tasks)
+  if(blocked){
+   await recordBlocked(q,scope.batchId,blocked)
+   return {available:true,applied:0,blocked,rebuildChain:false,remaining:tasks.length,publishedEntities:[]}
+  }
+ }
+ const orders=new Map<string,Row>(),entities=new Map<string,Row>(),analytics:Row[]=[]
+ await readProjectionRows(q,scope.batchId,'hz_fop_collected_orders',r=>orders.set(r.source_id,r))
+ await readProjectionRows(q,scope.batchId,'hz_fop_collected_entities',r=>entities.set(key(r.entity_type,r.source_id),r))
+ await readProjectionRows(q,scope.batchId,'hz_fop_collected_analytics_facts',r=>analytics.push(r))
+ const touchedOrders=new Set<string>(),headerIds=new Set<string>(),touchedEntities=new Set<string>(),deletedDemand=new Set<string>(),accepted:Row[]=[],blocked:BlockedProjection[]=[]
  const changedOrderNumbers=new Set<string>(),changedDispatchNumbers=new Set<string>()
  const rememberNumber=(set:Set<string>,number:unknown)=>{const n=text(number);if(n)set.add(n)}
- const block=async(task:Row,reason:string)=>{blocked.push({entityCode:task.entity_code,sourceId:task.source_id,reason});await q.query("UPDATE hz_fop_timestamp_projection_tasks SET reason=$4,updated_at=now() WHERE batch_id=$1 AND entity_code=$2 AND source_id=$3",[scope.batchId,task.entity_code,task.source_id,reason])}
- for(const task of tasks){
+ const block=(task:Row,reason:string)=>blocked.push({entityCode:task.entity_code,sourceId:task.source_id,reason})
+ for(const [index,task] of tasks.entries()){
+  if(index%1000===0)progress?.({phase:'normalize_projection',processed:index,total:tasks.length})
   const kind=kinds[task.entity_code]
   if(!kind)continue
-  if(task.removed){await block(task,'timestamp_projection_deletion_requires_verified_rebuild');continue}
-  let raw:Row
-  try{raw=normalizeTimestampProjectionRaw(task.entity_code,task.current_raw,scope.companyId,kind==='purchase'?entities.get(key(kind,task.source_id))?.raw:undefined)}catch(error){await block(task,error instanceof Error&&/^timestamp_projection_[a-z_]+$/.test(error.message)?error.message:'timestamp_projection_source_shape_incomplete');continue}
-  raw.timestampProjection={...raw.timestampProjection,capturedAt:time(task.captured_at),runId:task.run_id}
+  const previous=kind==='fulfillment'?orders.get(task.source_id)?.raw:entities.get(key(kind,task.source_id))?.raw
+  const prepared=projectionTask(task,scope.companyId,previous)
+  if('reason' in prepared){block(task,prepared.reason);continue}
+  const {raw}=prepared
   if(kind==='fulfillment'){
-   try{assertOutboundFieldCoverage(raw,orders.get(task.source_id)?.raw);assertInboundFieldCoverage(raw,orders.get(task.source_id)?.raw)}catch(error){await block(task,(error as Error).message);continue}
    rememberNumber(changedOrderNumbers,orders.get(task.source_id)?.order_number)
    rememberNumber(changedOrderNumbers,raw.billno)
    const row=retainCapturedStoreName(normalizeCollectedOrder(raw,{companyId:scope.companyId}),orders.get(task.source_id))
@@ -60,9 +260,6 @@ export async function publishTimestampProjections(q:QueryRunner,scope:TimestampS
    row.display.dataQuality={...row.display.dataQuality,mode:'collected',syncMode:'timestamp',reasons:['eventual_timestamp_capture','source_deletions_and_uncaptured_changes_unproven']}
    orders.set(task.source_id,{batch_id:scope.batchId,...row});touchedOrders.add(task.source_id);headerIds.add(task.source_id)
   }else{
-   // An omitted relationship field is not evidence that a previously known relationship was removed.
-   const relationship=kind==='allocation'?'hzkj_order_id':kind==='dispatch'?'hzkj_order_no':'hzkj_deliver_billno'
-   if(kind!=='purchase'&&!Object.prototype.hasOwnProperty.call(task.current_raw,relationship)){await block(task,'timestamp_projection_missing_'+relationship);continue}
    const k=key(kind,task.source_id),prior=entities.get(k)
    if(prior?.display?.sourceOrderId)touchedOrders.add(prior.display.sourceOrderId)
    if(kind==='purchase')for(const row of prior?.display?.rows??[])if(row.orderId)touchedOrders.add(row.orderId)
@@ -88,8 +285,7 @@ export async function publishTimestampProjections(q:QueryRunner,scope:TimestampS
   if(kind==='allocation'){
    try{display=normalizeCollectedAllocation(e.raw,scope.companyId)}catch{display={id:e.source_id,number:e.raw.billno,rawBillStatus:e.raw.billstatus??null,rawAllocationStatus:null,sourceOrderId:null}}
   }else{
-   const raw=e.raw,track=(field:string,type:string)=>text(raw[field])?[{type,number:text(raw[field])}]:[]
-   display={id:e.source_id,number:raw.billno,rawBillStatus:raw.billstatus??null,status:({A:'draft',B:'submitted',C:'approved'} as Row)[raw.billstatus]??'unknown',deliveryStatus:text(raw.hzkj_delivery_status),sourceFulfillmentStatus:raw.hzkj_fulfillment_status??null,rawInterceptStatus:raw.hzkj_ship_block_state??null,approvedAt:raw.auditdate??null,channelName:actualChannelChineseName(ref(raw,'hzkj_logistics_channel1','name')),channelCode:ref(raw,'hzkj_logistics_channel1','number'),carrierName:ref(raw,'hzkj_logistics_providers','name'),trackingNumbers:[...track('hzkj_logistics_orderno','full'),...track('hzkj_logistics_trackno','last_mile')]}
+   display=dispatchDisplay(e.raw)
   }
   e.display={...display,sourceOrderId:p?.source_id??null,association:{state:p?'verified':'unresolved',basis:'current_local_source_reference',consistentSnapshot:false}}
   e.owner_employee_id=p?.owner_employee_id??null;touchedEntities.add(k)
@@ -202,9 +398,14 @@ export async function publishTimestampProjections(q:QueryRunner,scope:TimestampS
   }
  }
  // Exception projection is owned by the database commit trigger, after all parent/entity facts are written.
- for(const id of touchedOrders){const row=orders.get(id);if(!row)continue;const columns=Object.keys(row).filter(k=>k!=='batch_id'&&k!=='is_exception'&&!k.startsWith('exception_')),quoted=columns.map(k=>'"'+k+'"');await q.query(`INSERT INTO hz_fop_collected_orders(batch_id,${quoted.join(',')}) VALUES($1,${columns.map((_,i)=>'$'+(i+2)).join(',')}) ON CONFLICT(batch_id,source_id) DO UPDATE SET ${quoted.filter(k=>k!=='"source_id"').map(k=>k+'=excluded.'+k).join(',')}`,[scope.batchId,...columns.map(k=>typeof row[k]==='object'&&row[k]!==null&&!(row[k] instanceof Date)?json(row[k]):row[k])])}
+ const changedOrders:Row[]=[]
+ for(const id of touchedOrders){const row=orders.get(id);if(row)changedOrders.push({...publishedColumns(row),batch_id:scope.batchId})}
+ await batchUpsert(q,'hz_fop_collected_orders',['batch_id','source_id'],changedOrders,progress)
  for(const id of deletedDemand)await q.query("DELETE FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type='purchase_demand' AND source_id=$2 AND raw->>'source'='native_parent_lines_and_linked_purchase_lines'",[scope.batchId,id])
- for(const k of touchedEntities){const e=entities.get(k)!;await q.query(`INSERT INTO hz_fop_collected_entities(batch_id,entity_type,source_id,owner_employee_id,search_text,display,raw,captured_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(batch_id,entity_type,source_id) DO UPDATE SET owner_employee_id=excluded.owner_employee_id,search_text=excluded.search_text,display=excluded.display,raw=excluded.raw,captured_at=excluded.captured_at`,[scope.batchId,e.entity_type,e.source_id,e.owner_employee_id,json(e.display).toLowerCase(),json(e.display),json(e.raw),e.captured_at])}
+ await batchUpsert(q,'hz_fop_collected_entities',['batch_id','entity_type','source_id'],[...touchedEntities].map(k=>{
+  const e=entities.get(k)!
+  return {batch_id:scope.batchId,entity_type:e.entity_type,source_id:e.source_id,owner_employee_id:e.owner_employee_id,search_text:json(e.display).toLowerCase(),display:e.display,raw:e.raw,captured_at:e.captured_at}
+ }),progress)
  // Parent revalidation can resolve or quarantine an RMA; keep capture diagnostics in the same transaction.
  if(batch.metadata?.entityCaptures?.rma&&[...touchedEntities].some(k=>entities.get(k)?.entity_type==='rma')){
   const rmas=[...entities.values()].filter(e=>e.entity_type==='rma')
@@ -213,23 +414,28 @@ export async function publishTimestampProjections(q:QueryRunner,scope:TimestampS
  // Do not replace analytics families. Only refresh changed facts and source-owner associations.
  const analysis=new Map(analytics.map(a=>[key(a.entity_type,a.source_id),a]))
  for(const task of accepted){const kind=kinds[task.entity_code];if(!['fulfillment','dispatch','purchase'].includes(kind))continue;const raw=kind==='fulfillment'?orders.get(task.source_id)!.raw:entities.get(key(kind,task.source_id))!.raw;analysis.set(key(kind,task.source_id),{batch_id:scope.batchId,...normalizeCollectedAnalyticsFact(kind as 'fulfillment'|'dispatch'|'purchase',raw,{companyId:scope.companyId,capturedAt:time(task.captured_at),scopeVerified:true})})}
+ const changedFacts:Row[]=[]
  for(const[k,a]of analysis){
   if(a.entity_type==='stock')continue
   const isChanged=acceptedKeys.has(k)
   if(!isChanged&&!hasAffected(a.facts?.association?.sourceOrderIds)&&!hasAffected([...(roots.get(k)??[])]))continue
   const ids=a.entity_type==='fulfillment'&&orders.has(a.source_id)?[a.source_id]:[...(roots.get(k)??[])],parents=ids.map(id=>orders.get(id)).filter(Boolean),owners=[...new Set(parents.map(p=>p!.owner_employee_id).filter(Boolean))],verified=(a.entity_type==='fulfillment'?canonical(a.raw)===canonical(orders.get(a.source_id)?.raw):completeOwnership(k,a.raw))&&parents.length>0&&parents.every(p=>p!.owner_employee_id)&&owners.length===1
   a.owner_employee_id=verified?owners[0]:null;a.facts={...a.facts,missingFields:verified?(a.facts.missingFields??[]).filter((f:string)=>f!=='verifiedOwnerEmployeeId'):[...new Set([...(a.facts.missingFields??[]),'verifiedOwnerEmployeeId'])],sourceOwnershipVerified:verified,effective:verified&&a.facts.businessEligible===true,association:{state:verified?'verified':'unresolved',basis:'current_local_source_document_graph',sourceOrderIds:ids,ownerEmployeeIds:owners}}
-  const columns=Object.keys(a).filter(k=>k!=='batch_id'&&k!=='is_exception'&&!k.startsWith('exception_')),quoted=columns.map(k=>'"'+k+'"')
-  await q.query(`INSERT INTO hz_fop_collected_analytics_facts(batch_id,${quoted.join(',')}) VALUES($1,${columns.map((_,i)=>'$'+(i+2)).join(',')}) ON CONFLICT(batch_id,entity_type,source_id) DO UPDATE SET ${quoted.filter(k=>!['"source_id"','"entity_type"'].includes(k)).map(k=>k+'=excluded.'+k).join(',')}`,[scope.batchId,...columns.map(k=>typeof a[k]==='object'&&a[k]!==null&&!(a[k] instanceof Date)?json(a[k]):a[k])])
+  changedFacts.push({...publishedColumns(a),batch_id:scope.batchId})
  }
+ await batchUpsert(q,'hz_fop_collected_analytics_facts',['batch_id','entity_type','source_id'],changedFacts,progress)
  // Keep unresolved raw references durable. Any later commit retries them even on an empty/unchanged page.
+ const applied:Record<string,string[]>={}
  for(const task of accepted){
   const kind=kinds[task.entity_code],entity=entities.get(key(kind,task.source_id))
   if(kind!=='fulfillment'&&entity?.display.association?.state!=='verified'){
-   await block(task,'timestamp_projection_relation_unresolved');continue
+   block(task,'timestamp_projection_relation_unresolved');continue
   }
-  await q.query("UPDATE hz_fop_timestamp_projection_tasks SET state='applied',reason=NULL,updated_at=now() WHERE batch_id=$1 AND entity_code=$2 AND source_id=$3",[scope.batchId,task.entity_code,task.source_id])
+  ;(applied[task.entity_code]??=[]).push(task.source_id)
  }
+ for(const [entity,ids] of Object.entries(applied))for(let i=0;i<ids.length;i+=1000)
+  await q.query("UPDATE hz_fop_timestamp_projection_tasks SET state='applied',reason=NULL,updated_at=now() WHERE batch_id=$1 AND entity_code=$2 AND source_id=ANY($3::text[])",[scope.batchId,entity,ids.slice(i,i+1000)])
+ await recordBlocked(q,scope.batchId,blocked)
  // An already-published dependency can become ambiguous after a parent rename/duplicate.
  // Requeue only applied tasks: never replace an incomplete incoming payload with old published raw.
  const entityCodes=new Map(Object.entries(kinds).map(([entity,kind])=>[kind,entity]))

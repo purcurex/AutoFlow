@@ -2,12 +2,44 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
-import { ENTITIES, runScheduledCycle, scheduledMode, scheduledNext, scheduledDue, scheduledEnabled, scheduledPreflight, scheduledPageQuery } from './workbench-scheduled-sync.mjs'
+import { ENTITIES, runScheduledCycle, scheduledMode, scheduledNext, scheduledDue, scheduledEnabled, scheduledPreflight, scheduledPageQuery, scheduledTokenCache } from './workbench-scheduled-sync.mjs'
 const require = createRequire(import.meta.url)
 require('ts-node').register({ project: resolve('backend/tsconfig.json'), transpileOnly: true })
 const { nextReplicaSync, dueReplicaSync } = require('../backend/src/modules/workbench-replica/replica-schedule')
 const now = () => new Date('2026-11-18T02:01:00Z')
 const config = { WORKBENCH_READ_MODE: 'local', FOP_QUERIES_PAUSED: 'false', WORKBENCH_COLLECTED_ENABLED: 'true', WORKBENCH_AUTOMATIC_CALLS_ENABLED: 'true', WORKBENCH_SYNC_ENABLED: 'true', WORKBENCH_TIMESTAMP_SYNC_ENABLED: 'true' }
+test('shares encrypted tokens across workers until expiry, and refreshes a rejected token once', async () => {
+  let clock = Date.parse('2026-11-29T02:00:00Z'), calls = 0, pending = Promise.resolve()
+  const table = new Map()
+  const db = { transaction(work) {
+    const result = pending.then(() => work({ async query(sql, [scope, value, expiry]) {
+      if (sql.startsWith('SELECT encrypted_token')) {
+        const cached = table.get(scope)
+        return cached?.expiry > value ? [cached] : []
+      }
+      if (sql.startsWith('INSERT')) table.set(scope, { encrypted_token: value, expiry })
+      return []
+    } }))
+    pending = result.catch(() => {})
+    return result
+  } }
+  const credentials = { ...config, ...Object.fromEntries(['IDENTITY', 'CLIENT_ID', 'CLIENT_SECRET', 'USERNAME', 'ACCOUNT_ID']
+    .map(name => ['FOP_OPENAPI_' + name, name])) }
+  const issue = async (_config, _fetcher, onIssued) => {
+    onIssued(7_199_985)
+    return `token-${++calls}`
+  }
+  const first = scheduledTokenCache(db, issue, () => clock)
+  const second = scheduledTokenCache(db, issue, () => clock)
+  assert.deepEqual(await Promise.all([first(credentials), second(credentials)]), ['token-1', 'token-1'])
+  assert.ok(!JSON.stringify([...table]).includes('token-1'))
+  clock += 105 * 60_000 - 1
+  assert.equal(await second(credentials), 'token-1')
+  clock++
+  assert.equal(await second(credentials), 'token-2')
+  assert.deepEqual(await Promise.all([first(credentials, undefined, 'token-2'), second(credentials, undefined, 'token-2')]), ['token-3', 'token-3'])
+  assert.equal(await first({ ...credentials, FOP_OPENAPI_USERNAME: 'other' }), 'token-4')
+})
 function fixture({ acquired = true, state, deploymentScope, checkpoint = { watermark: '2026-11-18T01:30:00Z', full_at: now().toISOString() }, prepareError, entityError } = {}) {
   const events = [], writes = []
   const query = async (sql, args) => {
@@ -15,7 +47,7 @@ function fixture({ acquired = true, state, deploymentScope, checkpoint = { water
     if (sql.includes('pg_try_advisory_lock')) return [{ acquired }]
     if (sql.startsWith('SELECT id,metadata')) return [{ id: 'batch', metadata: { timestampSchedule: state, deploymentScope } }]
     if (sql.startsWith('UPDATE')) { writes.push(JSON.parse(args[1])); return [[{ id: 'batch' }], 1] }
-    if (sql.startsWith('SELECT s.watermark')) return [checkpoint]
+    if (sql.startsWith('SELECT watermark')) return [checkpoint]
     return []
   }
   const options = { config, db: { createQueryRunner: () => ({ connect: async () => {}, query, release: async () => events.push('release') }) }, now, nextReplicaSync, dueReplicaSync,
@@ -28,10 +60,10 @@ test('flags require explicit permission; default preflight makes no FOP calls', 
   for (const key of Object.keys(config)) assert.equal(scheduledEnabled({ ...config, [key]: undefined }), false)
   assert.equal(scheduledPreflight({}).executable, false)
 })
-test('each entity independently chooses initialization, daily compensation or increment', () => {
+test('each entity independently chooses initialization or increment', () => {
   assert.equal(scheduledMode(null, null, now()), 'initialize')
-  assert.equal(scheduledMode('w', null, now()), 'reconcile')
-  assert.equal(scheduledMode('w', '2026-11-17T02:01:00Z', now()), 'reconcile')
+  assert.equal(scheduledMode('w', null, now()), 'incremental')
+  assert.equal(scheduledMode('w', '2026-11-17T02:01:00Z', now()), 'incremental')
   assert.equal(scheduledMode('w', now().toISOString(), now()), 'incremental')
 })
 test('missed slots coalesce; restart waits for durable next attempt; backoff bounded', () => {
@@ -41,9 +73,9 @@ test('missed slots coalesce; restart waits for durable next attempt; backoff bou
   assert.equal(scheduledNext(now(), 2, nextReplicaSync), '2026-11-18T03:01:00.000Z')
   assert.equal(scheduledNext(now(), 20, nextReplicaSync), '2026-11-18T04:01:00.000Z')
 })
-test('claim persists before auth; all four run once, sequentially; lock always releases', async () => {
+test('claim persists before auth; all five run once, sequentially; lock always releases', async () => {
   const f = fixture(), result = await runScheduledCycle(f.options)
-  assert.equal(result.status, 'succeeded'); assert.equal(result.entities.length, 4)
+  assert.equal(result.status, 'succeeded'); assert.equal(result.entities.length, 5)
   assert.ok(f.events.findIndex(e => e.startsWith('UPDATE')) < f.events.indexOf('authenticate'))
   assert.deepEqual(f.events.filter(e => ENTITIES.includes(e)), ENTITIES)
   assert.equal(f.writes[0].lastStatus, 'running'); assert.ok(Date.parse(f.writes[0].nextAttemptAt) > now().getTime())
@@ -135,7 +167,7 @@ test('entity backoff does not delay healthy entities and survives the next cycle
  assert.equal(first.entityRetry[ENTITIES[1]].nextAttemptAt,'2026-11-18T02:31:00.000Z')
  const later=fixture({state:first})
  const result=await runScheduledCycle({...later.options,now:()=>new Date('2026-11-18T02:30:00Z')})
- assert.deepEqual(later.events.filter(e=>ENTITIES.includes(e)),[ENTITIES[0],ENTITIES[2],ENTITIES[3]])
+ assert.deepEqual(later.events.filter(e=>ENTITIES.includes(e)),ENTITIES.filter((_,index)=>index!==1))
  assert.equal(result.entities[1].status,'backoff')
 })
 test('rate limit during authentication retains source cooldown despite provider error wrapping',async()=>{
@@ -165,4 +197,35 @@ test('catalogues and relation work run after entities under the same scheduler l
 test('supplemental entity failures remain visible and global auth failure prevents calls',async()=>{
  const f=fixture(),r=await runScheduledCycle({...f.options,runSupplemental:async()=>({catalogues:[{status:'failed'}]})});assert.equal(r.status,'failed');assert.equal(r.errorCode,'timestamp_catalogue_incomplete')
  const g=fixture({prepareError:'timestamp_source_unauthorized'});let called=false;await runScheduledCycle({...g.options,runSupplemental:async()=>{called=true}});assert.equal(called,false)
+})
+
+test('publishes the staged timestamp entities once before supplemental catalogues',async()=>{
+ const f=fixture()
+ const calls=[]
+ await runScheduledCycle({...f.options,
+  runEntity:async scope=>{calls.push(scope.entityCode);return {state:'projection_pending'}},
+  publish:async()=>{calls.push('publish');return {applied:1,remaining:0}},
+  runSupplemental:async()=>{calls.push('catalogues');return {catalogues:[]}},
+ })
+ assert.deepEqual(calls,[...ENTITIES,'publish','catalogues'])
+})
+
+test('retries a failed publication locally before starting another source cycle',async()=>{
+ const first=fixture()
+ const failed=await runScheduledCycle({...first.options,publish:async()=>{throw Error('timestamp_test_publication_failure')}})
+ assert.equal(failed.status,'failed')
+ assert.equal(failed.publicationPending,true)
+ const recovery=fixture({state:{...failed,nextAttemptAt:now().toISOString()}})
+ const resumed=await runScheduledCycle({...recovery.options,
+  publish:async()=>({applied:2,remaining:0}),
+  runSupplemental:async()=>assert.fail('local recovery should not call supplemental source interfaces'),
+ })
+ assert.equal(resumed.status,'succeeded')
+ assert.equal(resumed.publicationResumed,true)
+ assert.equal(resumed.publicationPending,false)
+ assert.equal(resumed.publication.applied,2)
+ assert.equal(resumed.upstreamCalled,false)
+ assert.equal(resumed.lastSuccessfulCycleAt,null)
+ assert.ok(!recovery.events.includes('authenticate'))
+ assert.ok(ENTITIES.every(entity=>!recovery.events.includes(entity)))
 })

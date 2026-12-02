@@ -3,12 +3,27 @@
   "status": "four-entity-ordinary-time-sync-scheduled",
   "consistency": "eventual-with-full-reconciliation",
   "preferred": true,
+  "manualFulfillmentCreationBootstrap": {
+    "cliFlag": "--initialize-by-creation",
+    "scope": "hzkj_orders initialize with numbered pages",
+    "request": "queryOrderList uses org_number and createtime <= fixed cutoff; the optional modifytime parameter is omitted",
+    "ordering": "source must keep page boundaries stable, preferably by immutable order id; the client accepts any creation-time order",
+    "watermark": "fixed creation cutoff after successful publication; subsequent modification sync uses its existing overlap",
+    "sourceLiveVerified": false
+  },
   "runtimeEnabled": true,
   "upstreamCalledForThisRevision": true,
   "localImplementation": {
     "engine": true,
     "durablePostgres": true,
     "transactionalWatermark": true,
+    "scheduledPublicationRecovery": {
+      "captureWatermark": "verified_source_window_persisted_for_capture_resume",
+      "publishedWatermark": "metadata.timestampSync[entityCode].publishedWatermark advances in the local publication transaction after that entity has no pending projection tasks",
+      "retry": "an interrupted scheduled publication is resumed from local projection tasks at the next eligible attempt before any new source calls",
+      "oversizedPurchaseDetail": "If a single purchase ID exceeds the 4 MiB detail response limit, record the ID under timestampDeferredPurchaseIds for that batch, retain any existing local copy and continue. The scheduler also accepts a comma-separated WORKBENCH_DEFERRED_PURCHASE_IDS list for known ID exclusions. Later captures skip detail requests for deferred IDs, record incomplete coverage and preserve the previous published watermark.",
+      "progress": ["fetchMs", "stageMs", "mergeMs", "publishMs", "commitMs", "projection_finished", "relations_finished", "publication_committed"]
+    },
     "manualCli": "npm run workbench:timestamp-sync",
     "automaticScheduler": true,
     "sourceLiveVerified": true,

@@ -2,7 +2,7 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/commo
 import { ConfigService } from '@nestjs/config'
 import { spawn, execFileSync, ChildProcess } from 'node:child_process'
 import { existsSync, realpathSync } from 'node:fs'
-import { resolve, relative, isAbsolute } from 'node:path'
+import { resolve, relative, isAbsolute, join } from 'node:path'
 
 /** Collected-mode worker owns the durable schedule; Nest owns only its process lifetime. */
 @Injectable()
@@ -26,7 +26,7 @@ export class TimestampSchedulerService implements OnModuleInit, OnModuleDestroy 
     const script = resolve(this.config.get<string>('WORKBENCH_TIMESTAMP_WORKER_PATH') || resolve(root, 'scripts/workbench-scheduled-sync.mjs'))
     try {
       const actualRoot = realpathSync(root), actualScript = realpathSync(script), rel = relative(actualRoot, actualScript)
-      if (isAbsolute(rel) || rel !== 'scripts/workbench-scheduled-sync.mjs') throw Error('worker_path_invalid')
+      if (isAbsolute(rel) || rel !== join('scripts', 'workbench-scheduled-sync.mjs')) throw Error('worker_path_invalid')
       if(this.config.get('NODE_ENV')==='production'){
         const report=JSON.parse(execFileSync(process.execPath,[actualScript],{cwd:actualRoot,env:process.env,timeout:15000,encoding:'utf8',stdio:['ignore','pipe','pipe']}))
         if(report.executable!==true)throw Error('timestamp_production_preflight_failed')

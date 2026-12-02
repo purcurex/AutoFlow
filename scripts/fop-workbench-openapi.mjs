@@ -12,6 +12,7 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const origin = 'https://hyperzone.test.kdgalaxy.com'
 const maxBytes = 4 * 1024 * 1024
 const routes = Object.freeze({
+  'bill-ids': '/kapi/v2/hzkj/ocbsoc/bill-ids/query',
   'fulfillment-ids': '/kapi/v2/hzkj/hzkj_ordercenter/fulfillment-orders/ids',
   'bill-relations': '/kapi/v2/hzkj/hzkj_ordercenter/openapi/bill-relations/query',
   'stock-relations': '/kapi/v2/hzkj/hzkj_ordercenter/openapi/bill-relations/stock/query',
@@ -38,6 +39,8 @@ const routes = Object.freeze({
   'purchase-refund-application': '/kapi/v2/hzkj/hzkj_einkauf/hzkj_purrefundapplybill/queryPurchaseRefundApplication',
   'freight-exception': '/kapi/v2/hzkj/hzkj_logistics/hzkj_freight_exception/queryFreightException',
 })
+const billIdDetailOperations = ['allocation','dispatch','purchase','rma','stock','purchase-requisition',
+  'delivery-notice','receipt-notice','inbound','outbound-list','receipt','payment','customer-registrations']
 export const modificationWindowOperations = Object.freeze(['allocation','dispatch','delivery-notice'])
 class QueryError extends Error {
   constructor(category) { super(category); this.category = category }
@@ -86,6 +89,17 @@ function page(value, fallback, max) {
 export function buildRequest(operation, options = {}) {
   if (typeof operation !== 'string' || !Object.hasOwn(routes, operation)) fail('invalid-operation')
   if (!object(options)) fail('invalid-request')
+  if(operation==='bill-ids'){
+    const allowed=['orgNumber','billType','startCreatetime','endCreatetime','startModifytime','endModifytime']
+    if(Object.keys(options).some(key=>!allowed.includes(key)))fail('invalid-request')
+    const query={orgNumber:exact(options.orgNumber),billType:oneOf(options.billType,['shipment','allocation','purchase','afterSale','stock','purchaseApply',
+      'deliveryNotice','receiptNotice','inbound','outbound','receipt','payment','receiptAdjustment','customer'])}
+    for(const [from,to] of [['startCreatetime','endCreatetime'],['startModifytime','endModifytime']]){
+      if(options[from]!==undefined&&options[to]!==undefined)[query[from],query[to]]=timeBounds(options[from],options[to])
+      else for(const key of [from,to])if(options[key]!==undefined)query[key]=sourceDateTime(options[key])
+    }
+    return {path:routes[operation],body:{query}}
+  }
   if (['fulfillment-ids','bill-relations','stock-relations','current-inventory'].includes(operation)) {
     const data = {}, allowed = []
     if (operation === 'fulfillment-ids') {
@@ -110,6 +124,7 @@ export function buildRequest(operation, options = {}) {
   }
   const data = {}
   const allowed = ['pageNo', 'pageSize']
+  const batchRma = operation === 'rma' && options.ids !== undefined
   if(operation==='customer-registrations'){
     allowed.push('orgNumber','orgId','orgName')
     data.org_number=exact(options.orgNumber);data.org_id=id(options.orgId)
@@ -131,6 +146,9 @@ export function buildRequest(operation, options = {}) {
     allowed.push('orgNumber');data.org_number=exact(options.orgNumber)
   } else if (operation === 'order-detail' || operation === 'outbound') {
     allowed.push('id'); data.id = id(options.id)
+  } else if (batchRma) {
+    allowed.push('orgNumber')
+    if(options.orgNumber!==undefined)exact(options.orgNumber)
   } else if (operation === 'rma') {
     allowed.push('customerId', 'shopId', 'salesType', 'startDate', 'endDate', 'orderNumber', 'orderStatus', 'reasonId','orgNumber')
     if(options.customerId===undefined&&options.orgNumber===undefined)fail('invalid-request')
@@ -152,7 +170,23 @@ export function buildRequest(operation, options = {}) {
     if (options.billno !== undefined) data.billno = exact(options.billno)
     if (options.id !== undefined) data.id = id(options.id)
   }
-  if(modificationWindowOperations.includes(operation)){
+  if(['allocation','purchase','stock','purchase-requisition','order-list','receipt','inbound','outbound-list','receipt-notice','payment','delivery-notice'].includes(operation)){
+    allowed.push('startTime','endTime')
+    if(options.startTime!==undefined&&options.endTime!==undefined)
+      [data.start_time,data.end_time]=timeBounds(options.startTime,options.endTime)
+    else for(const [option,field] of [['startTime','start_time'],['endTime','end_time']])
+      if(options[option]!==undefined)data[field]=sourceDateTime(options[option])
+  }
+  if(billIdDetailOperations.includes(operation)&&options.ids!==undefined){
+    allowed.push('ids')
+    if(options.id!==undefined||options.billno!==undefined||!Array.isArray(options.ids)||!options.ids.length||
+      options.ids.length>100||new Set(options.ids).size!==options.ids.length||
+      options.pageNo!==1||options.pageSize<options.ids.length)fail('invalid-request')
+    const ids=options.ids.map(id)
+    // The allocation endpoint accepts a scalar Long via a decimal string.
+    data.id=operation==='allocation'&&ids.length===1?ids[0]:ids
+  }
+  if(modificationWindowOperations.includes(operation)&&(options.ids===undefined||options.startModifytime!==undefined||options.endModifytime!==undefined)){
     allowed.push('startModifytime','endModifytime')
     if(options.startModifytime===undefined||options.endModifytime===undefined)fail('modification_window_required')
     ;[data.start_modifytime,data.end_modifytime]=timeBounds(options.startModifytime,options.endModifytime)
@@ -169,7 +203,7 @@ export function buildRequest(operation, options = {}) {
     allowed.push(key);if(options[key]!==undefined)data[field]=exact(options[key])
   }
   if (Object.keys(options).some(key => !allowed.includes(key))) fail('invalid-request')
-  return { path: routes[operation], body: { data, pageNo: page(options.pageNo, 1, 1000), pageSize: page(options.pageSize, 10, 100) } }
+  return { path: batchRma ? routes.rma + '-new' : routes[operation], body: { data, pageNo: page(options.pageNo, 1, 1000), pageSize: page(options.pageSize, 10, operation === 'order-list' && data.createtime && !data.id ? 200 : 100) } }
 }
 
 function confirmedOrigin(config) {
@@ -182,7 +216,7 @@ export function retryAfterMs(value) {
   const ms=/^\d+$/.test(value)?Number(value)*1000:/^[A-Za-z]{3}, /.test(value)?Date.parse(value)-Date.now():NaN
   return Number.isSafeInteger(ms)&&ms>=0?Math.ceil(ms):null
 }
-async function boundedResponse(fetcher, url, init) {
+async function boundedResponse(fetcher, url, init, responseLimit = maxBytes) {
   const controller = new AbortController()
   let reader, response, timer
   const cancel = () => {
@@ -195,7 +229,7 @@ async function boundedResponse(fetcher, url, init) {
     response = await fetcher(url, { ...init, redirect: 'error', signal: controller.signal })
     if (response.redirected || (response.status >= 300 && response.status < 400)) fail('redirect-error')
     const declared = response.headers.get('content-length')
-    if (declared && Number(declared) > maxBytes) fail('response-too-large')
+    if (declared && Number(declared) > responseLimit) fail('response-too-large')
     const retryAfter=retryAfterMs(response.headers.get('retry-after'))
     if (!response.body) return { ok: response.ok, status: response.status, raw: '', retryAfterMs:retryAfter }
     reader = response.body.getReader()
@@ -205,7 +239,7 @@ async function boundedResponse(fetcher, url, init) {
       const { done, value } = await reader.read()
       if (done) break
       size += value.byteLength
-      if (size > maxBytes) fail('response-too-large')
+      if (size > responseLimit) fail('response-too-large')
       chunks.push(value)
     }
     return { ok: response.ok, status: response.status, raw: Buffer.concat(chunks, size).toString('utf8'), retryAfterMs:retryAfter }
@@ -228,6 +262,12 @@ function validate(json, body, operation) {
   if(object(json)&&json.status!==true&&['401','612'].includes(String(json.errorCode)))return 'authentication-error'
   if (!object(json) || json.status !== true || !['0', 0].includes(json.errorCode)) return 'business-error'
   const data = json.data
+  if(operation==='bill-ids'){
+    if(!object(data)||data.orgNumber!==body.query.orgNumber||data.billType!==body.query.billType||
+      !Array.isArray(data.ids)||data.total!==String(data.ids.length))return 'invalid-response'
+    try{data.ids.forEach(id)}catch{return 'invalid-id'}
+    return data.ids.some((v,i)=>i>0&&BigInt(v)<=BigInt(data.ids[i-1]))?'invalid-response':null
+  }
   if(operation==='fulfillment-ids'){
     if(!object(data)||!Array.isArray(data.ids)||!/^\d+$/.test(String(data.total))||BigInt(data.total)!==BigInt(data.ids.length)||new Set(data.ids).size!==data.ids.length)return 'invalid-response'
     try{data.ids.forEach(id);id(data.organizationId)}catch{return 'invalid-id'}
@@ -243,7 +283,8 @@ function validate(json, body, operation) {
   return null
 }
 
-export async function runQuery(config, options = {}, fetcher = fetch) {
+export async function runQuery(config, options = {}, fetcher = fetch, responseLimit = maxBytes) {
+  if (!Number.isSafeInteger(responseLimit) || responseLimit < 1 || responseLimit > 32 * 1024 * 1024) fail('invalid-request')
   if (config.FOP_QUERIES_PAUSED?.trim().toLowerCase() === 'true') fail('fop_queries_paused')
   fetcher = budgetedFetch(config, fetcher)
   const base = confirmedOrigin(config)
@@ -275,7 +316,7 @@ export async function runQuery(config, options = {}, fetcher = fetch) {
     result = await boundedResponse(fetcher, `${base}${path}`, { method: 'POST', headers: {
       'Content-Type': 'application/json', Accept: 'application/json', [header]: token,
       'x-acgw-identity': config.FOP_OPENAPI_IDENTITY.trim(),
-    }, body: JSON.stringify(body) })
+    }, body: JSON.stringify(body) }, responseLimit)
   } catch (error) { return failure(error.category) }
   report.httpStatus = result.status
   if(result.status===429||result.status===503)report.retryAfterMs=result.retryAfterMs

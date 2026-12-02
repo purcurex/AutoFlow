@@ -1,5 +1,7 @@
 [
   "workbench-scheduled-sync.mjs",
+  "workbench-production-midnight.mjs",
+  "workbench-fulfillment-offline.mjs",
   "workbench-timestamp-sync.mjs",
   "workbench-sync-runtime.mjs",
   "fop-workbench-openapi.mjs",

@@ -29,6 +29,8 @@ export async function prepareTimestampPagedExecution(config,profile,{getConnecti
  const expected=timestampPagedIdentityConfig(config,profile)
  const connection=await getConnection();assertUnpaused()
  const identityBasis=timestampPagedConnectionBasis(connection,expected)
+ if(typeof connection.currentOrganization?.number==='string'&&/^[A-Za-z0-9_.-]{1,100}$/.test(connection.currentOrganization.number))
+  identityBasis.organizationNumber=connection.currentOrganization.number
  const token=await acquireToken(config);assertUnpaused()
  if(typeof token!=='string'||!token.trim()||/[\r\n]/.test(token))throw Error('timestamp_credentials_not_configured')
  // Memory only: runQuery's getToken returns this cached token on every numbered page.
@@ -39,6 +41,8 @@ export function timestampArguments(args){
  const out={execute:false,mode:'incremental'}
  for(let i=0;i<args.length;i++){
   if(args[i]==='--execute')out.execute=true
+  else if(args[i]==='--bill-ids')out.useBillIds=true
+  else if(args[i]==='--initialize-by-creation')out.initializeByCreation=true
   else if(args[i]==='--authorize-one-shot')out.authorizeOneShot=true
   else if(['--profile','--batch-id','--mode'].includes(args[i])&&args[i+1]&&!args[i+1].startsWith('--'))out[args[i++].slice(2)]=args[i]
   else throw Error('timestamp_invalid_arguments')
@@ -56,6 +60,7 @@ export function timestampExecutionConfig(config,options){
 }
 export function timestampPreflight(config,options,profile){
  const reasons=[]
+ if(options.initializeByCreation&&(options.mode!=='initialize'||profile?.version!==2||profile.entityCode!=='hzkj_orders'))reasons.push('timestamp_creation_requires_order_initialization')
  if(config.FOP_QUERIES_PAUSED?.trim().toLowerCase()==='true')reasons.push('fop_queries_paused')
  if(config.WORKBENCH_MOCK_ENABLED==='true')reasons.push('timestamp_mock_forbidden')
  if(!profile)reasons.push('timestamp_profile_required')
@@ -81,6 +86,7 @@ async function main(){
  const options=timestampArguments(process.argv.slice(2))
  let config=readSyncConfig()
  const profile=options.profile?JSON.parse(readFileSync(resolve(options.profile),'utf8')):null
+ if(profile&&options.useBillIds)profile.useBillIds=true
  config=timestampExecutionConfig(config,options)
  const report=timestampPreflight(config,options,profile)
  if(!options.execute){console.log(JSON.stringify(report));return}
@@ -94,10 +100,27 @@ async function main(){
  const {TimestampPagedSource}=runtime('workbench-replica/timestamp-paged-source')
  const {TimestampPagedSync}=runtime('workbench-replica/timestamp-paged-sync')
  let prepared
+ let attemptedPage=0
+ let receivedPage=null,lastStaged=null
  if(profile.version===2){
   const {KingdeeFopDataProvider}=runtime('fop-data/fop-kingdee.provider')
   const provider=new KingdeeFopDataProvider({get:key=>config[key]})
-  prepared=await prepareTimestampPagedExecution(config,profile,{getConnection:()=>provider.getConnectionContext()})
+  prepared=await prepareTimestampPagedExecution(config,profile,{
+   getConnection:()=>provider.getConnectionContext(),
+   query:async (settings,parameters)=>{
+    attemptedPage=parameters.pageNo
+    receivedPage=null
+    const result=await runQuery(settings,parameters)
+    if(options.initializeByCreation&&!result.report.success){
+     console.error(JSON.stringify({status:'source_rejected',pageNo:attemptedPage,
+      httpStatus:result.report.httpStatus,errorCategory:result.report.errorCategory}))
+    }else if(options.initializeByCreation){
+     const {data}=JSON.parse(result.raw)
+     receivedPage={pageRows:result.report.rowCount,totalCount:data.totalCount}
+    }
+    return result
+   },
+  })
  }
  const source=profile.version===2?new TimestampPagedSource(profile,()=>config.FOP_QUERIES_PAUSED?.trim().toLowerCase()==='true',prepared.query,prepared.identityBasis):new TimestampHttpSource(profile,{paused:()=>config.FOP_QUERIES_PAUSED?.trim().toLowerCase()==='true',identity:config.FOP_OPENAPI_IDENTITY,tokenHeader:config.FOP_OPENAPI_TOKEN_HEADER,
   token:async()=>token??(token=await getToken(config))},budgetedFetch(config))
@@ -106,8 +129,23 @@ async function main(){
  try{
   const [{present}]=await db.query("SELECT to_regclass('hz_fop_timestamp_state') IS NOT NULL AS present")
   if(!present)throw Error('timestamp_migration_required')
-  const Engine=profile.version===2?TimestampPagedSync:TimestampSync
-  console.log(JSON.stringify(await new Engine(new TimestampPostgresStore(db),source).run(scope,options.mode)))
+  const store=new TimestampPostgresStore(db)
+  const onPage=options.initializeByCreation?progress=>{
+   lastStaged=progress
+   console.log(JSON.stringify({status:'page_staged',...progress}))
+  }:undefined
+  let result
+  try {
+   result=profile.version===2
+   ? await new TimestampPagedSync(store,source).run(scope,options.mode,options.initializeByCreation,onPage)
+   : await new TimestampSync(store,source).run(scope,options.mode)
+  }catch(error){
+   if(options.initializeByCreation&&attemptedPage)console.error(JSON.stringify({
+    status:'order_initialization_failed',pageNo:attemptedPage,receivedPage,lastStaged,
+   }))
+   throw error
+  }
+  console.log(JSON.stringify(result))
  }finally{await db.destroy()}
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))main().catch(error=>{console.error(error instanceof Error&&/^(timestamp_|fop_queries_paused)[a-z_]*$/.test(error.message)?error.message:'timestamp_sync_failed; private response and credentials not logged');process.exitCode=1})

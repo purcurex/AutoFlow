@@ -8,11 +8,20 @@ integration('stock consumption current facts in PostgreSQL',()=>{
  let db:DataSource,q:QueryRunner
  const batch='00000000-0000-4000-8000-000000000001',captured='2026-11-18T18:00:00Z'
  const stock=(status='0',extra={})=>({id:'B1',org_id:'100000',hzkj_stock_type:'1',hzkj_sale_order_use:[{id:'R1',hzkj_sale_order_billno:'TO1',hzkj_sales_order_sku_id:'S1',hzkj_use_qty:'4',hzkj_use_status:status,...extra}]})
- beforeAll(async()=>{db=new DataSource({type:'postgres',host:'127.0.0.1',port:55432,username:'autoflow_demo',database,password:readFileSync(resolve(__dirname,'../../../../.runtime/local-demo/database-password'),'utf8').trim(),synchronize:false});await db.initialize()})
+ beforeAll(async()=>{db=new DataSource({type:'postgres',host:'127.0.0.1',port:55432,username:'autoflow_demo',database,password:process.env.TIMESTAMP_PROJECTION_TEST_PASSWORD??readFileSync(resolve(__dirname,'../../../../.runtime/local-demo/database-password'),'utf8').trim(),synchronize:false});await db.initialize()})
  afterAll(async()=>{if(db?.isInitialized)await db.destroy()})
  beforeEach(async()=>{q=db.createQueryRunner();await q.connect();await q.startTransaction();await q.query('CREATE TEMP TABLE hz_fop_collected_batches(id uuid PRIMARY KEY,company_id text,metadata jsonb) ON COMMIT DROP');await q.query('CREATE TEMP TABLE hz_fop_collected_orders(batch_id uuid,order_number text,raw_bill_status text) ON COMMIT DROP');await q.query(stockConsumptionTableSql.replace('CREATE TABLE','CREATE TEMP TABLE')+' ON COMMIT DROP');await q.query("INSERT INTO hz_fop_collected_batches VALUES($1,'100000','{}')",[batch]);await q.query("INSERT INTO hz_fop_collected_orders VALUES($1,'TO1','C'),($1,'TO2','C')",[batch])})
  afterEach(async()=>{await q.rollbackTransaction();await q.release()})
  const snapshot=async()=>{const[b]=await q.query('SELECT metadata FROM hz_fop_collected_batches');return readStockConsumptionSnapshot(q,batch,b.metadata,['TO1','TO2'])}
+ it('preserves usage from untouched stock documents during page publication',async()=>{
+  const other={...stock('1',{hzkj_sale_order_billno:'TO2'}),id:'B2'}
+  await replaceStockConsumptionSnapshot(q,batch,'100000',[stock(),other],captured)
+  const next='2026-11-18T18:01:00Z'
+  const cleared={...stock(),hzkj_sale_order_use:[]}
+  await expect(replaceStockConsumptionSnapshot(q,batch,'100000',[cleared],next,true)).resolves.toMatchObject({affectedOrders:['TO1'],recordCount:1})
+  expect((await snapshot())?.records.map(r=>r.stockId)).toEqual(['B2'])
+  await expect(replaceStockConsumptionSnapshot(q,batch,'100000',[cleared,other],next)).resolves.toMatchObject({recordCount:1})
+ })
  it('persists exact records and makes replay a no-op',async()=>{
   expect(await replaceStockConsumptionSnapshot(q,batch,'100000',[stock()],captured)).toMatchObject({changed:true,recordCount:1,affectedOrders:['TO1','TO2']})
   expect((await snapshot())?.records[0]).toMatchObject({recordId:'R1',skuId:'S1',status:'0',quantity:'4'})

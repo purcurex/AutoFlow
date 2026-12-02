@@ -20,6 +20,16 @@ test('provides a reusable request builder and read-only runner', () => {
   assert.equal(typeof api.runQuery, 'function')
 })
 
+test('sends only the creation cutoff for first order capture', () => {
+  const cutoff = '2026-11-20 11:00:00'
+  const { body } = api.buildRequest('order-list', {
+    orgNumber: 'HZ', createtime: cutoff, pageNo: 1, pageSize: 100,
+  })
+  assert.deepEqual(body, {
+    data: { org_number: 'HZ', createtime: cutoff }, pageNo: 1, pageSize: 100,
+  })
+})
+
 test('constructs company-scoped lists and ID-based details with the current required time bounds', () => {
   for (const operation of ['order-detail', 'outbound']) {
     assert.deepEqual(api.buildRequest(operation, { id: request.id }).body, { data: { id: request.id }, pageNo: 1, pageSize: 10 })
@@ -173,8 +183,8 @@ test('saves original response text to a unique runtime file with owner-only perm
   const raw = '{"id":9223372036854775806}'
   const saved = api.saveRawResponse('order-detail', raw)
   try {
-    assert.ok(saved.includes('/.runtime/fop-workbench/'))
-    assert.equal(statSync(saved).mode & 0o777, 0o600)
+    assert.ok(saved.replaceAll('\\', '/').includes('/.runtime/fop-workbench/'))
+    if (process.platform !== 'win32') assert.equal(statSync(saved).mode & 0o777, 0o600)
     assert.equal(readFileSync(saved, 'utf8'), raw)
     assert.throws(() => api.saveRawResponse('../escape', raw), /invalid-operation/)
   } finally { unlinkSync(saved) }
@@ -219,3 +229,42 @@ test('pause blocks workbench queries before token or transport', async () => {
   assert.deepEqual(query.body, {data:{org_number:'hyperzone.test'},pageNo:1,pageSize:100})
   assert.throws(() => api.buildRequest('purchase-return', {orgNumber:'hyperzone.test',status:'completed'}), /invalid-request/)
  })
+
+test('uses the new after-sales route and sends only documented batch fields', () => {
+  const ids = ['9007199254740993', '9007199254740995']
+  const request = api.buildRequest('rma', { orgNumber: 'HZ', ids, pageNo: 1, pageSize: 2 })
+  assert.ok(request.path.endsWith('/queryAfterSaleOrders-new'))
+  assert.deepEqual(request.body, { data: { id: ids }, pageNo: 1, pageSize: 2 })
+})
+
+test('serializes a single allocation ID as an exact decimal string', () => {
+  const id = '9007199254740993'
+  const request = api.buildRequest('allocation', { orgNumber: 'HZ', ids: [id], pageNo: 1, pageSize: 1 })
+  assert.equal(request.body.data.id, id)
+})
+
+test('uses the generic directory for all fourteen bill types and builds supported detail requests', async () => {
+  const orgNumber = 'HZ', ids = ['9007199254740993', '9007199254740995']
+  const window = { startModifytime:'2026-11-23 00:00:00', endModifytime:'2026-11-24 00:00:00' }
+  for (const [billType, operation] of [['shipment','dispatch'],['allocation','allocation'],['purchase','purchase'],
+    ['afterSale','rma'],['stock','stock'],['purchaseApply','purchase-requisition'],
+    ['deliveryNotice','delivery-notice'],['receiptNotice','receipt-notice'],['inbound','inbound'],
+    ['outbound','outbound-list'],['receipt','receipt'],['payment','payment'],
+    ['receiptAdjustment',null],['customer','customer-registrations']]) {
+    const params = { operation:'bill-ids', orgNumber, billType, ...window }
+    const result = await api.runQuery(config, params, async (url, init) => {
+      assert.ok(url.endsWith('/ocbsoc/bill-ids/query'))
+      assert.deepEqual(JSON.parse(init.body), {query:{orgNumber,billType,...window}})
+      return response({status:true,errorCode:'0',data:{orgNumber,billType,total:'2',ids}})
+    })
+    assert.equal(result.report.success, true)
+    if (!operation) continue
+    const detail = api.buildRequest(operation, {orgNumber,ids,pageNo:1,pageSize:2,
+      ...(['shipment','deliveryNotice'].includes(billType)?window:{}),
+      ...(billType==='customer'?{orgId:'100000',orgName:'HZ'}:{})})
+    assert.deepEqual(detail.body.data.id,ids)
+  }
+  const bad = await api.runQuery(config, {operation:'bill-ids',orgNumber,billType:'shipment',...window},
+    async () => response({status:true,errorCode:'0',data:{orgNumber,billType:'shipment',total:'2',ids:[ids[0],ids[0]]}}))
+  assert.equal(bad.report.errorCategory,'invalid-response')
+})

@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { chainSourceSignature } from './collected-chain-storage'
-import { TimestampPostgresStore } from './timestamp-postgres'
+import { flushTimestampProjections, TimestampPostgresStore } from './timestamp-postgres'
+import { publishTimestampProjections } from './timestamp-projection-publisher'
 import { TimestampPagedSync } from './timestamp-paged-sync'
 import { AddWorkbenchSchemeA1794393001000 } from '../../database/migrations/1794393001000-AddWorkbenchSchemeA'
 import { TimestampQueryReplica1794770000000 } from '../../database/migrations/1794770000000-TimestampQueryReplica'
@@ -13,6 +14,7 @@ import { CollectedEntities1794480000000 } from '../../database/migrations/179448
 import { CollectedAnalyticsFacts1794500000000 } from '../../database/migrations/1794500000000-CollectedAnalyticsFacts'
 import { CollectedBusinessChain1794580000000 } from '../../database/migrations/1794580000000-CollectedBusinessChain'
 import { CollectedStockConsumptions1795063000000 } from '../../database/migrations/1795063000000-CollectedStockConsumptions'
+import { AutomaticRelations1795560000000 } from '../../database/migrations/1795560000000-AutomaticRelations'
 import { replaceStockConsumptionSnapshot } from './collected-stock-consumptions'
 import { reprojectStockConsumptionOrders } from './stock-consumption-reproject'
 const database=process.env.TIMESTAMP_PROJECTION_TEST_DB
@@ -25,11 +27,93 @@ integration('ordinary timestamp atomic local publication',()=>{
  async function capture(entity:string,raws:any[]){const s={...scope,entityCode:entity};const prior=await db.query('SELECT 1 FROM hz_fop_timestamp_state WHERE batch_id=$1 AND entity_code=$2',[scope.batchId,entity]);return new TimestampPagedSync(new TimestampPostgresStore(db),{assertReady:()=>{},page:async()=>({scope:s,rows:raws.map(raw=>({id:raw.id,companyId:'100000',createdAt:'2026-11-15T00:00:00Z',modifiedAt:'2026-11-15T00:01:00Z',raw})),totalCount:raws.length,lastPage:true})},()=> new Date(Date.parse('2026-11-15T00:06:00Z')+(++tick)*1000).toISOString()).run(s,prior.length?'reconcile':'initialize')}
  const rows=(table:string)=>db.query('SELECT * FROM '+table+' WHERE batch_id=$1',[scope.batchId])
  beforeAll(async()=>{
-  db=await new DataSource({type:'postgres',host:'127.0.0.1',port:55432,username:'autoflow_demo',database,password:readFileSync(resolve(__dirname,'../../../../.runtime/local-demo/database-password'),'utf8').trim(),synchronize:false}).initialize()
-  const [{ready}]=await db.query("SELECT to_regclass('hz_fop_timestamp_state') IS NOT NULL AS ready");const [{projected}]=await db.query("SELECT to_regclass('hz_fop_exception_versions') IS NOT NULL AS projected");if(ready&&projected)return;const q=db.createQueryRunner();try{if(!ready){await q.query('CREATE TABLE public.users(id uuid PRIMARY KEY)');for(const M of [AddWorkbenchSchemeA1794393001000,WorkbenchCollectedOrders1794411000000,CollectedEntities1794480000000,CollectedAnalyticsFacts1794500000000,CollectedBusinessChain1794580000000,TimestampQueryReplica1794770000000])await new M().up(q)}if(!projected){await q.startTransaction();await new PersistedExceptionState1794980000000().up(q);await q.commitTransaction()}}finally{if(q.isTransactionActive)await q.rollbackTransaction();await q.release()}
+  db=await new DataSource({type:'postgres',host:'127.0.0.1',port:55432,username:'autoflow_demo',database,password:process.env.TIMESTAMP_PROJECTION_TEST_PASSWORD??readFileSync(resolve(__dirname,'../../../../.runtime/local-demo/database-password'),'utf8').trim(),synchronize:false}).initialize()
+  const [{ready}]=await db.query("SELECT to_regclass('hz_fop_timestamp_state') IS NOT NULL AS ready");const [{projected}]=await db.query("SELECT to_regclass('hz_fop_exception_versions') IS NOT NULL AS projected")
+  const [{relationsReady}]=await db.query("SELECT to_regclass('hz_fop_relation_dirty_sources') IS NOT NULL AS \"relationsReady\"")
+  const q=db.createQueryRunner()
+  try{
+   if(!ready){await q.query('CREATE TABLE public.users(id uuid PRIMARY KEY)');for(const M of [AddWorkbenchSchemeA1794393001000,WorkbenchCollectedOrders1794411000000,CollectedEntities1794480000000,CollectedAnalyticsFacts1794500000000,CollectedBusinessChain1794580000000,TimestampQueryReplica1794770000000])await new M().up(q)}
+   if(!projected){await q.startTransaction();await new PersistedExceptionState1794980000000().up(q);await q.commitTransaction()}
+   if(!relationsReady)await new AutomaticRelations1795560000000().up(q)
+  }finally{if(q.isTransactionActive)await q.rollbackTransaction();await q.release()}
  })
  afterAll(async()=>{await db?.destroy()})
  beforeEach(async()=>{scope={batchId:randomUUID(),tenantId:'tenant',companyId:'100000',entityCode:'hzkj_orders'};const owner=randomUUID();await db.query('INSERT INTO users(id) VALUES($1)',[owner]);await db.query("INSERT INTO hz_fop_collected_batches(id,workspace_owner_id,tenant_id,company_id,state,source_as_of) VALUES($1,$2,'tenant','100000','active',now())",[scope.batchId,owner])})
+ it('retains oversized purchase IDs across sessions without marking them published',async()=>{
+  const purchase={...scope,entityCode:'hzkj_purorderbill'}
+  const cutoff='2026-11-15T00:05:00Z',store=new TimestampPostgresStore(db,undefined,true,['9'])
+  await store.exclusive(purchase,async session=>{
+   const run=await session.start('initialize',null,cutoff)
+   await session.stage(run,[],{mode:'created',after:null,to:cutoff,limit:100,pageNo:1,pagination:'ordinary',verifiedTotal:0,skippedOversizedIds:['80']})
+   await expect(session.commit(run,cutoff,[],false,{captureIncomplete:true})).resolves.toMatchObject({publishedWatermark:null})
+  })
+  await store.exclusive(purchase,async session=>expect(await session.deferredPurchaseIds!()).toEqual(['80','9']))
+  await expect(flushTimestampProjections(db,purchase)).resolves.toMatchObject({available:true,applied:0})
+  const [batch]=await db.query('SELECT metadata FROM hz_fop_collected_batches WHERE id=$1',[scope.batchId])
+  expect(batch.metadata.timestampSync.hzkj_purorderbill).toMatchObject({publishedWatermark:null,captureIncomplete:true,watermark:cutoff})
+ })
+ it('keeps a published fulfillment page after interruption without moving the capture watermark',async()=>{
+  let interrupted=true
+  const engine=new TimestampPagedSync(new TimestampPostgresStore(db,undefined,true),{
+   assertReady(){},
+   async page(_scope,query){
+    if(interrupted&&query.pageNo===2)throw Error('timestamp_test_interrupt')
+    const id=String(query.pageNo)
+    return {scope,totalCount:2,lastPage:query.pageNo===2,rows:[
+     {id,companyId:'100000',createdAt:'2026-11-15T00:00:00Z',modifiedAt:'2026-11-15T00:01:00Z',raw:order(id)},
+    ]}
+   },
+  },()=> '2026-11-15T00:06:00Z',{overlapSeconds:600,safetyLagSeconds:120,pageSize:1,maxPages:1000,fullCompensationSeconds:86400},true)
+  await expect(engine.run(scope,'initialize',true)).rejects.toThrow('timestamp_test_interrupt')
+  expect(await rows('hz_fop_collected_orders')).toHaveLength(1)
+  expect(await rows('hz_fop_timestamp_state')).toHaveLength(0)
+  interrupted=false
+  await expect(engine.run(scope,'initialize',true)).resolves.toMatchObject({rows:2,changed:1,unchanged:1})
+  expect(await rows('hz_fop_collected_orders')).toHaveLength(2)
+  expect(await rows('hz_fop_timestamp_state')).toHaveLength(1)
+  const [{metadata:before}]=await db.query('SELECT metadata FROM hz_fop_collected_batches WHERE id=$1',[scope.batchId])
+  expect(before.timestampSync.hzkj_orders.publishedWatermark).toBeNull()
+  const phases:string[]=[]
+  await expect(flushTimestampProjections(db,scope,event=>{if(event.elapsedMs!==undefined)phases.push(event.phase)})).resolves.toMatchObject({available:true,applied:2,remaining:0})
+  const [{metadata:after}]=await db.query('SELECT metadata FROM hz_fop_collected_batches WHERE id=$1',[scope.batchId])
+  expect(after.timestampSync.hzkj_orders.publishedWatermark).toBe(before.timestampSync.hzkj_orders.watermark)
+  expect(phases).toEqual(['projection_finished','relations_finished','publication_committed'])
+  const [publishedRun]=await db.query('SELECT state FROM hz_fop_timestamp_runs WHERE id=$1',[after.timestampSync.hzkj_orders.runId])
+  expect(publishedRun.state).toBe('applied')
+ })
+ it.each([
+  ['hzkj_deliver_bill','dispatch','4'],
+  ['hzkj_alloc_bill','allocation','3'],
+  ['hzkj_purorderbill','purchase','80'],
+  ['hzkj_deliver_order','delivery_notice','5'],
+ ])('publishes a related %s page only when its parent is verified',async(entityCode,kind,id)=>{
+  const [{ready}]=await db.query("SELECT to_regclass('hz_fop_relation_dirty_sources') IS NOT NULL AS ready")
+  if(!ready){const q=db.createQueryRunner();try{await new AutomaticRelations1795560000000().up(q)}finally{await q.release()}}
+  await capture('hzkj_orders',[order('1')])
+  if(kind==='delivery_notice')await capture('hzkj_deliver_bill',[dispatch('4')])
+  const scoped={...scope,entityCode}
+  const native:Record<string,any>={
+   dispatch:dispatch('4'),
+   allocation:{id:'3',billno:'A3',org_id:'100000',hzkj_order_id:'1',hzkj_order_no:'SO1',billstatus:'C',hzkj_alloc_entry:[]},
+   purchase:purchase(),
+   delivery_notice:{id:'5',billno:'N5',org_id:'100000',hzkj_deliver_billno:'D4',entryentity:[]},
+  }
+  const source={assertReady(){},selectsById:true,async page(_scope:any,p:any){
+   if(p.pageNo===2)throw Error('timestamp_test_interrupt')
+   const raw=native[kind]
+   return {scope:scoped,totalCount:2,lastPage:false,rows:[
+    {id:raw.id,companyId:'100000',createdAt:'2026-11-15T00:00:00Z',modifiedAt:'2026-11-15T00:01:00Z',raw},
+   ]}
+  }}
+  const engine=new TimestampPagedSync(new TimestampPostgresStore(db,undefined,true),source,
+   ()=> '2026-11-15T00:10:00Z',{overlapSeconds:600,safetyLagSeconds:120,pageSize:1,maxPages:1000,fullCompensationSeconds:86400},true)
+  await expect(engine.run(scoped,'initialize',true)).rejects.toThrow('timestamp_test_interrupt')
+  const entity=(await rows('hz_fop_collected_entities')).find((r:{source_id:string})=>r.source_id===id)
+  expect(entity).toMatchObject({entity_type:kind,display:{association:{state:'verified'}}})
+  if(kind==='purchase')expect(entity.display.rows[0]).toMatchObject({orderId:'1',ownerEmployeeId:'7'})
+  else expect(entity).toMatchObject({owner_employee_id:'7',display:{sourceOrderId:'1'}})
+  expect((await rows('hz_fop_timestamp_state')).find((r:{entity_code:string})=>r.entity_code===scoped.entityCode)).toBeUndefined()
+ })
  it('recalculates SKU direct demand on an incremental order change using the current consumption ledger',async()=>{
   const [{ready}]=await db.query("SELECT to_regclass('hz_fop_collected_stock_consumptions') IS NOT NULL AS ready")
   if(!ready){const q=db.createQueryRunner();try{await new CollectedStockConsumptions1795063000000().up(q)}finally{await q.release()}}
@@ -298,6 +382,13 @@ integration('ordinary timestamp atomic local publication',()=>{
   const result=await capture('hzkj_deliver_bill',[dispatch('4'),invalid]);expect(result.pendingProjection).toBe(1);expect(result.publicationPending).toBe(true)
   expect(await rows('hz_fop_collected_entities')).toHaveLength(1)
   const tasks=await rows('hz_fop_timestamp_projection_tasks');expect(tasks.find((r:any)=>r.source_id==='5').reason).toBe('timestamp_projection_missing_hzkj_order_no')
+  await db.transaction(async manager=>{
+   const runner=manager.queryRunner!,queries=jest.spyOn(runner,'query')
+   try{
+    await expect(publishTimestampProjections(runner,scope)).resolves.toMatchObject({applied:0,remaining:1,rebuildChain:false})
+    expect(queries.mock.calls.map(([sql])=>sql)).not.toContainEqual(expect.stringMatching(/DECLARE hz_projection_rows/))
+   }finally{queries.mockRestore()}
+  })
  })
  it('rolls back mirror, local display, graph, analytics, tasks and W if final metadata fails',async()=>{
   await capture('hzkj_orders',[order('1')]);await capture('hzkj_deliver_bill',[dispatch('4')])

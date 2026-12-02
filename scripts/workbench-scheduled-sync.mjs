@@ -1,26 +1,75 @@
 #!/usr/bin/env node
 import { budgetedFetch } from './fop-budgeted-fetch.mjs'
 import { runAutomaticCatalogues } from './workbench-automatic-catalog.mjs'
+import { catalogOperations } from './workbench-authorized-catalog-capture.mjs'
 // Persistent collected-mode scheduler. No source business writes or credential output.
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
+import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from 'node:crypto'
 import { prepareTimestampPagedExecution, timestampPreflight } from './workbench-timestamp-sync.mjs'
 import { confirmedFopOrigin } from './fop-confirmed-origin.mjs'
 import { getToken } from './fop-openapi-smoke.mjs'
 import { runQuery, retryAfterMs } from './fop-workbench-openapi.mjs'
 import { readSyncConfig, syncScope, syncDatabaseOptions, syncRuntimeRequire } from './workbench-sync-runtime.mjs'
 const root = dirname(dirname(fileURLToPath(import.meta.url))), require = createRequire(import.meta.url)
-export const ENTITIES = ['hzkj_orders', 'hzkj_alloc_bill', 'hzkj_deliver_bill', 'hzkj_deliver_order']
+export const ENTITIES = ['hzkj_orders', 'hzkj_alloc_bill', 'hzkj_deliver_bill', 'hzkj_deliver_order', 'hzkj_purorderbill']
+const automaticCatalogOperations = catalogOperations.filter(operation => operation !== 'purchase')
 export const SCHEDULE_LOCK = 'timestamp-scheduled:hyperzone.test:100000'
 const MINUTE = 60000
+const TOKEN_LIFETIME_MS = 105 * MINUTE
+const TOKEN_CREDENTIALS = ['IDENTITY', 'CLIENT_ID', 'CLIENT_SECRET', 'USERNAME', 'ACCOUNT_ID']
+export function scheduledTokenCache(db, issue = getToken, now = Date.now) {
+  return async (config, fetcher, rejectedToken) => {
+    if (!rejectedToken && config.FOP_OPENAPI_ACCESS_TOKEN?.trim()) return config.FOP_OPENAPI_ACCESS_TOKEN.trim()
+    const credentials = TOKEN_CREDENTIALS.map(key => config['FOP_OPENAPI_' + key]?.trim())
+    if (credentials.some(value => !value)) throw Error('timestamp_credentials_not_configured')
+    const scope = createHash('sha256').update(JSON.stringify([confirmedFopOrigin(config),
+      ...credentials.filter((_, index) => TOKEN_CREDENTIALS[index] !== 'CLIENT_SECRET')])).digest('hex')
+    const key = Buffer.from(hkdfSync('sha256', credentials[2], scope, 'fop-openapi-token-cache/v1', 32))
+    return db.transaction(async manager => {
+      await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['fop-openapi-token:' + scope])
+      const [cached] = await manager.query(
+        'SELECT encrypted_token FROM hz_fop_openapi_tokens WHERE scope=$1 AND expires_at>$2',
+        [scope, new Date(now())],
+      )
+      if (cached) {
+        let token
+        try {
+          const [iv, tag, data] = cached.encrypted_token.split('.').map(part => Buffer.from(part, 'base64url'))
+          const decipher = createDecipheriv('aes-256-gcm', key, iv)
+          decipher.setAuthTag(tag)
+          token = Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8')
+        } catch {
+          // A rotated key or corrupt entry requires fresh authentication.
+        }
+        if (token && token !== rejectedToken) return token
+      }
+      const issuedAt = now()
+      let lifetime = TOKEN_LIFETIME_MS
+      const token = await issue({ ...config, FOP_OPENAPI_ACCESS_TOKEN: undefined }, fetcher, expiresIn => {
+        const duration = Number(expiresIn)
+        if (Number.isSafeInteger(duration) && duration > 0) lifetime = Math.min(lifetime, duration)
+      })
+      const iv = randomBytes(12)
+      const cipher = createCipheriv('aes-256-gcm', key, iv)
+      const data = Buffer.concat([cipher.update(token, 'utf8'), cipher.final()])
+      const encrypted = [iv, cipher.getAuthTag(), data].map(part => part.toString('base64url')).join('.')
+      await manager.query(`INSERT INTO hz_fop_openapi_tokens(scope, encrypted_token, expires_at)
+        VALUES ($1,$2,$3) ON CONFLICT (scope) DO UPDATE
+        SET encrypted_token=excluded.encrypted_token, expires_at=excluded.expires_at`,
+        [scope, encrypted, new Date(issuedAt + lifetime)])
+      return token
+    })
+  }
+}
 export const readScheduledConfig = readSyncConfig
 export function scheduledEnabled(c) {
   return c.FOP_QUERIES_PAUSED === 'false' && c.WORKBENCH_READ_MODE === 'local' && c.WORKBENCH_MOCK_ENABLED !== 'true'
     && ['WORKBENCH_COLLECTED_ENABLED', 'WORKBENCH_AUTOMATIC_CALLS_ENABLED', 'WORKBENCH_SYNC_ENABLED', 'WORKBENCH_TIMESTAMP_SYNC_ENABLED'].every(k => c[k] === 'true')
 }
-export function scheduledMode(watermark, fullAt, now) {
-  return !watermark ? 'initialize' : !fullAt || !Number.isFinite(Date.parse(fullAt)) || now.getTime() - Date.parse(fullAt) >= 86400000 ? 'reconcile' : 'incremental'
+export function scheduledMode(watermark) {
+  return watermark ? 'incremental' : 'initialize'
 }
 export function scheduledDue(state, now) {
   if (!state?.nextAttemptAt) return true
@@ -46,6 +95,10 @@ export function scheduledPreflight(config) {
   return { ...report, automaticCallsEnabled: scheduledEnabled(config), schedule: 'UTC+8; 27 daily slots; missed slots coalesced', entities: ENTITIES }
 }
 const QUERY_ENTITIES = { 'fulfillment-ids': 'hzkj_orders', 'order-list': 'hzkj_orders', allocation: 'hzkj_alloc_bill', dispatch: 'hzkj_deliver_bill', 'delivery-notice': 'hzkj_deliver_order' }
+const DIRECTORY_ENTITIES = { shipment:'hzkj_deliver_bill', allocation:'hzkj_alloc_bill', purchase:'hzkj_purorderbill',
+ afterSale:'hzkj_after_sale_orders', stock:'hzkj_stock_order_new', purchaseApply:'hzkj_purapplybill' }
+const queryEntity = parameters => (parameters.operation==='bill-ids'
+  ? DIRECTORY_ENTITIES[parameters.billType] : QUERY_ENTITIES[parameters.operation]) ?? 'unknown'
 const SAFE_QUERY_CATEGORIES = new Set(['rate-limit', 'forbidden', 'timeout', 'network-error', 'http-error', 'api-not-subscribed', 'authentication-error', 'configuration-error', 'invalid-request', 'invalid-origin', 'invalid-response', 'invalid-id', 'invalid-json', 'business-error', 'redirect-error', 'response-too-large', 'fop_queries_paused'])
 /** Retry one transient read only. No raw payload, URL, exception text or credential reaches diagnostics. */
 export async function scheduledPageQuery({ parameters, query, enabled, refreshCredentials, record = () => {}, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
@@ -54,7 +107,7 @@ export async function scheduledPageQuery({ parameters, query, enabled, refreshCr
     let result
     try { result = await query() }
     catch (error) {
-      record({ entityCode: QUERY_ENTITIES[parameters.operation] ?? 'unknown', pageNo: Number.isSafeInteger(parameters.pageNo) ? parameters.pageNo : null,
+      record({ entityCode: queryEntity(parameters), pageNo: Number.isSafeInteger(parameters.pageNo) ? parameters.pageNo : null,
         attempt, httpStatus: null, errorCategory: SAFE_QUERY_CATEGORIES.has(error?.category) ? error.category : 'query-error', retryScheduled: false })
       throw error
     }
@@ -66,7 +119,7 @@ export async function scheduledPageQuery({ parameters, query, enabled, refreshCr
     const unauthorized=report?.success!==true&&(httpStatus===401||errorCategory==='authentication-error')
     const refresh=unauthorized&&attempt===1&&!!refreshCredentials
     const retryScheduled = (transient||refresh) && attempt === 1 && cooldown<=60000
-    if (report?.success !== true || attempt > 1) record({ entityCode: QUERY_ENTITIES[parameters.operation] ?? 'unknown',
+    if (report?.success !== true || attempt > 1) record({ entityCode: queryEntity(parameters),
       pageNo: Number.isSafeInteger(parameters.pageNo) ? parameters.pageNo : null, attempt, httpStatus, errorCategory, retryScheduled })
     if(httpStatus===429||httpStatus===403||unauthorized&&!refresh||httpStatus===503&&cooldown>60000){
       const error=Error(httpStatus===429?'timestamp_source_rate_limited':httpStatus===403?'timestamp_source_forbidden':unauthorized?'timestamp_source_unauthorized':'timestamp_source_unavailable')
@@ -83,7 +136,7 @@ export async function scheduledPageQuery({ parameters, query, enabled, refreshCr
   }
 }
 /** The durable claim is written before prepare() can authenticate. Global session lock spans all entities. */
-export async function runScheduledCycle({ config, db, prepare, runEntity, nextReplicaSync, dueReplicaSync, now = () => new Date(), enabled = () => scheduledEnabled(config), getRequestStats = () => ({ requests: 0, minStartIntervalMs: null }), getEntityDiagnostics = () => [], getSourceBlock = () => null, maintain, runSupplemental }) {
+export async function runScheduledCycle({ config, db, prepare, runEntity, nextReplicaSync, dueReplicaSync, now = () => new Date(), enabled = () => scheduledEnabled(config), getRequestStats = () => ({ requests: 0, minStartIntervalMs: null }), getEntityDiagnostics = () => [], getSourceBlock = () => null, maintain, runSupplemental, publish }) {
   if (!enabled()) return { status: 'paused', upstreamCalled: false }
   const q = db.createQueryRunner(); let locked = false
   const scope=syncScope(config),lockKey=`timestamp-scheduled:${scope.tenantId}:${scope.companyId}`
@@ -107,54 +160,69 @@ export async function runScheduledCycle({ config, db, prepare, runEntity, nextRe
       if (rows.length !== 1) throw Error('timestamp_batch_scope_changed')
     }
     const entityRetry={...previous.entityRetry}
-    if(!runSupplemental&&ENTITIES.every(entity=>Date.parse(entityRetry[entity]?.nextAttemptAt)>started.getTime())){
+    const resumePublication=Boolean(publish&&previous.publicationPending===true)
+    if(!resumePublication&&!runSupplemental&&ENTITIES.every(entity=>Date.parse(entityRetry[entity]?.nextAttemptAt)>started.getTime())){
       const nextAttemptAt=new Date(Math.min(...ENTITIES.map(entity=>Date.parse(entityRetry[entity].nextAttemptAt)))).toISOString()
       await write({...previous,nextAttemptAt})
       return {status:'not_due',nextAttemptAt,upstreamCalled:false}
     }
     const failureCount = Math.min(4, Math.max(0, Number(previous.failureCount) || 0) + 1)
     const state = { version: 1, lastAttemptAt: started.toISOString(), scheduledFor: (dueReplicaSync(started, new Date(started.getTime() - 86400000)) ?? started).toISOString(),
-      nextAttemptAt: scheduledNext(started, failureCount, nextReplicaSync), failureCount, entityRetry, lastSuccessfulCycleAt:previous.lastSuccessfulCycleAt??(previous.lastStatus==='succeeded'?previous.lastFinishedAt:null), lastStatus: 'running', entities: [], network: { requests: 0, minStartIntervalMs: null } }
+      nextAttemptAt: scheduledNext(started, failureCount, nextReplicaSync), failureCount, entityRetry, lastSuccessfulCycleAt:previous.lastSuccessfulCycleAt??(previous.lastStatus==='succeeded'&&!previous.publicationResumed?previous.lastFinishedAt:null), lastStatus: 'running', entities: [], network: { requests: 0, minStartIntervalMs: null } }
+    if(resumePublication)state.publicationPending=true
     await write(state)
     let prepared, errorCode,globalFailure=false,cooldownUntil=0
+    const publishLocally=async()=>{
+      state.publication=await publish({batchId:batch.id,...scope,entityCode:ENTITIES[0]})
+      state.publicationPending=false
+      await write(state)
+    }
     try {
       if (!enabled()) throw Error('fop_queries_paused')
-      prepared = await prepare()
-      for (const entityCode of ENTITIES) {
-        if (!enabled()) { errorCode = 'fop_queries_paused'; break }
-        if(Date.parse(entityRetry[entityCode]?.nextAttemptAt)>now().getTime()){
-          state.entities.push({entityCode,status:'backoff',...entityRetry[entityCode]});errorCode??=entityRetry[entityCode].errorCode;continue
+      if(resumePublication){
+        state.publicationResumed=true
+        await publishLocally()
+      }else{
+        prepared = await prepare()
+        if(publish){state.publicationPending=true;await write(state)}
+        for (const entityCode of ENTITIES) {
+          if (!enabled()) { errorCode = 'fop_queries_paused'; break }
+          if(Date.parse(entityRetry[entityCode]?.nextAttemptAt)>now().getTime()){
+            state.entities.push({entityCode,status:'backoff',...entityRetry[entityCode]});errorCode??=entityRetry[entityCode].errorCode;continue
+          }
+          const [checkpoint] = await q.query('SELECT watermark FROM hz_fop_timestamp_state WHERE batch_id=$1 AND entity_code=$2', [batch.id, entityCode])
+          const mode = scheduledMode(checkpoint?.watermark)
+          try {
+            const result = await runEntity({ batchId: batch.id, tenantId: scope.tenantId, companyId: scope.companyId, entityCode }, mode, prepared, started)
+            state.entities.push({ entityCode, mode, status: result.state, pages: result.pages ?? 0, rows: result.rows ?? 0, changed: result.changed ?? 0, inserted: result.inserted ?? 0, updated: result.updated ?? 0, unchanged: result.unchanged ?? 0, sameTimeChanged: result.sameTimeChanged ?? 0, replayed: result.replayed === true, pendingProjection: result.pendingProjection ?? 0 })
+            if(result.captureIncomplete)Object.assign(state.entities.at(-1),{captureIncomplete:true,deferredPurchaseCount:result.deferredPurchaseCount,skippedOversizedCount:result.skippedOversizedCount??0})
+            delete entityRetry[entityCode]
+          } catch (error) {
+            errorCode = getSourceBlock()?.code??safeCode(error)
+            state.entities.push({ entityCode, mode, status: 'failed', errorCode })
+            const count=Math.min(4,Math.max(0,Number(entityRetry[entityCode]?.count)||0)+1)
+            entityRetry[entityCode]={count,errorCode,nextAttemptAt:scheduledNext(now(),count,nextReplicaSync)}
+            globalFailure=['timestamp_source_rate_limited','timestamp_source_unauthorized','timestamp_source_forbidden','timestamp_source_unavailable'].includes(errorCode)
+            if(globalFailure)cooldownUntil=Math.max(getSourceBlock()?.until??0,now().getTime()+(Number.isFinite(error?.retryAfterMs)?Math.max(0,error.retryAfterMs):0))
+          }
+          const diagnostics = getEntityDiagnostics(entityCode)
+          if (diagnostics.length) state.entities.at(-1).sourceDiagnostics = diagnostics
+          // Preserve per-entity evidence even if the process dies before the next entity.
+          state.network = getRequestStats()
+          await write(state)
+          if(globalFailure)break
         }
-        const [checkpoint] = await q.query(`SELECT s.watermark,(SELECT max(finished_at) FROM hz_fop_timestamp_runs r WHERE r.batch_id=$1 AND r.entity_code=$2 AND r.mode IN ('initialize','reconcile') AND r.state IN ('applied','projection_pending')) AS full_at FROM (SELECT 1) base LEFT JOIN hz_fop_timestamp_state s ON s.batch_id=$1 AND s.entity_code=$2`, [batch.id, entityCode])
-        const mode = scheduledMode(checkpoint?.watermark, checkpoint?.full_at, now())
-        try {
-          const result = await runEntity({ batchId: batch.id, tenantId: scope.tenantId, companyId: scope.companyId, entityCode }, mode, prepared)
-          state.entities.push({ entityCode, mode, status: result.state, pages: result.pages ?? 0, rows: result.rows ?? 0, changed: result.changed ?? 0, pendingProjection: result.pendingProjection ?? 0 })
-          delete entityRetry[entityCode]
-        } catch (error) {
-          errorCode = getSourceBlock()?.code??safeCode(error)
-          state.entities.push({ entityCode, mode, status: 'failed', errorCode })
-          const count=Math.min(4,Math.max(0,Number(entityRetry[entityCode]?.count)||0)+1)
-          entityRetry[entityCode]={count,errorCode,nextAttemptAt:scheduledNext(now(),count,nextReplicaSync)}
-          globalFailure=['timestamp_source_rate_limited','timestamp_source_unauthorized','timestamp_source_forbidden','timestamp_source_unavailable'].includes(errorCode)
-          if(globalFailure)cooldownUntil=Math.max(getSourceBlock()?.until??0,now().getTime()+(Number.isFinite(error?.retryAfterMs)?Math.max(0,error.retryAfterMs):0))
-        }
-        const diagnostics = getEntityDiagnostics(entityCode)
-        if (diagnostics.length) state.entities.at(-1).sourceDiagnostics = diagnostics
-        // Preserve per-entity evidence even if the process dies before the next entity.
-        state.network = getRequestStats()
-        await write(state)
-        if(globalFailure)break
+        if(publish)await publishLocally()
+        if(runSupplemental&&!globalFailure&&enabled()){state.supplemental=await runSupplemental({batchId:batch.id,prepared});if(state.supplemental.catalogues?.some(r=>r.status==='failed'))errorCode??='timestamp_catalogue_incomplete';await write(state)}
       }
-      if(runSupplemental&&!globalFailure&&enabled()){state.supplemental=await runSupplemental({batchId:batch.id,prepared});if(state.supplemental.catalogues?.some(r=>r.status==='failed'))errorCode??='timestamp_catalogue_incomplete';await write(state)}
     } catch (error) { errorCode = getSourceBlock()?.code??safeCode(error);cooldownUntil=getSourceBlock()?.until??0;globalFailure=true }
     if(maintain){try{state.maintenance={status:'succeeded',...await maintain(q,batch.id)}}catch{state.maintenance={status:'failed',errorCode:'timestamp_retention_failed'}}}
     const finished = now()
     const nextAttemptAt=new Date(Math.max(cooldownUntil,Date.parse(scheduledNext(finished,globalFailure?failureCount:0,nextReplicaSync)))).toISOString()
     Object.assign(state, { lastFinishedAt: finished.toISOString(), network: getRequestStats(), lastStatus: errorCode ? 'failed' : 'succeeded', failureCount: errorCode ? failureCount : 0,
-      nextAttemptAt, ...(!errorCode?{lastSuccessfulCycleAt:finished.toISOString()}:{}), ...(errorCode ? { errorCode } : {}) })
+      nextAttemptAt, ...(!errorCode&&!resumePublication?{lastSuccessfulCycleAt:finished.toISOString()}:{}), ...(errorCode ? { errorCode } : {}) })
     await write(state)
-    return { status: state.lastStatus, ...state }
+    return { status: state.lastStatus, ...state, ...(resumePublication?{upstreamCalled:false}:{}) }
   } finally {
     try { if (locked) await q.query('SELECT pg_advisory_unlock(hashtextextended($1,0))', [lockKey]) } finally { await q.release() }
   }
@@ -172,7 +240,7 @@ async function main() {
   }
   const runtime=syncRuntimeRequire(readScheduledConfig())
   const { nextReplicaSync, dueReplicaSync } = runtime('workbench-replica/replica-schedule')
-  const { TimestampPostgresStore } = runtime('workbench-replica/timestamp-postgres')
+  const { TimestampPostgresStore, flushTimestampProjections } = runtime('workbench-replica/timestamp-postgres')
   const { TimestampPagedSync } = runtime('workbench-replica/timestamp-paged-sync')
   const { TimestampPagedSource } = runtime('workbench-replica/timestamp-paged-source')
   const { pruneTimestampPages } = runtime('workbench-replica/timestamp-maintenance')
@@ -195,6 +263,7 @@ async function main() {
         lastBlockedReport=undefined
         const enabled = () => !stopped && parentAlive() && scheduledPreflight(readScheduledConfig()).executable
         db = await new DataSource(syncDatabaseOptions(config)).initialize()
+        const cachedToken = scheduledTokenCache(db)
         const sharedFetch = budgetedFetch(config)
         let lastRequestAt = 0, requests = 0, minStartIntervalMs = null,sourceBlock=null
         const diagnostics = new Map()
@@ -215,22 +284,32 @@ async function main() {
         let refreshed=false
         const refreshCredentials=async()=>{
           if(refreshed||['FOP_OPENAPI_CLIENT_ID','FOP_OPENAPI_CLIENT_SECRET','FOP_OPENAPI_USERNAME','FOP_OPENAPI_ACCOUNT_ID'].some(k=>!config[k]))return false
-          refreshed=true;delete config.FOP_OPENAPI_ACCESS_TOKEN
-          try{config.FOP_OPENAPI_ACCESS_TOKEN=await getToken(config,guardedFetch);return true}catch{throw Error('timestamp_source_unauthorized')}
+          refreshed=true
+          const rejectedToken=config.FOP_OPENAPI_ACCESS_TOKEN
+          try{config.FOP_OPENAPI_ACCESS_TOKEN=await cachedToken(config,guardedFetch,rejectedToken);return true}catch{throw Error('timestamp_source_unauthorized')}
         }
         const report = await runScheduledCycle({ config, db, enabled, nextReplicaSync, dueReplicaSync, maintain:pruneTimestampPages,getSourceBlock:()=>sourceBlock,getRequestStats: () => ({ requests, minStartIntervalMs }), getEntityDiagnostics: entity => diagnostics.get(entity) ?? [],
           prepare: async () => {
             const provider = new KingdeeFopDataProvider({ get: key => config[key] }, guardedFetch)
             return prepareTimestampPagedExecution(config, scheduledProfile(ENTITIES[0],config), {
-              getConnection: () => provider.getConnectionContext(), acquireToken: c => getToken(c, guardedFetch), query: (c, p) => scheduledPageQuery({ parameters: p, enabled, record, refreshCredentials, query: () => runQuery(c, p, guardedFetch) }),
+              getConnection: () => provider.getConnectionContext(), acquireToken: c => cachedToken(c, guardedFetch), query: (c, p) => scheduledPageQuery({ parameters: p, enabled, record, refreshCredentials, query: () => runQuery(c, p, guardedFetch) }),
             })
           },
-          runSupplemental: ({batchId,prepared})=>runAutomaticCatalogues({config,db,batchId,prepared,enabled,getSourceBlock:()=>sourceBlock}),
-          runEntity: async (scope, mode, prepared) => {
+          publish: async scope => {
+            const started = Date.now()
+            const result = await flushTimestampProjections(db, scope, progress => console.log(JSON.stringify({status:'publication_progress',...progress})))
+            if(!result.available)throw Error('timestamp_publication_unavailable')
+            return {applied:result.applied,remaining:result.remaining,elapsedMs:Date.now()-started}
+          },
+          runSupplemental: ({batchId,prepared})=>runAutomaticCatalogues({config,db,batchId,prepared,enabled,getSourceBlock:()=>sourceBlock,operations:automaticCatalogOperations}),
+          runEntity: async (scope, mode, prepared, started) => {
             const source = new TimestampPagedSource(scheduledProfile(scope.entityCode,config), () => !enabled(), prepared.query, prepared.identityBasis)
-            const result = await new TimestampPagedSync(new TimestampPostgresStore(db), source).run(scope, mode)
-            const [counters] = await db.query('SELECT page_count,row_count FROM hz_fop_timestamp_runs WHERE id=$1', [result.runId])
-            return { ...result, pages: counters?.page_count, rows: counters?.row_count }
+            const logProgress = (status, progress) => console.log(JSON.stringify({ status, entityCode: scope.entityCode, ...progress }))
+            const deferredPurchases=scope.entityCode==='hzkj_purorderbill'?(config.WORKBENCH_DEFERRED_PURCHASE_IDS??'').split(',').map(id=>id.trim()).filter(Boolean):[]
+            if(deferredPurchases.some(id=>!/^[1-9]\d{0,30}$/.test(id)))throw Error('timestamp_invalid_skipped_purchase_id')
+            const store = new TimestampPostgresStore(db, progress => logProgress('publication_progress', progress), true, deferredPurchases)
+            return new TimestampPagedSync(store, source, () => started.toISOString(), undefined, true)
+              .run(scope, mode, mode === 'initialize', progress => logProgress('capture_progress', progress))
           },
         })
         if (!['not_due', 'paused', 'locked'].includes(report.status) || args[0] === '--execute') console.log(JSON.stringify(report))

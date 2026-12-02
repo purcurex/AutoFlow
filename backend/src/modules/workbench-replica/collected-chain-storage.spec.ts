@@ -10,6 +10,7 @@ import { CollectedEntities1794480000000 } from '../../database/migrations/179448
 import { CollectedAnalyticsFacts1794500000000 } from '../../database/migrations/1794500000000-CollectedAnalyticsFacts'
 import { CollectedBusinessChain1794580000000 } from '../../database/migrations/1794580000000-CollectedBusinessChain'
 import { BusinessChainRelationIndexes1794581000000 } from '../../database/migrations/1794581000000-BusinessChainRelationIndexes'
+import { AutomaticRelations1795560000000 } from '../../database/migrations/1795560000000-AutomaticRelations'
 it('schedule receipts do not invalidate facts while actual capture changes still do',()=>{
  const batch={id:'b',source_as_of:'now',metadata:{timestampSync:{orders:{watermark:'one'}}}}
  const expected=chainSourceSignature(batch)
@@ -25,7 +26,7 @@ integration('business chain selective PostgreSQL writes',()=>{
  const captured='2026-11-18T00:00:00Z'
  beforeAll(async()=>{
   db=await new DataSource({type:'postgres',host:'127.0.0.1',port:55432,username:'autoflow_demo',database,
-   password:readFileSync(resolve(__dirname,'../../../../.runtime/local-demo/database-password'),'utf8').trim(),synchronize:false}).initialize()
+   password:process.env.CHAIN_STORAGE_TEST_PASSWORD??readFileSync(resolve(__dirname,'../../../../.runtime/local-demo/database-password'),'utf8').trim(),synchronize:false}).initialize()
   q=db.createQueryRunner();await q.connect();schema='chain_writes_'+randomUUID().replaceAll('-','')
   await q.query(`CREATE SCHEMA ${schema}`);await q.query(`SET search_path TO ${schema}`)
   await q.query('CREATE TABLE users(id uuid PRIMARY KEY)')
@@ -35,6 +36,7 @@ integration('business chain selective PostgreSQL writes',()=>{
   await new CollectedAnalyticsFacts1794500000000().up(q)
   await new CollectedBusinessChain1794580000000().up(q)
   await new BusinessChainRelationIndexes1794581000000().up(q)
+  await new AutomaticRelations1795560000000().up(q)
   await q.query(`CREATE TABLE chain_write_audit(table_name text,operation text,row_data jsonb);
    CREATE FUNCTION record_chain_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
     INSERT INTO chain_write_audit VALUES(TG_TABLE_NAME,TG_OP,CASE WHEN TG_OP='DELETE' THEN to_jsonb(OLD) ELSE to_jsonb(NEW) END);
@@ -68,6 +70,22 @@ integration('business chain selective PostgreSQL writes',()=>{
   const rows=await writes()
   expect(rows.map(r=>[r.table_name,r.operation,r.row_data.source_id])).toEqual([['hz_fop_source_documents','UPDATE','a1']])
   expect((await q.query('SELECT count(*)::int n FROM hz_fop_order_relation_paths'))[0].n).toBe(2)
+ })
+ it('queues both roots after reassignment and preserves paths across relation write batches',async()=>{
+  await q.query(`INSERT INTO hz_fop_collected_orders(batch_id,source_id,order_number,search_text,display,raw)
+   SELECT $1,'root-'||n,'TO-'||n,'','{}',jsonb_build_object('id','root-'||n,'billno','TO-'||n,
+     'org_id','100000','hzkj_orders_billentry',jsonb_build_array()) FROM generate_series(1,201) n`,[batch])
+  await q.query('DELETE FROM hz_fop_relation_refresh WHERE batch_id=$1',[batch])
+  await change('a1',{hzkj_order_id:'2',hzkj_order_no:'TO2'})
+  await q.query(`INSERT INTO hz_fop_collected_entities(batch_id,entity_type,source_id,search_text,display,raw,captured_at)
+   SELECT $1,'allocation','extra-'||n,'','{}',jsonb_build_object('id','extra-'||n,'org_id','100000',
+     'hzkj_order_id','root-'||n,'hzkj_order_no','TO-'||n),$2 FROM generate_series(1,201) n`,[batch,captured])
+  await rebuildCollectedChain(q.manager,batch)
+  const refreshed=await q.query('SELECT root_id FROM hz_fop_relation_refresh WHERE batch_id=$1 ORDER BY root_id',[batch])
+  expect(refreshed).toHaveLength(203)
+  expect(refreshed.slice(0,2)).toEqual([{root_id:'1'},{root_id:'2'}])
+  expect(await q.query('SELECT count(*)::int n FROM hz_fop_order_relation_paths')).toEqual([{n:203}])
+  expect(await q.query('SELECT source_id FROM hz_fop_relation_dirty_sources WHERE batch_id=$1',[batch])).toEqual([])
  })
  it('deletes only disappeared paths before relations and retains unrelated composite-key paths',async()=>{
   const before=await q.query('SELECT * FROM hz_fop_order_relation_paths ORDER BY order_document_id')

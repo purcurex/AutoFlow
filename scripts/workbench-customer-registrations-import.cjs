@@ -22,7 +22,7 @@ async function loadCustomerRegistrationCapture(directory, expected) {
   if (rows.length !== m.rowCount || seen.size !== m.sourceRowCount) throw Error('capture_count_mismatch')
   return { manifest: m, rows, window }
 }
-async function importCustomerRegistrations(db, batchId, capture, normalize) {
+async function importCustomerRegistrations(db, batchId, capture, normalize, { incremental=false, pageOnly=false }={}) {
   const { manifest: m, rows, window } = capture
   const normalized = rows.map(raw => normalize(raw,{companyId:m.companyId,capturedAt:m.capturedAt}))
   if (normalized.some(r => r.created_at && (r.created_at < window.start || r.created_at >= window.end))) throw Error('row_outside_creation_window')
@@ -31,10 +31,14 @@ async function importCustomerRegistrations(db, batchId, capture, normalize) {
     if (batches.length !== 1 || b.company_id !== m.companyId || b.tenant_id !== m.context.tenantId) throw Error('active_batch_scope_mismatch')
     const prior = b.metadata?.analyticsCaptures?.registrations
     if (prior && Date.parse(prior.capturedAt) > Date.parse(m.capturedAt)) throw Error('stale_registration_capture')
-    await q.query('DELETE FROM hz_fop_collected_customer_registrations WHERE batch_id=$1',[batchId])
+    if(!incremental)await q.query('DELETE FROM hz_fop_collected_customer_registrations WHERE batch_id=$1',[batchId])
     for (let i=0;i<normalized.length;i+=200) await q.query(`INSERT INTO hz_fop_collected_customer_registrations(batch_id,source_id,company_id,source_entity,source_owner_user_id,created_at,raw,captured_at)
       SELECT $1,x.source_id,x.company_id,x.source_entity,x.source_owner_user_id,x.created_at,x.raw,x.captured_at
-      FROM jsonb_to_recordset($2::jsonb) x(source_id text,company_id text,source_entity text,source_owner_user_id text,created_at timestamptz,raw jsonb,captured_at timestamptz)`,[batchId,JSON.stringify(normalized.slice(i,i+200))])
+      FROM jsonb_to_recordset($2::jsonb) x(source_id text,company_id text,source_entity text,source_owner_user_id text,created_at timestamptz,raw jsonb,captured_at timestamptz)
+      ON CONFLICT(batch_id,source_id) DO UPDATE SET company_id=excluded.company_id,source_entity=excluded.source_entity,
+        source_owner_user_id=excluded.source_owner_user_id,created_at=excluded.created_at,raw=excluded.raw,captured_at=excluded.captured_at
+      WHERE hz_fop_collected_customer_registrations.captured_at <= excluded.captured_at`,[batchId,JSON.stringify(normalized.slice(i,i+200))])
+    if(pageOnly)return {imported:true,rowCount:rows.length}
     const metadata = { captureId:m.captureId,capturedAt:m.capturedAt,companyId:m.companyId,coverage:m.coverage,scopeProof:m.scopeProof,connectionProof:m.connectionProof,consistentSnapshot:false,from:m.from,toExclusive:m.toExclusive,start:window.start,end:window.end,rowCount:rows.length,sourceRowCount:m.sourceRowCount,pageCount:m.pages.length,operation:m.operation,sourceEntity:m.sourceEntity }
     await q.query("UPDATE hz_fop_collected_batches SET metadata=jsonb_set(metadata,'{analyticsCaptures}',coalesce(metadata->'analyticsCaptures','{}'::jsonb)||$2::jsonb) WHERE id=$1",[batchId,JSON.stringify({registrations:metadata})])
     return { imported:true,rowCount:rows.length,unknownCreationTime:normalized.filter(r=>!r.created_at).length,automaticCallsEnabled:false }

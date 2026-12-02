@@ -4562,6 +4562,17 @@ COMMENT ON COLUMN public.hz_fop_inventory_line_details.raw_line_status IS 'å®žé™
 
 
 --
+-- Name: hz_fop_openapi_tokens; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hz_fop_openapi_tokens (
+    scope text NOT NULL,
+    encrypted_token text NOT NULL,
+    expires_at timestamp with time zone NOT NULL
+);
+
+
+--
 -- Name: hz_fop_order_flags; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -11300,6 +11311,14 @@ ALTER TABLE ONLY public.hz_fop_exception_dirty
 
 ALTER TABLE ONLY public.hz_fop_exception_versions
     ADD CONSTRAINT hz_fop_exception_versions_pkey PRIMARY KEY (batch_id);
+
+
+--
+-- Name: hz_fop_openapi_tokens hz_fop_openapi_tokens_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hz_fop_openapi_tokens
+    ADD CONSTRAINT hz_fop_openapi_tokens_pkey PRIMARY KEY (scope);
 
 
 --
