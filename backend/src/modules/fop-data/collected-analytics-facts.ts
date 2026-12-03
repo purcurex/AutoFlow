@@ -137,9 +137,8 @@ export function normalizeCollectedAnalyticsFact(entityType: CollectedAnalyticsEn
       line.sourceType = text(entry.hzkj_entry_src_type)
       link({ entityType: receiptSource(entry.hzkj_entry_src_type), sourceId: null, documentNumber: text(entry.hzkj_src_order), lineId, sourcePath: prefix + 'hzkj_src_order' })
     } else if (entityType === 'purchase') {
-      line.quantities = pickDecimals(entry, { quantity: 'hzkj_qty', transportedQuantity: 'hzkj_transportqty', receivedQuantity: 'hzkj_receiveqty', inboundQuantity: 'hzkj_invqty', actualQuantity: 'hzkj_actual_quantity' })
+      line.quantities = pickDecimals(entry, { quantity: 'hzkj_qty', receivedQuantity: 'hzkj_receiveqty', actualQuantity: 'hzkj_actual_quantity' })
       line.amounts = pickDecimals(entry, { amount: 'hzkj_amount', settlementAmount: 'hzkj_settlement_amount', settlementFreight: 'hzkj_settle_shipping', payableAmount: 'hzkj_payableamount' })
-      line.dates = pickDates(entry, { promisedAt: 'hzkj_promisedate', deliveryAt: 'hzkj_deliverdate' }, prefix)
       line.warehouse = reference(entry, 'hzkj_warehouse')
       link({ entityType: 'fulfillment', sourceId: id(entry.hzkj_salbillid), documentNumber: text(entry.hzkj_salbillnumber), sourceLineId: id(entry.hzkj_salbillentryid), lineId, sourcePath: prefix + 'hzkj_salbillnumber' })
       link({ entityType: text(entry.hzkj_srcbillentity), sourceId: id(entry.hzkj_srcbillid), documentNumber: text(entry.hzkj_srcbillnumber), sourceLineId: id(entry.hzkj_srcbillentryid), lineId, sourcePath: prefix + 'hzkj_srcbillnumber' })

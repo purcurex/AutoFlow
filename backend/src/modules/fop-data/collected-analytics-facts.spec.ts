@@ -83,18 +83,24 @@ describe('collected analytics projection', () => {
     expect(result.facts.sourceLinks).toContainEqual(expect.objectContaining({ lineId: '5', entityType: 'fulfillment', documentNumber: 'ORDER-1' }))
   })
 
-  it('keeps purchase payment and shipment states separate and preserves exact source-line links', () => {
+  it('projects purchase statuses, retained quantities and links without retired line fields', () => {
+    const sourceLine = {
+      id: '25', hzkj_qty: '3', hzkj_receiveqty: '1', hzkj_actual_quantity: '2',
+      hzkj_salbillid: '901', hzkj_salbillnumber: 'ORDER-1', hzkj_salbillentryid: '81',
+      hzkj_transportqty: '1', hzkj_invqty: '0', hzkj_promisedate: '2026-11-09', hzkj_deliverdate: '2026-11-10',
+    }
     const result = normalizeCollectedAnalyticsFact('purchase', {
       ...identity, hzkj_actual_amount: '200.01', hzkj_pay_time: '2026-11-02T00:00:00Z',
       hzkj_pay_status: '1', hzkj_paystatus: 'B', hzkj_ship_status: '0', hzkj_logisticsstatus: 'B',
-      hzkj_billentry: [{ id: '25', hzkj_qty: '3', hzkj_salbillid: '901', hzkj_salbillnumber: 'ORDER-1', hzkj_salbillentryid: '81', hzkj_deliverdate: '2026-11-10', hzkj_transportqty: '1', hzkj_invqty: '0' }],
+      hzkj_billentry: [sourceLine],
     }, context)
     expect(result.facts.statuses).toMatchObject({ payment: '1', standardPayment: 'B', shipment: '0', logistics: 'B' })
     expect(result.facts.amounts.actualPayment).toBe('200.01')
     expect(result.paid_at).toBe('2026-11-02T00:00:00.000Z')
     expect(result.facts.sourceLinks).toContainEqual(expect.objectContaining({ sourceId: '901', documentNumber: 'ORDER-1', sourceLineId: '81', lineId: '25' }))
-    expect(result.facts.lines[0].quantities).toMatchObject({ quantity: '3', transportedQuantity: '1', inboundQuantity: '0' })
-    expect(result.facts.lines[0].dates.deliveryAt.precision).toBe('day')
+    expect(result.facts.lines[0].quantities).toEqual({ quantity: '3', receivedQuantity: '1', actualQuantity: '2' })
+    expect(result.facts.lines[0].dates).toEqual({})
+    expect(result.raw.hzkj_billentry).toEqual([sourceLine])
   })
 
   it('preserves finite native dispatch decimal amounts without inventing missing values', () => {
