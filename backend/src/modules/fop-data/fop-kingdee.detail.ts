@@ -1,3 +1,4 @@
+import { isFulfillmentOrderType } from './order-document-type'
 import { FopPermissionDeniedError, type FopOrder } from './fop-data.types'
 
 type Row = Record<string, unknown>
@@ -21,7 +22,7 @@ export function applyKingdeeOrderDetail(order: FopOrder, original: Row, value: u
   const detail = object(page.rows[0])
   if (detail.id !== order.id || detail.billno !== order.orderNumber || !order.customerId || !order.owner?.id
     || detail.hzkj_customer_id !== order.customerId || detail.hzkj_operator_id !== order.owner.id
-    || detail.hzkj_billtype_number !== 'hzkj_orders_BT'
+    || !isFulfillmentOrderType(detail.hzkj_billtype_number) || order.orderTypeCode != null && detail.hzkj_billtype_number !== order.orderTypeCode
     || detail.billstatus !== original.billStatus || detail.hzkj_orderstatus !== original.orderStatus) {
     throw new FopPermissionDeniedError('Fulfillment detail scope or state changed')
   }

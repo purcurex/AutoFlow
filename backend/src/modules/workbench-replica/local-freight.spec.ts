@@ -1,7 +1,26 @@
-import { aggregateLocalFreight, localFreightPeriods, localFreightQuery } from './local-freight'
+import { aggregateLocalFreight, freightAxisReference, localFreightPeriods, localFreightQuery } from './local-freight'
 const query = { grain: 'month' as const, year: 2026, currency: 'CNY', dimension: 'carrier' as const }
 const now = new Date('2026-11-16T08:00:00Z')
 const row = (patch: Record<string, unknown> = {}) => ({ day: '2026-11-09', currency: 'CNY', dimension_id: '1', label: '服务商', amount: '0.10', bill_count: 1, weight_kg: '0.2', weighted_amount: '0.10', weight_count: 1, ...patch })
+it('shares freight axis references while retaining the selected month totals, categories and quality window',()=>{
+ const buckets=[row({day:'2026-08-09',dimension_id:'past',amount:'999'}),row({day:'2026-10-09',amount:'100'}),row({amount:'10'})]
+ const current={...query,monthOf:'2026-11'},previous={...query,monthOf:'2026-10'},half={...query,range:'last6months' as const}
+ const refs=[current,previous,half].map(q=>freightAxisReference(buckets,q,now))
+ expect(refs[0]).toEqual(refs[1]);expect(refs[1]).toEqual(refs[2])
+ expect(refs[0]!.bounds.find(b=>b.period==='halfYear'&&b.metric==='amount')!.max).toBe(999)
+ const result=aggregateLocalFreight(buckets,current,now)
+ expect(result.totals.amount).toBe('10');expect(result.series.map(s=>s.id)).toEqual(['1'])
+ const statement=localFreightQuery('b','100000',['allowed'],previous,now)
+ expect(statement.params[4]).toBe('2026-11-16')
+ expect(statement.params.slice(-2)).toEqual(['2026-10-01','2026-10-31'])
+})
+it('includes owner department subtotal peaks and signed comparison values in reference bounds',()=>{
+ const buckets=[row({dimension_id:'a',amount:'30'}),row({dimension_id:'b',amount:'70'}),row({day:'2026-10-09',dimension_id:'a',amount:'500'})]
+ const ref=freightAxisReference(buckets,{...query,dimension:'owner',monthOf:'2026-11'},now,[{employeeId:'a',departmentId:'d1'},{employeeId:'b',departmentId:'d1'}])!
+ expect(ref.bounds.find(b=>b.period==='current'&&b.metric==='amount')!.max).toBe(100)
+ expect(ref.bounds.find(b=>b.period==='current'&&b.metric==='delta')!.min).toBe(-470)
+ expect(ref.bounds.find(b=>b.period==='halfYear'&&b.metric==='amount')!.max).toBe(600)
+})
 describe('rolling six-month freight range',()=>{
  it.each([
   ['2026-11-25T02:00:00Z',2026,'2026-06-01','2026-11-25'],

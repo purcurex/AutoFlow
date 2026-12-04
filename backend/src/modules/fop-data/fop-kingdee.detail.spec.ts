@@ -108,3 +108,12 @@ it('rejects an unauthorized organization even on the count shortcut', async () =
     { queue: 'review', page: 1, pageSize: 1, projection: 'count' })).rejects.toBeInstanceOf(FopPermissionDeniedError)
   expect(requests).toHaveLength(1)
 })
+import { applyKingdeeOrderDetail } from './fop-kingdee.detail'
+import type { FopOrder } from './fop-data.types'
+it('enriches a sample detail without allowing a native bill type change',()=>{
+ const sample={id:detail().id,orderNumber:detail().billno,customerId:'200',owner:{id:'500'},orderTypeCode:'hzkj_orders_BT_Sample',items:[]} as unknown as FopOrder
+ const page=(type:string)=>({pageNo:1,pageSize:1,lastPage:true,totalCount:1,rows:[{...detail(),hzkj_billtype_number:type}]})
+ applyKingdeeOrderDetail(sample,fixture(),page('hzkj_orders_BT_Sample'))
+ expect(sample.shippingRecipient?.city).toBe('London')
+ expect(()=>applyKingdeeOrderDetail(sample,fixture(),page('hzkj_orders_BT'))).toThrow(FopPermissionDeniedError)
+})

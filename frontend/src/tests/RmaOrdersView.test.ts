@@ -59,7 +59,7 @@ describe('sales RMA workbench', () => {
     expect(wrapper.findAll('select[aria-label="售后类型筛选"] option').map(option => option.text())).toEqual(['全部', '仅退款', '退货退款', '补发货'])
     expect(wrapper.get('.rma-reason').text()).toBe('<img src=x onerror=alert(1)>')
     expect(wrapper.get('.rma-reason').find('img').exists()).toBe(false)
-    expect(getRmaOrders).toHaveBeenLastCalledWith(expect.objectContaining({ flowStatus: 'active', pageSize: 100 }), expect.any(AbortSignal))
+    expect(getRmaOrders).toHaveBeenLastCalledWith(expect.objectContaining({ flowStatus: 'active', pageSize: 1000 }), expect.any(AbortSignal))
     await wrapper.get('[data-testid="export-orders"]').trigger('click'); await flushPromises()
     expect(exportRmaOrders).toHaveBeenLastCalledWith(expect.anything(), 'filtered', [], expect.any(AbortSignal))
     expect(wrapper.findAll('thead th:first-child input[type=checkbox]')).toHaveLength(1)

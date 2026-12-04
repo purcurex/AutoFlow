@@ -80,8 +80,8 @@ it('excludes stock-covered and already shipped orders from pending purchasing', 
 
 import { compareFulfillmentOrders } from './fop-order-sort'
 it('sorts delivery stages before payment time in shared export ordering',()=>{
- const pending={...order(),id:'z',consumerPaidAt:'2026-01-01T00:00:00Z',dispatchTaskStatus:'dispatch_pending' as const}
- const tracked={...order(),id:'a',consumerPaidAt:'2026-02-01T00:00:00Z',dispatchTaskStatus:'dispatch_tracking' as const}
+ const pending={...order(),id:'z',consumerPaidAt:'2026-01-01T00:00:00Z',businessStatus:{order:'paid'} as FopOrder['businessStatus']}
+ const tracked={...order(),id:'a',consumerPaidAt:'2026-02-01T00:00:00Z',businessStatus:{order:'partial_fulfilled'} as FopOrder['businessStatus']}
  expect(compareFulfillmentOrders(pending,tracked,{queue:'dispatch',sortBy:'dispatchDocumentStatus',sortOrder:'asc'})).toBeLessThan(0)
  expect(compareFulfillmentOrders(pending,tracked,{queue:'dispatch',sortBy:'dispatchDocumentStatus',sortOrder:'desc'})).toBeGreaterThan(0)
 })
@@ -95,8 +95,8 @@ it('keeps native purchased refund follow-up when an old shipment projection says
   expect(isStageCompleted(row,'procurement')).toBe(true)
 })
 
-it.each(['refunded','voided','expired','unpaid'])('excludes source payment %s from unpaid only',sourcePaymentStatus=>{
- expect(matchesQueue({...order(),paymentStatus:'unpaid',sourcePaymentStatus},'unpaid')).toBe(false)
+it.each(['refunded','voided','expired','unpaid'])('does not exclude unpaid for auxiliary source payment %s',sourcePaymentStatus=>{
+ expect(matchesQueue({...order(),paymentStatus:'unpaid',sourcePaymentStatus},'unpaid')).toBe(true)
  expect(matchesQueue({...order(),paymentStatus:'paid',reviewStatus:'pending',sourcePaymentStatus},'review')).toBe(true)
 })
 it.each(['paid','pending','partially_refunded',null])('retains nonexcluded source payment %s',sourcePaymentStatus=>{
@@ -106,9 +106,9 @@ it.each(['paid','pending','partially_refunded',null])('retains nonexcluded sourc
 it.each([
  ['paid','unfulfilled',true,false],['processing','partial',true,false],
  ['fulfillment_cancelled','unfulfilled',false,false],['cancelled','unfulfilled',false,false],
- ['partial_fulfilled','fulfilled',false,true],['fulfilled','fulfilled',false,true],
- ['fulfilled','unfulfilled',true,false],['processing','fulfilled',false,true],
- ['paid',undefined,false,false],['fulfilled',undefined,false,false],
+ ['partial_fulfilled','fulfilled',true,false],['fulfilled','fulfilled',false,true],
+ ['fulfilled','unfulfilled',false,true],['processing','fulfilled',true,false],
+ ['paid',undefined,true,false],['fulfilled',undefined,false,true],
 ])('routes native %s using independent source shipment %s', (state,sourceShipment,pending,completed)=>{
  const row={...order(),reviewStatus:'approved',logisticsInfo:[{packageTrackingNumber:'TRACK'}],businessStatus:{order:state,sourceShipment}} as unknown as FopOrder
  expect(matchesQueue(row,'dispatch')).toBe(pending)
@@ -121,10 +121,15 @@ it('keeps sync failures in normal dispatch stages and exceptions until successfu
  expect(matchesQueue(row,'dispatch')).toBe(true)
  expect(isStageCompleted(row,'dispatch')).toBe(false)
  row.businessStatus!.order='fulfilled'
- expect(isStageCompleted(row,'dispatch')).toBe(false)
+ expect(isStageCompleted(row,'dispatch')).toBe(true)
  row.businessStatus!.sourceShipment='fulfilled'
  expect(isStageCompleted(row,'dispatch')).toBe(true)
  row.dispatchDocuments![0].deliveryStatus='FULFILLED'
  expect(matchesQueue(row,'exceptions')).toBe(false)
  expect(isStageCompleted(row,'dispatch')).toBe(true)
+})
+
+it.each(['cancelled','unpaid','sku_unlinked','fulfillment_cancelled','unknown'])('does not treat a paid receipt as post-payment order status %s', status=>{
+ const item=order();item.procurementProgress!.purchaseOrder='not_ordered';item.businessStatus={order:status} as FopOrder['businessStatus']
+ expect(matchesQueue(item,'procurement')).toBe(false)
 })

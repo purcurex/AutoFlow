@@ -200,3 +200,13 @@ input.workbench-page-checkbox{width:15px;height:15px;min-width:15px;margin:0 7px
   padding-left:var(--workbench-document-inset);
 }
 @media(max-width:700px){.role-workbench.app-page { --workbench-document-inset:16px; }}
+
+/* An empty/loading table must fill its viewport so totals remain at the bottom.
+   Compensate for the shared column-fit zoom without stretching populated rows. */
+@media(min-width:768px){
+  .role-workbench.app-page .workbench-scroll-viewport > table:has(> tbody > .workbench-state-row:only-child):has(> .app-table-totals){
+    height:calc((var(--list-viewport-height) - 2px) / var(--task-table-scale,1));
+  }
+  .role-workbench.app-page .workbench-scroll-viewport > table:has(> tbody > .workbench-state-row:only-child):has(> .app-table-totals) > :is(thead,tfoot){height:1px}
+  .role-workbench.app-page .workbench-scroll-viewport > table:has(> .app-table-totals) > tbody:has(> .workbench-state-row:only-child){height:100%}
+}

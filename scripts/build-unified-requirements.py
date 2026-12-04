@@ -65,11 +65,9 @@ section{margin-bottom:36px}section h3{margin-top:24px}p{text-indent:2em}h1,h2,h3
 </style>'''
  spec=importlib.util.spec_from_file_location('hz_theme','/Library/VSCode/.hyperzone/html-style/render_html.py')
  theme=importlib.util.module_from_spec(spec);spec.loader.exec_module(theme)
- document=theme.render(TITLE,'FOP改造需求 · 接口补充 · 源端核验 · 交付验收',css+body,'FOP待办精简版','2026-11-25')
+ document=theme.render(TITLE,'FOP改造需求 · 接口补充 · 源端核验 · 交付验收',css+body,'当前需求与部署版','2026-12-04')
  document=document.replace('<h2>'+TITLE+'</h2>','<h2>HyperZone 统一需求说明</h2><small class="project-subtitle">智能办公平台项目</small>',1)
  theme.validate(document);OUTPUT.write_text(document)
- core=theme.render('增量同步核心方案与改造清单','34项有效契约复评 · FOP开发清单 · 29项新版＋5项沿用',(DEST/'source/incremental-sync-core.body.html').read_text(),'34项契约复评','2026-11-27')
- theme.validate(core);(ROOT/'docs/solutions/HyperZone增量同步核心方案与改造清单.html').write_text(core)
  inputs=matrix_files+[CURRENT_REVIEW,PACKAGE_LOGISTICS_PROOF,API_PROOF,API_AUDIT,TIME_CAPABILITIES,PAGED_PROFILE,EMPLOYEE_PROOF,SOURCE,CONTRACT,DOMAIN,TIMESTAMP,TIMESTAMP_PROFILE,TIMESTAMP_PROOF,ANALYTICS,QUEUE_SCOPE,ANALYTICS_PROOF,PURCHASE_RETURN_PROOF,SALES_UNPAID_PROOF,SALES_REVIEW_PROOF,BUSINESS_STATUS_PROOF,Path(__file__).resolve()]
  # Chapter 05 describes implemented request/timing behavior; detect stale code evidence.
  inputs += [ROOT/p for p in [
@@ -167,13 +165,12 @@ section{margin-bottom:36px}section h3{margin-top:24px}p{text-indent:2em}h1,h2,h3
  inputs += [ROOT/p for p in review['implementationFiles']]
  production_proof=json.loads(PRODUCTION_PROOF.read_text())
  inputs += [PRODUCTION_PROOF]+[ROOT/p for p in production_proof['implementationFiles']]
- inputs += [DEST/'api-contract-1546-assessment.json', ROOT/'docs/solutions/HyperZone增量同步核心方案与改造清单.html', DEST/'source/incremental-sync-core.body.html']
  manifest={'document':str(OUTPUT.relative_to(ROOT)),'audience':'FOP and local application developers','focus':'fop-outstanding-requirements','preferredSync':'timestamp-with-reconciliation','timestampRuntimeEnabled':api_proof.get('normalApiOperation20261118',{}).get('automaticCallsEnabled') is True,'strictServicesOptional':True,'sections':6,'analyticsChapter':False,'queueScopeReview':False,'services':[x[0] for x in SERVICES],'operations':[x[2] for x in SERVICES],'upstreamCalled':False,'sha256':hashlib.sha256(document.encode()).hexdigest(),'inputHashes':{str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs}}
  (DEST/'build-manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n')
  index={'document':'../requirements/'+OUTPUT.name,'focus':'fop-outstanding-requirements','preferredSync':'timestamp-with-reconciliation','firstPhaseCapabilities':['TIME_QUERY','FULL_DETAIL','RECONCILE'],'strictServicesOptional':True,'services':[{'id':code,'operation':key,'title':label,'anchor':'sync-api','optional':True} for code,label,key,_ in SERVICES]}
  (ROOT/'docs/integrations/fop-extension-requirements-index.json').write_text(json.dumps(index,ensure_ascii=False,indent=2)+'\n')
  package=DEST/'HyperZoneFOP同步服务开发交付包.zip'
  with zipfile.ZipFile(package,'w',zipfile.ZIP_DEFLATED) as z:
-  for p in matrix_files+[DEST/'api-contract-1546-assessment.json',ROOT/'docs/solutions/HyperZone增量同步核心方案与改造清单.html',PRODUCTION_PROOF,PRODUCTION_MANUAL,CURRENT_REVIEW,PACKAGE_LOGISTICS_PROOF,API_PROOF,API_AUDIT,TIME_CAPABILITIES,PAGED_PROFILE,EMPLOYEE_PROOF,OUTPUT,CONTRACT,DOMAIN,TIMESTAMP,TIMESTAMP_PROFILE,TIMESTAMP_PROOF,ANALYTICS_PROOF,PURCHASE_RETURN_PROOF,SALES_UNPAID_PROOF,SALES_REVIEW_PROOF,BUSINESS_STATUS_PROOF]:z.write(p,str(p.relative_to(ROOT/'docs')))
+  for p in matrix_files+[PRODUCTION_PROOF,PRODUCTION_MANUAL,CURRENT_REVIEW,PACKAGE_LOGISTICS_PROOF,API_PROOF,API_AUDIT,TIME_CAPABILITIES,PAGED_PROFILE,EMPLOYEE_PROOF,OUTPUT,CONTRACT,DOMAIN,TIMESTAMP,TIMESTAMP_PROFILE,TIMESTAMP_PROOF,ANALYTICS_PROOF,PURCHASE_RETURN_PROOF,SALES_UNPAID_PROOF,SALES_REVIEW_PROOF,BUSINESS_STATUS_PROOF]:z.write(p,str(p.relative_to(ROOT/'docs')))
  print(json.dumps({'document':str(OUTPUT),'sections':6,'preferredSync':'timestamp-with-reconciliation','optionalStrictServices':6,'timestampRuntimeEnabled':api_proof.get('normalApiOperation20261118',{}).get('automaticCallsEnabled') is True,'htmlBytes':OUTPUT.stat().st_size,'package':str(package),'upstreamCalled':False},ensure_ascii=False))
 if __name__=='__main__':build()

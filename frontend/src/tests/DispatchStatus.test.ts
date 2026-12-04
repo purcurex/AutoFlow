@@ -19,3 +19,9 @@ describe('待履约包裹聚合阶段', () => {
     view.unmount()
   })
 })
+
+it.each([['unfulfilled','待履约'],['partial_fulfilled','部分履约'],['fulfilled','已履约'],['fulfillment_cancelled','履约取消']] as const)('renders fulfillment state %s without dispatch documents', (stage,label) => {
+ const view=mount(DispatchStatus,{props:{queue:'dispatch',stage,documents:null},global:{plugins:[createI18n({legacy:false,locale:'zh-CN',messages:{}})]}})
+ expect(view.text()).toBe(label)
+ view.unmount()
+})

@@ -1,0 +1,153 @@
+{
+  "checkedAt": "2026-12-04T12:55:17+08:00",
+  "count": 23,
+  "additionalEntry": "履约进度查询",
+  "upstreamCalled": false,
+  "businessCodeChanged": true,
+  "localReadCheck": {
+    "checkedAt": "2026-12-04T04:37:18.018Z",
+    "scope": "active company replica, all source owners; not a specific user result",
+    "upstreamCalled": false,
+    "writes": false,
+    "checks": [
+      {
+        "name": "unpaid_linked",
+        "rows": [
+          {
+            "raw_order_status": "1",
+            "type": "hzkj_orders_BT",
+            "count": 25181
+          },
+          {
+            "raw_order_status": "1",
+            "type": "hzkj_orders_BT_Sample",
+            "count": 3
+          }
+        ],
+        "total": 25184
+      },
+      {
+        "name": "unpaid_unlinked",
+        "rows": [
+          {
+            "raw_order_status": "no",
+            "type": "hzkj_orders_BT",
+            "count": 19207
+          }
+        ],
+        "total": 19207
+      },
+      {
+        "name": "dispatch_pending",
+        "rows": [
+          {
+            "raw_order_status": "2",
+            "type": "hzkj_orders_BT",
+            "count": 257
+          },
+          {
+            "raw_order_status": "3",
+            "type": "hzkj_orders_BT",
+            "count": 200
+          },
+          {
+            "raw_order_status": "5",
+            "type": "hzkj_orders_BT",
+            "count": 1
+          }
+        ],
+        "total": 458
+      },
+      {
+        "name": "dispatch_unfulfilled",
+        "rows": [
+          {
+            "raw_order_status": "2",
+            "type": "hzkj_orders_BT",
+            "count": 257
+          },
+          {
+            "raw_order_status": "3",
+            "type": "hzkj_orders_BT",
+            "count": 200
+          }
+        ],
+        "total": 457
+      },
+      {
+        "name": "dispatch_partial",
+        "rows": [
+          {
+            "raw_order_status": "5",
+            "type": "hzkj_orders_BT",
+            "count": 1
+          }
+        ],
+        "total": 1
+      },
+      {
+        "name": "dispatch_completed_all",
+        "rows": [
+          {
+            "raw_order_status": "4",
+            "type": "hzkj_orders_BT",
+            "count": 31821
+          },
+          {
+            "raw_order_status": "4",
+            "type": "hzkj_orders_BT_Sample",
+            "count": 8
+          }
+        ],
+        "total": 31829
+      }
+    ],
+    "types": [
+      {
+        "type": "hzkj_orders_BT",
+        "count": 77664
+      },
+      {
+        "type": "hzkj_orders_BT_Sample",
+        "count": 14
+      }
+    ]
+  },
+  "sources": {
+    "frontend/src/views/autoflow/WorkbenchView.vue": "74b25f0badf8f6295f572f2e50f059ffd96088bb3896f64c293ed556e9edb671",
+    "frontend/src/utils/workbench.ts": "d88d6566dec4404d9c76ed191731d0b1371684b8a91854962cf4146db98cb1cb",
+    "frontend/src/utils/workbench-time-range.ts": "21fc2ccdfa0d6286abb70c93cd15f83749237c2f9505fa60f146d0832ffe4f9b",
+    "frontend/src/api/fop-orders.ts": "3f1eaa3261960bd682a2ba406b6cc3114176f87c07f025bdc442cdb083cb7e2a",
+    "frontend/src/utils/completed-orders.ts": "72e2a6343536031e1d42a27bfaaa5533f8472c9d21db5516b943cc342b0bb885",
+    "frontend/src/utils/workbench-status.ts": "d6a1ea901df65f918780e4d293c592961d6aad6ac8829a89e221bdb75a50320c",
+    "frontend/src/views/autoflow/FopOrdersView.vue": "6935d6b3243f2c5fea0b452b03b24a2a146c94872e7671fb641870f7a016ceab",
+    "frontend/src/views/autoflow/StockOrdersView.vue": "a127944bf5ecd069b9eabd2055e0622221d14181f7e4b98dea1bd0c544c35919",
+    "frontend/src/views/autoflow/PurchaseGroupsView.vue": "90b2512befe44d596452fec62bdb7e72015c35b25a1be920751c975e76bb8fcd",
+    "frontend/src/views/autoflow/OrderProgressView.vue": "bc1fbf45a30b1f375a3f760e3122ab2d6df622ec3fdb4087fc3eb06219429d2a",
+    "backend/src/modules/workbench-replica/collected-workbench.service.ts": "ed4a3da2edbda164cd6be5984b75fb01f753b15057ccd77af2f918a0c172c173",
+    "backend/src/modules/workbench-replica/collected-workbench-query.ts": "979299e73f04cb42a69327f52dd8f1a1e947d4230d3c5c61261f1840ce6123fa",
+    "backend/src/modules/fop-data/local-workbench-scope.ts": "6e8df6b68ef5177a506aa904513c8da6387c1348602a192aefb2770386ee354b",
+    "backend/src/modules/workbench-replica/local-workbench-organization.ts": "91cb197a5af0148feb3e40d8bae7b13c01b1a9ac51eb449d9cdc2cc47bbe7b18",
+    "backend/src/modules/fop-data/collected-order-normalizer.ts": "85bcd75f7a39b76b73a3601dbdce67973f88abf1ee2189eb22171a2d933c074a",
+    "backend/src/modules/fop-data/order-business-status.ts": "4b6d58774426ec495726444258c83f530a79f8ba71482ecd1c975fa05ed31c35",
+    "backend/src/modules/workbench-replica/collected-rma-query.ts": "eaedbaad62bf806687c058bd22c91364c33ec7d6b71e167a8e34491cd7c36d80",
+    "backend/src/modules/fop-data/collected-rma.ts": "88529417448cc8d79bea2df7223f18274bf68f252d3f6e0e9b1e026243589d25",
+    "backend/src/modules/workbench-replica/collected-stock-query.ts": "e2d8e1a01055efe11bb747cf94262926802bf9f64a2abe5dd7b76c750b30e1f5",
+    "backend/src/modules/fop-data/stock-native-status.ts": "b1d4b531a7ef474ae5b78e95b0a5bb3834671d556d9c373aed0ab84d37f6b5dc",
+    "backend/src/modules/workbench-replica/collected-allocation-query.ts": "c60a85ea0095af2252b5d205149235237af9f8a0ce84437bfdeb98d5d58b122a",
+    "backend/src/modules/workbench-replica/collected-inbound-query.ts": "562815d49f5e2dd632e8759b9ed79f5b841c7d4fffd1ea58f47d182bcb04cd86",
+    "backend/src/modules/workbench-replica/inbound-stock-parcels.ts": "f773ce15277397ed85f1b0835898c5cec7c50edd39f0c8d796332898fa21469d",
+    "backend/src/modules/workbench-replica/collected-material-returns.ts": "9ca1f6bf3bc5cbb27b56d7654379ac3ed18248322e36d5c74d08c0eb933a48a7",
+    "scripts/purchase-material-return-facts.cjs": "4306694fc37c099170ce9e6308354cf40821aa6cd4c16e24582be7f6d175d52d",
+    "backend/src/modules/workbench-replica/collected-dispatch-page.ts": "e28866f62369fdbff76043d9811e80602c1bab6c4c3e1fbbdf8661a25f1151bf",
+    "backend/src/modules/workbench-replica/collected-stock-exceptions.ts": "b06311fe29f2d9df486bd68fe54b9f3759bd46ca6acec1af7445a0a8c2fc8c88",
+    "backend/src/modules/workbench-replica/collected-exception-classification.ts": "eba725aa4e6b97d9629764ca3c656acf055bdde3b797268c343f237363380fa6",
+    "backend/src/modules/workbench-replica/timestamp-procurement-projection.ts": "c21089590cdf297fef8b046fcf653ba36b165d49ba2ca7cb8e43dcfcc0f2fd91",
+    "backend/src/modules/fop-data/procurement-demand.ts": "db23f05f3ba65b4b6190458b57bc976bd546a37cea7086561c79bfb870c60c94",
+    "backend/src/modules/fop-data/physical-business-projection.ts": "4642cd53f6e1c34b8344c1d6a0a63a1c576ab70bf519db2bc3cf26d894e3796a",
+    "backend/src/modules/fop-data/collected-native-facts.ts": "a699d4495a354cde376d8935bc1c3618dba9f476f33d963c127ee70d4d90d6ae",
+    "backend/src/modules/fop-data/collected-purchase-association.ts": "63cbea09a64757892c349d6ee7b1f258084758dc74c25ac9c18e228d2a3fb2cc",
+    "backend/src/modules/workbench-replica/timestamp-projection-publisher.ts": "35650721b61cd65e40627a82a13067a3f2b8d012720505a17b59bb8ed9eb5109",
+    "backend/src/modules/workbench-replica/order-progress.ts": "737b4e8daf510ce86b7ce7f660407b2e29ef5d5e678019aee5bd504a4fecaa93"
+  }
+}

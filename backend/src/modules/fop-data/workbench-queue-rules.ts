@@ -13,11 +13,14 @@ export function isProcurementReady(purchase: ProcurementProgress | undefined): b
 export function matchesQueue(order: FopOrder, queue: Queue, warehouseStage?: ListFulfillmentOrdersDto['warehouseStage']): boolean {
   if (queue === 'exceptions' && order.businessStatus?.order === 'fulfillment_cancelled') return true
   if (queue === 'exceptions' && hasDispatchException(order)) return true
-  if (queue === 'dispatch' && order.businessStatus) return order.reviewStatus === 'approved' && !order.cancelled && !['cancelled','fulfillment_cancelled'].includes(order.businessStatus.order) && ['unfulfilled','partial'].includes(order.businessStatus.sourceShipment)
+  if (queue === 'dispatch' && order.businessStatus) return order.reviewStatus === 'approved' && !order.cancelled && ['paid','processing','partial_fulfilled'].includes(order.businessStatus.order)
+  if (queue === 'unpaid' && order.businessStatus) return ['sku_unlinked','unpaid'].includes(order.businessStatus.order)
   if (order.cancelled) return false
   if (queue === 'exceptions') return order.exception != null
-  if (queue === 'unpaid') return order.paymentStatus === 'unpaid' && !['refunded', 'voided', 'expired', 'unpaid'].includes(order.sourcePaymentStatus ?? '')
+  if (queue === 'unpaid') return order.paymentStatus === 'unpaid'
   if (order.paymentStatus !== 'paid') return false
+  // Receipt state alone cannot move a pre-payment order into procurement.
+  if (queue === 'procurement' && order.businessStatus && !['paid','processing','fulfilled','partial_fulfilled'].includes(order.businessStatus.order)) return false
   if (queue === 'review') return order.reviewStatus === 'pending'
   const progress = order.fulfillmentProgress
   if (!progress) return false

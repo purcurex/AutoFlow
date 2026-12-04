@@ -92,3 +92,23 @@ export function fopAccessError(error: unknown, zh: boolean): string {
   const message = typeof code === 'string' ? messages[code] : undefined
   return message ? message[zh ? 0 : 1] : zh ? '数据加载失败，请稍后重试。' : 'Unable to load data. Please retry later.'
 }
+
+/** Only transient local read failures are eligible for bounded version-poll recovery. */
+export function localQueryRetryDelay(cause: unknown): number | undefined {
+  const error = cause as { status?:number; statusCode?: number; response?: { status?: number;data?:{code?:string} }; code?: string } | null
+  const status = error?.statusCode ?? error?.status ?? error?.response?.status
+  const code=error?.code??error?.response?.data?.code
+  if(code&& !['local_data_changed','ECONNABORTED','ETIMEDOUT','ERR_NETWORK'].includes(code))return undefined
+  if (status === 409) return 5000
+  if (status === 429) return 60000
+  if ([500,502,503,504].includes(status??0)||['ECONNABORTED','ETIMEDOUT','ERR_NETWORK'].includes(code??''))return 10000
+  return undefined
+}
+
+export function localQueryError(error: unknown, zh: boolean): string {
+  const retry = localQueryRetryDelay(error)
+  if (retry === 5000) return zh ? '本地数据正在更新，请稍候；更新完成后自动重试。' : 'Local data is updating. The list will retry after publication.'
+  if (retry === 60000) return zh ? '查询较频繁，请稍候；一分钟后自动重试。' : 'Too many queries. Retrying after one minute.'
+  if (retry === 10000) return zh ? '本地查询暂时繁忙，稍后自动重试。' : 'Local queries are temporarily unavailable. Retrying shortly.'
+  return fopAccessError(error, zh)
+}

@@ -1,4 +1,4 @@
-import { analyticsQuery, type AnalyticsQueryOptions } from '@/utils/analytics-cache'
+import { analyticsQuery, analyticsIsStale, type AnalyticsQueryOptions } from '@/utils/analytics-cache'
 import { getWorkbenchDashboardCounts, isWorkbenchScopeError } from './workbench-dashboard'
 import { assertCurrentSession, captureSession } from '@/utils/session'
 import type { FopExceptionType } from './fop-orders'
@@ -11,6 +11,7 @@ export interface ReceiptSeries { id: string; name?: string; amounts: number[]; p
 export type DashboardQueue = 'review' | 'dispatch' | 'procurement' | 'allocation' | 'shipping'
 export type DashboardQueueState = 'ready' | 'forbidden' | 'not_configured' | 'unavailable'
 export interface FopDashboardData {
+  queryStale?: boolean
   replica?: WorkbenchReplicaSnapshot
   chartAccess: EffectiveChartAccess[]
   departmentReceipts: FopDashboardData['receipts']
@@ -76,6 +77,6 @@ export async function getFopDashboard(query: FopDashboardQuery, now = new Date()
       }),
     ])
     assertCurrentSession(session)
-    return { ...analytics, ...pending }
+    return { ...analytics, ...pending, ...((analyticsIsStale(analytics)||analyticsIsStale(pending))?{queryStale:true}:{}) }
   } finally { active = false }
 }

@@ -225,7 +225,11 @@ describe('local analytics cache authorization',()=>{
   const first=await service.analyticsCacheScope('admin')
   expect(first.cacheable).toBe(true);expect(first.version).toMatch(/^[a-f0-9]{64}$/)
   c.batch.metadata.timestampSync={updatedAt:'new'}
-  expect((await service.analyticsCacheScope('admin')).version).not.toBe(first.version)
+  expect((await service.analyticsCacheScope('admin')).version).toBe(first.version)
+  c.batch.metadata.localReadRevision=1
+  const published=await service.analyticsCacheScope('admin')
+  expect(published.version).not.toBe(first.version)
+  expect(published.authorizationVersion).toBe(first.authorizationVersion)
   for(const change of [()=>{user.dataDisplayScope='department'},()=>{user.sessionVersion++},()=>{c.org.version='v2'},()=>{user.chartPermissions=[{chartId:'freight',visible:false}]},()=>{c.batch.id='b2'}]){
    const previous=await service.analyticsCacheScope('admin');change()
    expect((await service.analyticsCacheScope('admin')).version).not.toBe(previous.version)
@@ -352,7 +356,7 @@ describe('pending inbound local cache freshness',()=>{
  it('rechecks permission and data revision after product enrichment',async()=>{
   const {service,user}=inbound()
   jest.spyOn(service as any,'productDisplay').mockImplementation(async()=>{user.sessionVersion++;return []})
-  await expect(service.receiptNotices('admin',{})).rejects.toThrow('Local permission or batch changed')
+  await expect(service.receiptNotices('admin',{})).rejects.toMatchObject({status:403,response:expect.objectContaining({code:'business_scope_changed'})})
  })
 })
 it('replaces historical supplier-tab labels with locally stored logistics fields before search and paging',async()=>{
@@ -381,4 +385,12 @@ it('dashboard shell and local version expose the same committed dataset revision
  const {service}=setup();const shell=await service.dashboardShell('admin'),version=await service.queryVersion('admin')
  expect(shell.replica?.revision).toBe(version.revision)
  expect(shell.replica?.readMode).toBe('local')
+})
+
+it.each([undefined, 2000])('uses the local list page size %s without a 1000-row clamp', async pageSize => {
+ const {service,db}=setup()
+ const result=await service.orders('admin',{queue:'review',page:2,...(pageSize?{pageSize}:{})},'sales')
+ const expected=pageSize??1000
+ expect(result.pageSize).toBe(expected)
+ expect(db.query.mock.calls.some(([sql,params])=>sql.includes('LIMIT $') && params?.slice(-2).join(',') === [expected,expected].join(','))).toBe(true)
 })

@@ -56,11 +56,11 @@ it.each([collectedWhere,collectedStockWhere,collectedRmaWhere])('searches matche
  expect(result.where).toMatch(/owner_employee_id = ANY\(\$2::text\[\]\)/)
 })
 
-it('dispatch pending is approved native paid/processing/cancelled fulfillment, independent of dispatch capture',()=>{
+it('dispatch pending is approved native paid/processing fulfillment, independent of dispatch capture',()=>{
  const q=collectedWhere('b',null,{queue:'dispatch'})
- expect(q.where).toContain("raw_bill_status='C' AND raw_order_status NOT IN ('0','6')")
+ expect(q.where).toContain("raw_bill_status='C' AND raw_order_status IN ('2','3','5')")
  expect(q.where).not.toContain('nativeFactsCaptured');expect(q.where).not.toContain('raw_payment_status')
- expect(collectedWhere('b',null,{queue:'dispatch',completed:true}).where).toContain("='fulfilled'")
+ expect(collectedWhere('b',null,{queue:'dispatch',completed:true}).where).toContain("raw_order_status='4'")
 })
 
 it('uses source payment for unpaid range and ordering only',()=>{
@@ -72,12 +72,12 @@ it('uses source payment for unpaid range and ordering only',()=>{
 })
 
 it('filters unnumbered dispatches before paging using missing and pending, retaining permissions',()=>{
- const q=collectedWhere('batch',['employee'],{queue:'dispatch',taskStatus:'dispatch_pending'})
- expect(q.where).toContain("jsonb_array_elements")
- expect(q.where).toContain("trim(t->>'number', ' ' || chr(9) || chr(10) || chr(13))")
- expect(q.params).toContain('dispatch_pending')
+ const q=collectedWhere('batch',['employee'],{queue:'dispatch',taskStatus:'unfulfilled'})
+ expect(q.where).toContain("CASE raw_order_status")
+ expect(q.where).not.toContain("trim(t->>'number'")
+ expect(q.params).toContain('unfulfilled')
  expect(q.where).toContain('owner_employee_id = ANY')
- expect(q.where).toContain("raw_bill_status='C' AND raw_order_status NOT IN ('0','6')")
+ expect(q.where).toContain("raw_bill_status='C' AND raw_order_status IN ('2','3','5')")
 })
 
 it('filters unpaid SKU association by native order status, defaulting to linked',()=>{
@@ -118,3 +118,5 @@ it('searches captured logistics fields without relying on legacy search indexes'
  expect(q.where).not.toContain('HZ%_channel')
  expect(q.where).toContain('owner_employee_id = ANY')
 })
+
+it('requires post-payment order status before pending procurement paging and counting',()=>{expect(collectedWhere('b',null,{queue:'procurement'}).where).toContain("raw_order_status IN ('2','3','4','5')")})

@@ -18,6 +18,7 @@ import { collectedChainInputs } from './collected-chain-inputs'
 import { buildCollectedBusinessChain } from './collected-business-chain'
 import type { TimestampScope } from './timestamp-sync'
 import { readStockConsumptionSnapshot } from './collected-stock-consumptions'
+import { advanceLocalReadVersion } from './local-read-version'
 
 type Row=Record<string,any>
 const kinds:Record<string,string>=TIMESTAMP_PROJECTION_KINDS
@@ -189,6 +190,7 @@ export async function publishRelatedTimestampPage(q:QueryRunner,scope:TimestampS
    search_text:json(display).toLowerCase(),display,raw,captured_at:time(doc.captured_at)})
  }
  await batchUpsert(q,'hz_fop_collected_entities',['batch_id','entity_type','source_id'],rows)
+ if(rows.length)await advanceLocalReadVersion(q,scope.batchId)
  return rows.length
 }
 
@@ -219,6 +221,7 @@ export async function publishFulfillmentPage(q:QueryRunner,scope:TimestampScope,
   rows.push({batch_id:scope.batchId,...publishedColumns(row)})
  }
  await batchUpsert(q,'hz_fop_collected_orders',['batch_id','source_id'],rows)
+ if(rows.length)await advanceLocalReadVersion(q,scope.batchId)
  return rows.length
 }
 
@@ -483,5 +486,7 @@ export async function publishTimestampProjections(q:QueryRunner,scope:TimestampS
  // Incomplete/stale payloads retain the fence; current quarantined links stay pending.
  if(headerIds.size||batch.metadata?.timestampOwnershipPending===true)await releasePublishedOwnershipFence(q,scope.batchId)
 
+ // Advance only for published mutations, atomically with the query tables. Capture-only heartbeats keep cached reads valid.
+ if(accepted.length||touchedOrders.size||touchedEntities.size)await advanceLocalReadVersion(q,scope.batchId)
  return {available:true,applied:accepted.length-blocked.filter(b=>b.reason==='timestamp_projection_relation_unresolved').length,blocked,rebuildChain:accepted.length>0||touchedOrders.size>0||touchedEntities.size>0,affectedOrders:touchedOrders.size,dependentEntities:touchedEntities.size,derivedViews:{procurement:'fulfillment_source_status_and_verified_purchase_actions',outbound:'unknown_when_source_outbound_fields_omitted',missingFieldsRemainUnknown:true},remaining,publishedEntities:[...new Set([...accepted.map(t=>t.entity_code as string),...[...touchedEntities].map(k=>entityCodes.get(entities.get(k)!.entity_type)).filter((v):v is string=>!!v)])]}
 }

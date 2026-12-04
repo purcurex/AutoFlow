@@ -72,3 +72,10 @@ it('preserves partial refund separately from full refund',()=>{
  expect(project(parent([line('11','2')]),[purchase({hzkj_pay_status:'4'})]).procurementProgress.supplierPayment).toBe('partially_refunded')
  expect(project(parent([line('11','2')]),[purchase({hzkj_pay_status:'3'})]).procurementProgress.supplierPayment).toBe('refunded')
 })
+
+it.each(['0','1','no','6','',null,'unknown'])('excludes pre-payment, cancelled and unknown order status %s from pending procurement', status=>{
+ expect(project(parent([line('11','0')],{hzkj_orderstatus:status,hzkj_payment_status:'1'}),[]).procurementQueueFlags.pending).toBe(false)
+})
+it.each(['2','3','4','5'])('retains approved post-payment status %s when procurement demand remains', status=>{
+ expect(project(parent([line('11','0')],{hzkj_orderstatus:status}),[]).procurementQueueFlags.pending).toBe(true)
+})

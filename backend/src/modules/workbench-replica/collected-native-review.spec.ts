@@ -39,6 +39,13 @@ print(json.dumps([r[0] for r in db.execute('SELECT source_id FROM hz_fop_collect
  return JSON.parse(execFileSync('python3',['-c',script,JSON.stringify({where:q.where.replaceAll(collectedDispatchCompletePredicate(),collectedDispatchCompletePredicate().replace('SELECT 1','SELECT count(*)')),rows,params:q.params})],{encoding:'utf8'})) as string[]
 }
 const known={nativeFactsCaptured:'true',nativeProcurementCaptured:'true',dispatchTaskStatus:'dispatch_pending',procurementStage:'supplier_pending',nativeAssociationIssues:[],nativeProcurementAssociationIssues:[]}
+it('uses header fulfillment status for pending, completed and filtered queries despite empty source status',()=>{
+ const rows=['0','no','1','2','3','4','5','6'].map(order=>({id:order,order,raw:{hzkj_fulfillment_status:''},display:{dispatchTaskStatus:'unknown'}}))
+ expect(select('dispatch',rows)).toEqual(['2','3','5'])
+ expect(select('dispatch',rows,true)).toEqual(['4'])
+ expect(select('dispatch',rows,false,'unfulfilled')).toEqual(['2','3'])
+ expect(select('dispatch',rows,false,'partial_fulfilled')).toEqual(['5'])
+})
 it('sales unpaid SQL uses native no/1 order statuses instead of receipt status',()=>{
  const rows=[
   {id:'unlinked',order:'no',payment:null},
@@ -48,7 +55,7 @@ it('sales unpaid SQL uses native no/1 order statuses instead of receipt status',
  ]
  expect(select('unpaid',rows)).toEqual(['pending-payment','conflicting-receipt']);expect(select('unpaid',[rows[0]])).toEqual(['unlinked'])
 })
-it.each(['no','1'])('sales unpaid excludes fulfilled source orders for native status %s, retaining partial and absent source status',order=>{
+it.each(['no','1'])('sales unpaid retains native status %s regardless of source fulfillment',order=>{
  const rows=[
   {id:'fulfilled',order,payment:'0',raw:{hzkj_fulfillment_status:'fulfilled'}},
   {id:'partial',order,payment:'0',raw:{hzkj_fulfillment_status:'partial'}},
@@ -56,16 +63,16 @@ it.each(['no','1'])('sales unpaid excludes fulfilled source orders for native st
   {id:'null',order,payment:'0',raw:{hzkj_fulfillment_status:null}},
   {id:'missing',order,payment:'0',raw:{}},
  ]
- expect(select('unpaid',rows)).toEqual(['partial','unfulfilled','null','missing'])
+ expect(select('unpaid',rows)).toEqual(['fulfilled','partial','unfulfilled','null','missing'])
 })
-it('uses the verified same-document status projection, with primary explicit null taking precedence over supplemental history',()=>{
+it('does not let supplemental source shipment hide native unpaid orders',()=>{
  const supplement=(sourceId:string,orderStatus='no')=>({salesSourceStatus:{source:'fulfillment_capture',sourceId,orderStatus,fulfillmentStatus:'fulfilled'}})
  expect(select('unpaid',[
   {id:'excluded',order:'1',payment:'0',display:supplement('excluded','1')},
   {id:'wrong-source',order:'1',payment:'0',display:supplement('another','1')},
   {id:'changed-order',order:'1',payment:'0',display:supplement('changed-order')},
   {id:'explicit-null',order:'1',payment:'0',display:supplement('explicit-null','1'),raw:{hzkj_fulfillment_status:null}},
- ])).toEqual(['wrong-source','changed-order','explicit-null'])
+ ])).toEqual(['excluded','wrong-source','changed-order','explicit-null'])
 })
 it('exception SQL excludes technical coverage gaps and retains missing native state and actual conflicts',()=>{
  const result=select('exceptions',[
@@ -113,7 +120,7 @@ it('defaults approved sales orders to ninety days of customer payment time',()=>
  expect(q.params).toEqual(['b',90]);expect(q.where).toContain('paid_at >= now()')
  expect(collectedWhere('b',null,{queue:'review',completed:true,timeRange:'1m'}).params).toEqual(['b',30])
 })
-it('uses the approved source shipment state independently of order lifecycle and downstream capture',()=>{
+it('uses approved header lifecycle independently of source shipment and downstream capture',()=>{
  const rows=['A','B','C'].flatMap(bill=>[
   {id:bill+'-pending',bill,order:'2',raw:{hzkj_fulfillment_status:'unfulfilled'}},
   {id:bill+'-partial',bill,order:'5',raw:{hzkj_fulfillment_status:'partial'}},
@@ -121,8 +128,8 @@ it('uses the approved source shipment state independently of order lifecycle and
   {id:bill+'-missing',bill,order:'4',raw:{}},
   {id:bill+'-cancelled',bill,order:'0',raw:{hzkj_fulfillment_status:'unfulfilled'}},
  ])
- expect(select('dispatch',rows)).toEqual(['C-pending','C-partial'])
- expect(select('dispatch',rows,true)).toEqual(['C-fulfilled'])
+ expect(select('dispatch',rows)).toEqual(['C-pending','C-partial','C-fulfilled'])
+ expect(select('dispatch',rows,true)).toEqual(['C-missing'])
 })
 it('warehouse SQL keeps unresolved native partial headers in normal shipping plus diagnosis',()=>{
  const rows=[{id:'virtual-excluded-complete',delivery:'1',display:{nativeShippingReady:'true',businessStatus:{outbound:'completed'}}},{id:'unresolved-partial',delivery:'1',display:{nativeShippingReady:'true',businessStatus:{outbound:'unknown'}}},{id:'actual-partial',delivery:'1',display:{nativeShippingReady:'true',businessStatus:{outbound:'partial'}}},{id:'virtual-only',delivery:'1',display:{nativeShippingReady:'true',businessStatus:{outbound:'not_required'}}}]
@@ -131,12 +138,12 @@ it('warehouse SQL keeps unresolved native partial headers in normal shipping plu
  expect(select('exceptions',rows)).toContain('unresolved-partial')
 })
 
-it.each(['no','1'])('unpaid excludes exactly the four source payment states for order %s',order=>{
+it.each(['no','1'])('unpaid retains all auxiliary source payment states for order %s',order=>{
  const blocked=['refunded','voided','expired','unpaid'],kept=['pending','authorized','partially_paid','paid','partially_refunded','due','',null]
  const rows=[...blocked,...kept].map((status,i)=>({id:String(i),order,raw:{hzkj_sourcepayststus:status}}))
- expect(select('unpaid',rows)).toEqual(kept.map((_,i)=>String(i+blocked.length)))
+ expect(select('unpaid',rows)).toEqual(rows.map(r=>r.id))
 })
-it('unpaid payment supplementation requires matching source/order state and never overrides a native value',()=>{
+it('supplemental source payment does not hide native unpaid orders',()=>{
  const display=(sourceId:string,orderStatus='1')=>({salesSourcePaymentStatus:{source:'fulfillment_capture',sourceId,orderStatus,paymentStatus:'refunded'}})
  expect(select('unpaid',[
   {id:'excluded',display:display('excluded')},
@@ -144,7 +151,7 @@ it('unpaid payment supplementation requires matching source/order state and neve
   {id:'different-status',display:display('different-status','no')},
   {id:'raw-paid',display:display('raw-paid'),raw:{hzkj_sourcepayststus:'paid'}},
   {id:'raw-null',display:display('raw-null'),raw:{hzkj_sourcepayststus:null}},
- ])).toEqual(['different-id','different-status','raw-paid','raw-null'])
+ ])).toEqual(['excluded','different-id','different-status','raw-paid','raw-null'])
 })
 
 it('source-payment exclusions do not manufacture exception work',()=>{
@@ -171,9 +178,9 @@ it('retains fulfilled orders while independently diagnosing missing package trac
   id:String(i),order:i===6?'5':'4',delivery:'2',raw:{hzkj_fulfillment_status:'fulfilled',hzkj_logistics_info:packages},
   display:{...known,dispatchTaskStatus:'dispatch_synced',dispatchDocuments:[{deliveryStatus:'FULFILLED',trackingNumbers:[{type:'full',number:'OLD'}]}]},
  }))
- expect(select('dispatch',rows,true)).toEqual(['0','1','2','3','4','5','6'])
+ expect(select('dispatch',rows,true)).toEqual(['0','1','2','3','4','5'])
  expect(select('exceptions',rows,false,'dispatch_exception')).toEqual(['0','1','2','3','4'])
- expect(select('dispatch',rows)).toEqual([])
+ expect(select('dispatch',rows)).toEqual(['6'])
  rows[0].raw.hzkj_logistics_info=[{hzkj_tracking_number:'RECOVERED'}]
  expect(select('exceptions',rows,false,'dispatch_exception')).toEqual(['1','2','3','4'])
 })
@@ -208,8 +215,8 @@ it('keeps obtained dispatches in normal lists while diagnosing their own missing
  ].map(r=>({id:r.id,order:'3',raw:{hzkj_fulfillment_status:'unfulfilled'},display:{...known,dispatchDocuments:r.docs}}))
  expect(select('exceptions',rows,false,'dispatch_exception')).toEqual(['missing','null','blank','tail-only','inferred-tail-only','mixed'])
  expect(select('dispatch',rows)).toEqual(rows.map(r=>r.id))
- expect(select('dispatch',rows,false,'dispatch_tracking')).toEqual(['valid','mixed'])
+ expect(select('dispatch',rows,false,'unfulfilled')).toEqual(rows.map(r=>r.id))
  rows[0].display.dispatchDocuments[0].trackingNumbers=[{type:'full',number:'RESTORED'}]
- expect(select('dispatch',rows,false,'dispatch_tracking')).toEqual(['missing','valid','mixed'])
+ expect(select('dispatch',rows,false,'unfulfilled')).toEqual(rows.map(r=>r.id))
  expect(select('exceptions',rows,false,'dispatch_exception')).not.toContain('missing')
 })

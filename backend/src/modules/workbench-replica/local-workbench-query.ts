@@ -1,6 +1,7 @@
+import { orderFulfillmentStatusSql } from '../fop-data/order-fulfillment-status'
 import { localOrderExceptionSql, localFulfillmentCancelledSql } from './local-workbench-logistics'
 import { warehouseCodes } from './warehouse-codes'
-import { localDispatchExceptionSql, localOrderDispatchTaskSql, localDispatchStateJoin, localAllocationApprovalJoin, localValidDispatchFromSql } from './local-workbench-logistics'
+import { localDispatchExceptionSql, localDispatchStateJoin, localAllocationApprovalJoin, localValidDispatchFromSql } from './local-workbench-logistics'
 import { BadRequestException, ServiceUnavailableException } from '@nestjs/common'
 import { canFilterTaskStatus } from '../fop-data/workbench-status'
 import { fulfillmentSortDirection } from '../fop-data/fop-order-sort'
@@ -55,12 +56,12 @@ export function buildLocalOrderQuery(scopes: LocalReadScope[], query: LocalOrder
   if(!stock && query.queue==='unpaid') conditions.push(query.skuAssociation==='unlinked'?"native.raw_order_status='no'":"native.raw_order_status='1'")
   if(!stock && query.queue==='review' && query.completed) conditions.push("o.order_review_state='approved'")
   if(query.queue==='allocation_review' && query.completed) conditions.push("allocation_approval.review_state='approved'")
-  if(query.queue==='dispatch') conditions.push("sd.raw_bill_status='C'", query.completed ? "sd.payload->>'hzkj_fulfillment_status'='fulfilled'" : "native.raw_order_status NOT IN ('0','6') AND (CASE WHEN sd.payload ? 'hzkj_fulfillment_status' THEN coalesce(NULLIF(sd.payload->>'hzkj_fulfillment_status',''),'unfulfilled') END) IN ('unfulfilled','partial')")
+  if(query.queue==='dispatch') conditions.push("sd.raw_bill_status='C'", query.completed ? "native.raw_order_status='4'" : "native.raw_order_status IN ('2','3','5')")
   if(query.fulfillmentStage){
     if(stock || !(query.queue==='review'||query.queue==='dispatch'&&['unshipped','shipped'].includes(query.fulfillmentStage)) || !query.completed) throw new BadRequestException('Fulfillment progress requires approved sales orders')
     const allocations=`SELECT a.raw_allocation_status,d.raw_bill_status FROM hz_fop_allocations a JOIN hz_fop_source_documents d ON d.id=a.document_id AND d.company_id=a.company_id AND d.dataset_id=a.dataset_id WHERE a.company_id=o.company_id AND a.dataset_id=o.dataset_id AND a.source_order_id=sd.source_id AND d.connection_id=o.connection_id AND d.deleted_at IS NULL AND a.raw_allocation_status IS DISTINCT FROM 'voided'`
     const stages:Record<string,string>={
-      unfulfilled:"(CASE WHEN sd.payload ? 'hzkj_fulfillment_status' THEN coalesce(NULLIF(sd.payload->>'hzkj_fulfillment_status',''),'unfulfilled') END) IN ('unfulfilled','partial')",fulfilled:"sd.payload->>'hzkj_fulfillment_status'='fulfilled'",
+      unfulfilled:"coalesce(native.raw_order_status,'') NOT IN ('4','5','6')",fulfilled:"native.raw_order_status IN ('4','5')",
       unpurchased:"native.raw_purchase_status IN ('0','1')",purchased:"native.raw_purchase_status IN ('2','3','4')",
       unallocated:`EXISTS(SELECT 1 FROM (${allocations}) a WHERE a.raw_bill_status IN ('A','B'))`,
       allocated:`EXISTS(SELECT 1 FROM (${allocations}) a HAVING count(*)>0 AND bool_and(coalesce(a.raw_bill_status='C' AND a.raw_allocation_status='completed',false)))`,
@@ -72,6 +73,7 @@ export function buildLocalOrderQuery(scopes: LocalReadScope[], query: LocalOrder
   if(query.queue==='exceptions') conditions.push(`(${localOrderExceptionSql} OR m.classification_state='member')`)
   if(!stock && (query.queue==='procurement' || query.queue==='procurement_shipping')) {
     conditions.push("o.purchase_coverage_state IS DISTINCT FROM 'not_required'")
+    if(query.queue==='procurement' && !query.completed) conditions.push("native.raw_order_status IN ('2','3','4','5')")
 
   }
   if (query.orderNumber?.trim()) conditions.push(`o.order_number ILIKE ${bind('%' + escapeLike(query.orderNumber.trim()) + '%')} ESCAPE '\\'`)
@@ -93,7 +95,7 @@ export function buildLocalOrderQuery(scopes: LocalReadScope[], query: LocalOrder
     conditions.push(`(lower(concat_ws(' ', o.order_number, o.shopify_order_number, o.customer_name, o.store_name)) LIKE ${param} ESCAPE '\\' OR EXISTS (SELECT 1 FROM hz_fop_workbench_order_lines search_line WHERE search_line.order_document_id = o.document_id AND search_line.company_id = o.company_id AND search_line.dataset_id = o.dataset_id AND search_line.projection_revision = o.projection_revision AND lower(concat_ws(' ', search_line.sku_code, search_line.product_name)) LIKE ${param} ESCAPE '\\') ${extraSearch.length ? ' OR '+extraSearch.join(' OR ') : ''})`)
   }
   const paymentTime = !stock && query.queue === 'unpaid' ? 'o.consumer_paid_at' : 'o.customer_paid_at'
-  const range = query.timeRange ?? (query.completed || !stock && query.queue === 'unpaid' || stock && query.queue !== 'procurement' ? '3m' : undefined)
+  const range = query.timeRange ?? (query.completed || stock && query.queue !== 'procurement' ? '3m' : undefined)
   if (range && range !== 'all') {
     if (!['1w', '1m', '3m'].includes(range)) throw new BadRequestException('Invalid payment range')
     conditions.push(`${paymentTime} >= CURRENT_TIMESTAMP - INTERVAL '${range === '1w' ? '7 days' : range === '1m' ? '30 days' : '90 days'}' AND ${paymentTime} <= CURRENT_TIMESTAMP`)
@@ -111,7 +113,7 @@ export function buildLocalOrderQuery(scopes: LocalReadScope[], query: LocalOrder
     const linkedStatus = ['dispatch_preparation','dispatch_complete','dispatch_incomplete'].includes(query.taskStatus) || query.queue==='procurement' && query.taskStatus==='alibaba_pending'
     if (!linkedStatus && query.queue === 'shipping') conditions.push(query.taskStatus === 'outbound_pending' ? "o.outbound_state='pending' AND o.intercept_status IS DISTINCT FROM 'intercepted'" : `o.intercept_status = ${bind(query.taskStatus === 'shipment_intercepted' ? 'intercepted' : 'released')}`)
     else if (!linkedStatus && query.queue === 'exceptions') conditions.push(`(${query.taskStatus === 'logistics_exception' ? localFulfillmentCancelledSql + ' OR ' : query.taskStatus === 'dispatch_exception' ? '(NOT '+localFulfillmentCancelledSql+' AND '+localDispatchExceptionSql + ') OR ' : ''}(NOT ${localOrderExceptionSql} AND EXISTS (SELECT 1 FROM hz_fop_exception_marks e WHERE e.order_document_id = o.document_id AND e.company_id = o.company_id AND e.dataset_id = o.dataset_id AND e.active IS TRUE AND e.type = ${bind(query.taskStatus)})))`)
-    else if (query.queue === 'dispatch') conditions.push(`${localOrderDispatchTaskSql} = ${bind(query.taskStatus)}`)
+    else if (query.queue === 'dispatch') conditions.push(`${orderFulfillmentStatusSql('native.raw_order_status')} = ${bind(query.taskStatus)}`)
     else if (!linkedStatus) conditions.push(`${query.queue === 'dispatch' ? 'delivery.task_state' : 'o.procurement_stage'} = ${bind(query.taskStatus)}`)
   }
   if (query.warehouseStage && query.warehouseStage !== 'all') conditions.push(query.warehouseStage === 'pending_review' ? "o.allocation_review_state = 'pending'" : "o.allocation_review_state = 'approved' AND o.outbound_state='pending'")
@@ -140,7 +142,7 @@ export function buildLocalOrderQuery(scopes: LocalReadScope[], query: LocalOrder
     sort = query.sortBy === 'paidAt' ? 'o.customer_paid_at' : query.sortBy === 'orderStatus' ? `array_position(ARRAY['cancelled','unpaid','paid'], ${stockOrderStatusSql})` : query.sortBy === 'purchaseStatus' ? `array_position(ARRAY['unpurchased','partial','in_progress','purchased','shipped','received'], ${stockPurchaseSql})` : 'o.business_created_at'
     direction = query.sortOrder ?? (query.sortBy?.endsWith('Status') ? 'asc' : 'desc')
   } else if (query.sortBy) {
-    const fields: Record<string, string> = { completedAt: query.queue === 'review' ? 'sd.source_audited_at' : query.queue === 'dispatch' ? 'delivery.audited_at' : query.queue === 'allocation_review' && query.completed ? 'allocation_approval.audited_at' : 'm.phase_completed_at', paidAt: 'o.customer_paid_at', consumerPaidAt: paymentTime, reviewedAt: 'sd.source_audited_at', dispatchDocumentStatus: `array_position(ARRAY['dispatch_missing','dispatch_pending','dispatch_tracking','dispatch_updating','dispatch_cancelled','dispatch_synced'],${query.queue==='dispatch'?localOrderDispatchTaskSql:'o.dispatch_task_state'})`, stockReadiness: "array_position(ARRAY['incomplete','ready'],o.stock_readiness_state)", allocationReviewStatus: "array_position(ARRAY['pending','approved'],o.allocation_review_state)", outboundStatus: query.queue==='shipping' ? "array_position(ARRAY['pending','completed'],o.outbound_state)" : "array_position(ARRAY['pending','completed'],o.outbound_state)" }
+    const fields: Record<string, string> = { completedAt: query.queue === 'review' ? 'sd.source_audited_at' : query.queue === 'dispatch' ? 'delivery.audited_at' : query.queue === 'allocation_review' && query.completed ? 'allocation_approval.audited_at' : 'm.phase_completed_at', paidAt: 'o.customer_paid_at', consumerPaidAt: paymentTime, reviewedAt: 'sd.source_audited_at', dispatchDocumentStatus: query.queue==='dispatch' ? `array_position(ARRAY['unfulfilled','partial_fulfilled','fulfilled','fulfillment_cancelled'],${orderFulfillmentStatusSql('native.raw_order_status')})` : `array_position(ARRAY['dispatch_missing','dispatch_pending','dispatch_tracking','dispatch_updating','dispatch_cancelled','dispatch_synced'],o.dispatch_task_state)`, stockReadiness: "array_position(ARRAY['incomplete','ready'],o.stock_readiness_state)", allocationReviewStatus: "array_position(ARRAY['pending','approved'],o.allocation_review_state)", outboundStatus: query.queue==='shipping' ? "array_position(ARRAY['pending','completed'],o.outbound_state)" : "array_position(ARRAY['pending','completed'],o.outbound_state)" }
     if (!fields[query.sortBy]) throw unconfigured('This sort needs a local linked document projection')
     sort = fields[query.sortBy]
   }

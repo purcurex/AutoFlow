@@ -42,7 +42,7 @@ it('keeps page boundaries and emits numeric page-size changes without submitting
  wrapper=mount(WorkbenchPagination,{props:{page:1,pageSize:50,pages:3},global:{plugins:plugins()}})
  expect(wrapper.get('[aria-label="上一页"]').attributes('disabled')).toBeDefined()
  await wrapper.get('[aria-label="下一页"]').trigger('click');expect(wrapper.emitted('page')).toEqual([[2]])
- expect(wrapper.findAll('option').map(x=>x.text())).toEqual(['20','50','100','200','500','1000']); await wrapper.get('select').setValue('1000');expect(wrapper.emitted('pageSize')).toEqual([[1000]])
+ expect(wrapper.findAll('option').map(x=>x.text())).toEqual(['20','50','100','200','500','1000','2000']); await wrapper.get('select').setValue('2000');expect(wrapper.emitted('pageSize')).toEqual([[2000]])
  await wrapper.setProps({page:3});expect(wrapper.get('[aria-label="下一页"]').attributes('disabled')).toBeDefined()
  await wrapper.setProps({disabled:true});expect(wrapper.get('select').attributes('disabled')).toBeDefined()
  expect(wrapper.findAll('button').every(b=>b.attributes('type')==='button')).toBe(true)

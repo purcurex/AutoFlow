@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useLocalQueryDisplay } from '@/composables/useLocalQueryDisplay'
+import LocalQueryNotice from '@/components/autoflow/LocalQueryNotice.vue'
 import WorkbenchPagination from '@/components/autoflow/WorkbenchPagination.vue'
 import OrderExceptionLabel from '@/components/autoflow/OrderExceptionLabel.vue'
 import { vPickingNameTooltip } from '@/directives/picking-name-tooltip'
@@ -51,7 +53,7 @@ const filters = computed<StockFilters>(() => ({ queue: props.procurement ? 'proc
   lifecycle: !props.procurement && Object.hasOwn(stockLifecycles, scalar('lifecycle')) ? scalar('lifecycle') as StockFilters['lifecycle'] : undefined,
   timeRange: !props.procurement ? workbenchTimeRange(route.query.timeRange, true) : undefined,
   sortBy: sortBy.value, sortOrder: scalar('sortOrder') === 'desc' ? 'desc' : scalar('sortOrder') === 'asc' ? 'asc' : ['createdAt', 'paidAt'].includes(sortBy.value) ? 'desc' : 'asc' }))
-const query = computed<StockQuery>(() => ({ ...filters.value, page: Math.max(1, Number(scalar('page')) || 1), pageSize: [20, 50, 100, 200, 500, 1000].includes(Number(scalar('pageSize'))) ? Number(scalar('pageSize')) : 100 }))
+const query = computed<StockQuery>(() => ({ ...filters.value, page: Math.max(1, Number(scalar('page')) || 1), pageSize: [20, 50, 100, 200, 500, 1000, 2000].includes(Number(scalar('pageSize'))) ? Number(scalar('pageSize')) : 1000 }))
 const currentTime = ref(Date.now())
 const search = ref(scalar('search')), result = ref<StockPage>(), loading = ref(false), error = ref(''), selected = ref<string[]>([]), inventoryOpen = ref(false), exporting = ref(false), exportError = ref('')
 const unavailable = computed(() => isUncollectedPage(result.value))
@@ -64,19 +66,22 @@ const allSelected = computed(() => !!result.value?.items.length && result.value.
 const date = (value: string | null) => value && Number.isFinite(Date.parse(value)) ? new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(value)) : '—'
 const money = (amount: number | null, currency: string | null) => amount == null || !Number.isFinite(amount) ? '—' : `${currency === 'USD' ? '$' : currency ? currency + ' ' : ''}${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 function reloadReplica() { selected.value = []; void load(true) }
+const localDisplay=useLocalQueryDisplay(result,()=>query.value)
+const retryAfterMs=localDisplay.retryAfterMs
 async function load(refresh = false) {
   currentTime.value = Date.now()
   const ticket = ++request, session = captureSession()
   listController?.abort(); listController = new AbortController()
   loading.value = true; error.value = ''
+  localDisplay.begin()
   try {
     const next = await getStockOrders({...query.value,...(refresh?{refresh:true}:{})}, listController.signal)
     if (disposed || ticket !== request || !isCurrentSession(session)) return
-    result.value = next
+    localDisplay.success(); result.value = next
     emit('filter-labels', [...next.departments, ...next.items.flatMap(row => row.owner ? [row.owner] : [])])
     selected.value = selected.value.filter(id => next.items.some(r => r.id === id))
   } catch (cause) {
-    if (!disposed && ticket === request && isCurrentSession(session)) { result.value = undefined; selected.value = []; error.value = fopAccessError(cause, zh.value); inventoryOpen.value = false; followUpOrder.value = undefined }
+    if (!disposed && ticket === request && isCurrentSession(session)) { localDisplay.failure(cause); selected.value = []; error.value = fopAccessError(cause, zh.value); inventoryOpen.value = false; followUpOrder.value = undefined }
   } finally { if (ticket === request && isCurrentSession(session)) loading.value = false }
 }
 function update(values: Record<string, string | number | undefined>) {
@@ -109,7 +114,7 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
 
 <template>
   <section class="stock-page">
-    <WorkbenchTaskHeading :data-availability="result?.dataAvailability" :replica="result?.replica" :sync-disabled="loading || exporting || inventoryOpen || !!followUpOrder" @replica-synced="reloadReplica" class="stock-heading" :title="props.procurement ? text('备货待采购清单', 'Stock procurement') : text('备货清单', 'Stock orders')" :description="props.procurement ? text('已审核的备货订单，跟进采购及供应商发货；可查询备货库存，采购处理请在 FOP 完成。', 'Approved stock orders awaiting procurement or supplier shipment. Check stock here; process purchases in FOP.') : text('全款与押金备货订单，覆盖待支付、采购跟进及已入库记录，可按备货阶段和客户付款时间查询。', 'Full-payment and deposit stock orders, from unpaid to procurement and receipt. Filter by stock stage and customer payment time.')"></WorkbenchTaskHeading>
+    <WorkbenchTaskHeading :retry-after-ms="retryAfterMs" :data-availability="result?.dataAvailability" :replica="result?.replica" :sync-disabled="loading || exporting || inventoryOpen || !!followUpOrder" @replica-synced="reloadReplica" class="stock-heading" :title="props.procurement ? text('备货待采购清单', 'Stock procurement') : text('备货清单', 'Stock orders')" :description="props.procurement ? text('已审核的备货订单，跟进采购及供应商发货；可查询备货库存，采购处理请在 FOP 完成。', 'Approved stock orders awaiting procurement or supplier shipment. Check stock here; process purchases in FOP.') : text('全款与押金备货订单，覆盖待支付、采购跟进及已入库记录，可按备货阶段和客户付款时间查询。', 'Full-payment and deposit stock orders, from unpaid to procurement and receipt. Filter by stock stage and customer payment time.')"></WorkbenchTaskHeading><LocalQueryNotice :visible="!!error && !!result" />
     <div class="stock-panel">
       <form class="stock-filters workbench-filter-toolbar" @submit.prevent="submit">
           <div class="workbench-inline-actions"><WorkbenchRefreshControl :busy="loading" :disabled="loading" :refreshed-at="result?.refreshedAt" @refresh="load(true)" /></div>

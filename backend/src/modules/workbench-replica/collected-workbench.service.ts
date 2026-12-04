@@ -1,3 +1,6 @@
+import { analyticsAxisPeriods } from './analytics-axis-reference'
+import { orderFulfillmentStatus } from '../fop-data/order-fulfillment-status'
+import { taskStatusLabel } from '../fop-data/workbench-status'
 import { defaultCollectedCompany } from './collected-company-default'
 import { orderDocumentType } from '../fop-data/order-document-type'
 import { readInboundStockGroups } from './inbound-stock-groups'
@@ -8,6 +11,8 @@ import { timestampRuntimeStatus } from './timestamp-runtime-status'
 import { deliveryNoticeWmsTime } from './delivery-notice-time'
 import { receiptLogistics } from './receipt-logistics'
 import { ExceptionPageCache } from './exception-page-cache'
+import { localReadVersion } from './local-read-version'
+import { LocalReadSnapshot } from './local-read-snapshot'
 import { NativeSupplierContacts } from '../fop-data/native-supplier-contact'
 import type { FopSupplierContext } from '../fop-data/fop-realtime.types'
 import { KingdeeFopDataProvider } from '../fop-data/fop-kingdee.provider'
@@ -64,7 +69,7 @@ import { analyticsWindow, collectedAnalyticsQuery, ANALYTICS_QUEUES } from './co
 import { collectedAnalyticsScope } from './collected-analytics-scope'
 import { dashboardAnalyticsQuery } from './dashboard-analytics-query'
 import { managerDashboardScope, combineDashboardStatements, withDepartmentSummary } from './manager-dashboard-scope'
-import { dimensions, aggregateLocalFreight, localFreightQuery, LocalFreightQueryDto } from './local-freight'
+import { dimensions, aggregateLocalFreight, freightAxisReference, localFreightQuery, LocalFreightQueryDto } from './local-freight'
 import { DashboardAnalyticsQueryDto, DashboardTrendQueryDto, DashboardTrendFocus, CustomerContributionQueryDto, CustomerContributionFocus, CollectedAnalyticsQueryDto } from './collected-analytics.dto'
 type Row=Record<string,any>
 type CollectedRow=Row & {items:Row[]}
@@ -99,13 +104,25 @@ const sourceCaptureFallback=(batch:Row)=>batch.metadata?.productionPreparation?.
 const orderCaptureTime=(batch:Row)=>publishedTimestampTime(batch.metadata?.timestampSync,sourceCaptureFallback(batch),['hzkj_orders'])
 @Injectable()
 export class CollectedWorkbenchService {
- constructor(private readonly db:DataSource,private readonly users:UsersService,private readonly config:ConfigService){}
+ constructor(private readonly source:DataSource,private readonly users:UsersService,private readonly config:ConfigService){}
+ private readonly snapshots=new LocalReadSnapshot()
+ private get db(){return this.snapshots.reader??this.source}
+ // Query-only adapters in unit tests have no transaction runner; deployed DataSource always does.
+ private get needsSnapshot(){return !this.snapshots.reader&&typeof this.source.createQueryRunner==='function'}
+ private async snapshotRead<T>(userId:string,role:WorkbenchRole|undefined,query:Row,managerAnalytics:boolean,read:()=>Promise<T>):Promise<T>{
+  const wrapped=await this.snapshots.run(this.source,async()=>({context:await this.context(userId,role,query,managerAnalytics),result:await read()}),async({context})=>{
+   const latest=await this.context(userId,role,query,managerAnalytics)
+   if(latest.authorizationSignature!==context.authorizationSignature)throw new ForbiddenException({code:'business_scope_changed',message:'Local permissions changed; reload'})
+  })
+  return wrapped.result
+ }
  get enabled(){return this.config.get<string>('WORKBENCH_COLLECTED_ENABLED')==='true'}
  private readonly inboundPages=new ExceptionPageCache<Row>(()=>Date.now(),30_000)
  private readonly procurementReads=new ExceptionPageCache<Row[]>(()=>Date.now(),30_000)
  private readonly warehouseReads=new ExceptionPageCache<Row[]>(()=>Date.now(),30_000)
  private readonly salesReads=new ExceptionPageCache<Row[]>(()=>Date.now(),30_000)
  private readonly exceptionPages=new ExceptionPageCache<Row>(()=>Date.now(),30_000)
+ private readonly analyticsReads=new ExceptionPageCache<Row[]>(()=>Date.now(),60_000,64)
  private readonly analyticsTrendReads=new ExceptionPageCache<Row[]>(()=>Date.now(),30_000,64)
  private readonly customerContributionReads=new ExceptionPageCache<Row[]>(()=>Date.now(),300_000,64)
  private nativeInventory?: KingdeeFopDataProvider
@@ -163,7 +180,7 @@ export class CollectedWorkbenchService {
     items.push({...contact,shipmentStatus:link.shipmentStatus,contactVersion:createHash('sha256').update(JSON.stringify([orderId,contact.contactVersion])).digest('hex')})
    }
   }else throw new ServiceUnavailableException({code:'fop_supplier_contacts_not_configured',message:'备货采购联系人关联待接入'})
-  if((await this.context(userId,role,filters)).signature!==c.signature)throw new ConflictException('权限或数据已变化，请刷新后重试')
+  this.assertReadContext(await this.context(userId,role,filters),c,'权限或数据已变化，请刷新后重试')
   if(launch){
    const matches=items.filter(i=>i.contactVersion===launch.contactVersion&&(!launch.purchaseOrderId||i.purchaseOrderId===launch.purchaseOrderId))
    if(matches.length!==1)throw new ConflictException('供应商信息已变化，请刷新后重新选择')
@@ -258,6 +275,10 @@ export class CollectedWorkbenchService {
   const sets=await collectedProductLines(reader,batchId,records.map(record=>record[field]??[]))
   return records.map((record,index)=>({...publicStoreNameDisplay(record),[field]:sets[index]}))
  }
+ private assertReadContext(actual:{signature:string;authorizationSignature?:string},expected:{signature:string;authorizationSignature?:string},message='Local permission or batch changed; reload'){
+  if(actual.authorizationSignature!==expected.authorizationSignature)throw new ForbiddenException({code:'business_scope_changed',message:'Local permissions changed; reload'})
+  if(actual.signature!==expected.signature)throw new ConflictException({code:'local_data_changed',message})
+ }
  private async context(userId:string,role?:WorkbenchRole,query:Row={},managerAnalytics=false,syncAccess=false){
   const user=await this.users.findById(userId)
   if(!user||user.accountDisabled)throw new UnauthorizedException()
@@ -278,10 +299,11 @@ export class CollectedWorkbenchService {
   const employees=await this.db.query(collectedOrganizationQuery,[owner,tenant,company])
   const org=buildReplicaOrganization(user,owner,nodes,employees,{tenant_id:tenant,source_company_id:company},{managerAnalytics})
   const filter=localEmployeeFilter(org,org.analyticsPeers?{ownerId:query.ownerId}:query),batch=defaultCollectedCompany(batches[0])
-  const signature=JSON.stringify([user.sessionVersion,user.role,user.dataDisplayScope,roles,org.version,org.employeeIds,filter.employeeIds,user.chartPermissions,batch.id,batch.source_as_of,batch.metadata?.moneyCaptureUpdatedAt,batch.exception_data_revision,batch.metadata?.entityCaptures,batch.metadata?.analyticsCaptures,batch.metadata?.timestampSync,batch.metadata?.businessStatusProjection,batch.metadata?.manualApprovalReadbackAt,batch.metadata?.receiptSupplement])
-  return {user,org,filter,batch,signature,searchOwnerIds:org.members.filter(m=>query.search?.trim()&&m.name.toLowerCase().includes(query.search.trim().toLowerCase())).map(m=>m.employeeId)}
+  const authorizationSignature=JSON.stringify([user.id,user.sessionVersion,user.role,user.dataDisplayScope,roles,business,org.version,org.employeeIds,filter.employeeIds,user.chartPermissions,owner,tenant,company,batch.id])
+  const signature=JSON.stringify([authorizationSignature,localReadVersion(batch)])
+  return {user,org,filter,batch,signature,authorizationSignature,searchOwnerIds:org.members.filter(m=>query.search?.trim()&&m.name.toLowerCase().includes(query.search.trim().toLowerCase())).map(m=>m.employeeId)}
  }
- private metadata(batch:Row,unavailable=false){const timestamp=timestampStatus(batch.metadata?.timestampSync);const revision=batch.id+':'+createHash('sha256').update(JSON.stringify([batch.source_as_of,batch.metadata?.analyticsCaptures,batch.metadata?.receiptSupplement,batch.exception_data_revision,batch.metadata?.entityCaptures??{},batch.metadata?.moneyCaptureUpdatedAt??null,batch.metadata?.timestampSync??null,batch.metadata?.businessStatusProjection,batch.metadata?.manualApprovalReadbackAt??null])).digest('hex').slice(0,16);const missing=missingDatasets.filter(x=>!batch.metadata?.entityCaptures?.[x]);return {
+ private metadata(batch:Row,unavailable=false){const timestamp=timestampStatus(batch.metadata?.timestampSync);const revision=localReadVersion(batch);const missing=missingDatasets.filter(x=>!batch.metadata?.entityCaptures?.[x]);return {
   source:'fop',refreshedAt:new Date().toISOString(),
   replica:{readMode:'local',datasetId:batch.id,revision,sourceSyncedAt:orderCaptureTime(batch),dataMode:'collected',complete:false,missingDatasets:missing,...timestamp?{timestampSync:timestamp}:{}},
   dataAvailability:{mode:'collected',complete:false,...(unavailable?{missingDatasets:missing}:{}),reason:batch.metadata?.productionPreparation?.sourceCaptured===false&&orderCaptureTime(batch)===null?'生产查询库已准备，尚未完成来源数据初始化；空白不代表业务零。':unavailable?'此数据集尚未接入，暂时留空；不代表没有业务数据。':timestamp?.projectionPending?'时间增量事实已入库，关联展示投影待完成；有关联快照的工作台仍展示原采集批次，不能视为已刷新到增量水位。':'已采集 API 数据已入本地库；缺失字段留空，下游状态待核查。'},
@@ -304,10 +326,12 @@ export class CollectedWorkbenchService {
   // Do not enable chart timers for remote providers or revive suspended FOP calls.
   if(!this.enabled||this.config.get<string>('WORKBENCH_READ_MODE')!=='local')return {cacheable:false}
   const c=await this.context(userId)
-  const version=createHash('sha256').update(JSON.stringify(['chart-grants-v10-sample-receipt-policy',c.user.id,c.user.sessionVersion,c.user.dataDisplayScope,effectiveWorkbenchRoles(c.user),c.org.version,c.user.chartPermissions,c.batch.id,c.batch.source_as_of,c.batch.metadata?.analyticsCaptures,c.batch.metadata?.entityCaptures,c.batch.metadata?.moneyCaptureUpdatedAt,c.batch.metadata?.timestampSync,c.batch.metadata?.businessStatusProjection,c.batch.metadata?.manualApprovalReadbackAt,c.batch.metadata?.paymentTimeReconciliation,c.batch.metadata?.receiptSupplement])).digest('hex')
-  return {cacheable:true,version}
+  const authorizationVersion=createHash('sha256').update(JSON.stringify([c.user.id,c.user.sessionVersion,c.user.role,c.user.dataDisplayScope,effectiveWorkbenchRoles(c.user),businessScope(c.user),c.org.version,c.org.employeeIds,c.user.chartPermissions,c.batch.id,c.batch.tenant_id,c.batch.company_id,c.batch.workspace_owner_id])).digest('hex')
+  const version=createHash('sha256').update(JSON.stringify(['chart-grants-v12-published-local-read',authorizationVersion,localReadVersion(c.batch)])).digest('hex')
+  return {cacheable:true,version,authorizationVersion}
  }
  async freightAnalytics(userId:string,query:LocalFreightQueryDto):Promise<Row>{
+  if(this.needsSnapshot)return this.snapshotRead(userId,undefined,query,false,()=>this.freightAnalytics(userId,query))
   if(!this.enabled||this.config.get<string>('WORKBENCH_READ_MODE')!=='local')throw new ServiceUnavailableException('Local freight is not enabled')
   const c=await this.context(userId,undefined,query)
   const scope=collectedAnalyticsScope(c.user,c.org,query,'freight')
@@ -316,19 +340,27 @@ export class CollectedWorkbenchService {
   const capture=c.batch.metadata?.analyticsCaptures?.dispatch
   if(capture?.nativeOwnership!==true||capture.companyId!==c.batch.company_id||!Number.isFinite(Date.parse(capture.capturedAt)))throw new ServiceUnavailableException('Freight data is not ready')
   const employeeIds=scope.employeeIds??c.org.members.map(m=>m.employeeId)
-  const statement=localFreightQuery(c.batch.id,c.batch.company_id,employeeIds,query)
-  const [result]=await this.db.query(statement.sql,statement.params)
-  if((await this.context(userId,undefined,query)).signature!==c.signature)throw new ConflictException('Permission or data changed; reload')
+  const now=new Date()
+  const statement=localFreightQuery(c.batch.id,c.batch.company_id,employeeIds,query,now)
+  const [result]=await this.analyticsReads.read(JSON.stringify([userId,c.signature,statement.sql,statement.params]),()=>this.db.query(statement.sql,statement.params))
+  const latest=await this.context(userId,undefined,query)
+  if(latest.authorizationSignature!==c.authorizationSignature)throw new ConflictException({code:'chart_scope_changed',message:'Chart permission changed; reload'})
+  if(latest.signature!==c.signature)throw new ConflictException({code:'local_data_changed',message:'Published local data changed; retry'})
   if(!result)throw new ServiceUnavailableException('Freight aggregate unavailable')
   const members=c.org.members.map(m=>({...m,departmentName:c.org.departments.find(d=>d.id===m.departmentId)?.name}))
-  const aggregates=query.allDimensions?Object.fromEntries(dimensions.map(d=>[d,aggregateLocalFreight(result.buckets.filter((b:{dimension:string})=>b.dimension===d),{...query,dimension:d},undefined,members)])):undefined
-  const current=aggregates?.[query.dimension??'carrier']??aggregateLocalFreight(result.buckets,query,undefined,members)
-  return {...current,...(aggregates?{dimensionSeries:Object.fromEntries(Object.entries(aggregates).map(([d,a])=>[d,{series:a.series,departmentSeries:a.departmentSeries}]))}:{}),asOf:capture.capturedAt,
+  const aggregate=(d:typeof dimensions[number])=>{
+   const buckets=result.buckets.filter((b:{dimension?:string})=>!b.dimension||b.dimension===d),q={...query,dimension:d}
+   return {...aggregateLocalFreight(buckets,q,now,members),axisReference:freightAxisReference(buckets,q,now,members)}
+  }
+  const aggregates=query.allDimensions?Object.fromEntries(dimensions.map(d=>[d,aggregate(d)])):undefined
+  const current=aggregates?.[query.dimension??'carrier']??aggregate(query.dimension??'carrier')
+  return {...current,...(aggregates?{dimensionSeries:Object.fromEntries(Object.entries(aggregates).map(([d,a])=>[d,{series:a.series,departmentSeries:a.departmentSeries,axisReference:a.axisReference}]))}:{}),asOf:capture.capturedAt,
    quality:{missingCurrencyCount:result.missing_currency,missingDateCount:result.missing_date},
    currencies:result.currencies,warehouses:result.warehouses,warehouseOptions:result.warehouse_options,chartAccess:{...access,canViewDetails:(query.currency??'CNY')==='CNY',canExport:(query.currency??'CNY')==='CNY'},
    canViewDetails:(query.currency??'CNY')==='CNY',canExport:(query.currency??'CNY')==='CNY'}
  }
  async freightDetails(userId:string,query:LocalFreightDetailsDto,exportAll=false):Promise<Row>{
+  if(this.needsSnapshot)return this.snapshotRead(userId,undefined,query,false,()=>this.freightDetails(userId,query,exportAll))
   if(!this.enabled||this.config.get<string>('WORKBENCH_READ_MODE')!=='local')throw new ServiceUnavailableException('Local freight is not enabled')
   const c=await this.context(userId,undefined,query)
   const scope=collectedAnalyticsScope(c.user,c.org,query,'freight')
@@ -344,7 +376,7 @@ export class CollectedWorkbenchService {
   }
   const statement=localFreightDetailsQuery(c.batch.id,c.batch.company_id,scope.employeeIds??c.org.members.map(m=>m.employeeId),query,undefined,excludedIds,exportAll)
   const [result]=await this.db.query(statement.sql,statement.params)
-  if((await this.context(userId,undefined,query)).signature!==c.signature)throw new ConflictException('Permission or data changed; reload')
+  this.assertReadContext(await this.context(userId,undefined,query),c,'Permission or data changed; reload')
   if(!result)throw new ServiceUnavailableException('Freight details unavailable')
   if(exportAll&&result.total>10000)throw new PayloadTooLargeException('单次最多导出 10,000 笔发运单，请缩小筛选范围')
   return {...result,source:'local',currency:'CNY',asOf:capture.capturedAt,from:statement.from,to:statement.to,page:statement.page,pageSize:statement.pageSize,canExport:true,...(exportAll?{signature:c.signature}:{})}
@@ -363,12 +395,13 @@ export class CollectedWorkbenchService {
   return buffer
  }
  async dashboardShell(userId:string):Promise<Row>{
+  if(this.needsSnapshot)return this.snapshotRead(userId,undefined,{},false,()=>this.dashboardShell(userId))
   if(!this.enabled)throw new ServiceUnavailableException('Local collected mode is not enabled')
   const c=await this.context(userId)
   const chartAccess=resolveChartAccess(c.user)
   const registrationWindow=chartAccess.some(chart=>chart.chartId==='registrations'&&chart.visible)
    ?customerRegistrationWindow(c.batch.metadata?.analyticsCaptures?.registrations,{companyId:c.batch.company_id,tenantId:c.batch.tenant_id}):undefined
-  if((await this.context(userId)).signature!==c.signature)throw new ConflictException('Local permission or batch changed; reload')
+  this.assertReadContext(await this.context(userId),c,'Local permission or batch changed; reload')
   const queues={review:null,dispatch:null,procurement:null,allocation:null,shipping:null}
   return {source:'fop',updatedAt:orderCaptureTime(c.batch),replica:this.metadata(c.batch).replica,analyticsConfigured:false,localAnalytics:true,chartAccess,registrationWindow,
    queues,queueStates:Object.fromEntries(Object.keys(queues).map(key=>[key,'not_configured'])),tasks:[],integratedQueues:[],
@@ -396,6 +429,7 @@ export class CollectedWorkbenchService {
    orderCount:result.orderCount,customerCount:result.customerCount,missingAmountCount:result.missingAmountCount??0,rows:result.rows}
  }
  async dashboardAnalytics(userId:string,query:DashboardAnalyticsQueryDto,trend?:DashboardTrendFocus,contribution?:CustomerContributionFocus):Promise<Row>{
+  if(this.needsSnapshot)return this.snapshotRead(userId,undefined,query,true,()=>this.dashboardAnalytics(userId,query,trend,contribution))
   if(!this.enabled)throw new ServiceUnavailableException('Local analytics is not enabled')
   let window=analyticsWindow(query);const c=await this.context(userId,undefined,query,true)
   const access=resolveChartAccess(c.user).find(p=>p.chartId===query.chartId)
@@ -446,10 +480,11 @@ export class CollectedWorkbenchService {
   const directory=manager?.directory??c.org
   const members=directory.members.map(m=>({...m,departmentName:directory.departments.find(d=>d.id===m.departmentId)?.name}))
   const previousCovered=!!periods&&periods.previous.from>='2026-01-01'&&(!registrations||(Date.parse(capture.start)<=Date.parse(periods.previous.start)&&Date.parse(capture.end)>=Date.parse(periods.previous.end)))
+  const axisPeriods=!trend&&!contribution&&!query.comparison?analyticsAxisPeriods(new Date(),registrations?customerRegistrationWindow(capture,{companyId:c.batch.company_id,tenantId:c.batch.tenant_id}):undefined):undefined
   const aggregate=(period:{start:string;end:string},summary=false)=>dashboardAnalyticsQuery({batchId:c.batch.id,companyId:c.batch.company_id,
    employeeIds:manager&&(summary||scope.summaryOnly)?manager.summaryEmployeeIds:scope.employeeIds,members,start:period.start,end:period.end,chartId:query.chartId,
    summaryOnly:summary||scope.summaryOnly,warehouseCode:query.warehouseCode,currency:query.currency,entityType:entity,
-   customerOwnershipScope:!!manager,recordEmployeeIds:manager?.recordEmployeeIds,trend,contribution})
+   customerOwnershipScope:!!manager,recordEmployeeIds:manager?.recordEmployeeIds,trend,contribution,axisPeriods})
   const q=aggregate(window,!!trend&&trend.dimension==='department'&&!!manager),prior=periods&&previousCovered?aggregate(periods.previous):undefined
   const mixed=!!manager&&!scope.summaryOnly&&!trend&&!contribution
   const statement=mixed?combineDashboardStatements([{key:'analytics',...q},...(prior?[{key:'previous',...prior}]:[]),
@@ -460,9 +495,11 @@ export class CollectedWorkbenchService {
    if(!rows[0]?.analytics||mixed&&!rows[0].departmentSummary)throw new ServiceUnavailableException('Local aggregate unavailable')
    return rows
   }
-  const cache=contribution?this.customerContributionReads:this.analyticsTrendReads
-  const [result]=trend||contribution?await cache.read(JSON.stringify([userId,c.signature,statement.sql,statement.params]),read):await read()
-  if((await this.context(userId,undefined,requestedQuery,true)).signature!==c.signature)throw new ConflictException({code:'chart_scope_changed',message:'Permission or source changed; reload'})
+  const cache=contribution?this.customerContributionReads:trend?this.analyticsTrendReads:this.analyticsReads
+  const [result]=await cache.read(JSON.stringify([userId,c.signature,statement.sql,statement.params]),read)
+  const latest=await this.context(userId,undefined,requestedQuery,true)
+  if(latest.authorizationSignature!==c.authorizationSignature)throw new ConflictException({code:'chart_scope_changed',message:'Chart permission changed; reload'})
+  if(latest.signature!==c.signature)throw new ConflictException({code:'local_data_changed',message:'Published local data changed; retry'})
   if(!result?.analytics||mixed&&!result.departmentSummary)throw new ServiceUnavailableException('Local aggregate unavailable')
   const current=mixed?withDepartmentSummary(result.analytics,result.departmentSummary,query.chartId==='customer_orders'):result.analytics
   const previous=mixed&&result.previous?withDepartmentSummary(result.previous,result.previousDepartmentSummary,query.chartId==='customer_orders'):result.previous
@@ -480,7 +517,7 @@ export class CollectedWorkbenchService {
   if(typeof number!=='string'||!number.trim()||number.trim().length>100)throw new BadRequestException('请输入有效订单编号')
   const c=await this.context(userId,'sales')
   const result=await readOrderProgress(this.db,c.batch,c.filter.employeeIds,number.trim(),effectiveWorkbenchRoles(c.user))
-  if((await this.context(userId,'sales')).signature!==c.signature)throw new ConflictException('Permission or source changed; reload')
+  this.assertReadContext(await this.context(userId,'sales'),c,'Permission or source changed; reload')
   return result
  }
  async businessChain(userId:string,orderId:string):Promise<Row>{
@@ -489,10 +526,11 @@ export class CollectedWorkbenchService {
   const c=await this.context(userId)
   if(c.user.role!=='admin'&&businessScope(c.user).role!=='admin'&&!effectiveWorkbenchRoles(c.user).length)throw new ForbiddenException('Workbench access denied')
   const result=await readCollectedChain(this.db,c.batch,c.filter.employeeIds,orderId)
-  if((await this.context(userId)).signature!==c.signature)throw new ConflictException('Local permission or batch changed; reload')
+  this.assertReadContext(await this.context(userId),c,'Local permission or batch changed; reload')
   return result
  }
  async analytics(userId:string,query:CollectedAnalyticsQueryDto):Promise<Row>{
+  if(this.needsSnapshot)return this.snapshotRead(userId,undefined,query,false,()=>this.analytics(userId,query))
   if(!this.enabled)throw new ServiceUnavailableException({code:'workbench_collected_not_initialized',message:'Local analytics requires collected mode'})
   const window=analyticsWindow(query),c=await this.context(userId,undefined,query)
   const scope=collectedAnalyticsScope(c.user,c.org,query),captures=c.batch.metadata?.analyticsCaptures??{}
@@ -509,7 +547,7 @@ export class CollectedWorkbenchService {
   if(freightAvailable){try{freightEmployeeIds=collectedAnalyticsScope(c.user,c.org,query,'freight').employeeIds}catch(error){if(!(error instanceof ForbiddenException))throw error;freightAvailable=false}}
   const q=collectedAnalyticsQuery({batchId:c.batch.id,companyId:c.batch.company_id,employeeIds:scope.employeeIds,members:c.org.members,window,summaryOnly:scope.summaryOnly,availableQueues,availableEntities,freightAvailable,freightEmployeeIds})
   const rows:Row[]=await this.db.query(q.sql,q.params)
-  if((await this.context(userId,undefined,query)).signature!==c.signature)throw new ConflictException('Local permission or batch changed; reload')
+  this.assertReadContext(await this.context(userId,undefined,query),c,'Local permission or batch changed; reload')
   if(rows.length!==1||!rows[0].analytics)throw new ServiceUnavailableException('Local analytics aggregate is unavailable')
   const asOf={currentOrders:orderCaptureTime(c.batch),...Object.fromEntries(availableEntities.map(entity=>[entity,captures[entity].capturedAt]))}
   const meta=this.metadata(c.batch)
@@ -519,7 +557,8 @@ export class CollectedWorkbenchService {
    dataAvailability:{mode:'collected',complete:false,provesBusinessZero:false,executionAvailable:false,missingDatasets:entityTypes.filter(entity=>!availableEntities.includes(entity)),reason:'仅汇总本地已采集且当前授权范围内的事实；客户付款窗口不限制当前待办。金额及数量保留十进制字符串，未知字段不补零，独立采集非一致快照。'}}
  }
  async orders(userId:string,query:Row,role:WorkbenchRole,unavailable=false):Promise<CollectedPage>{
-  const c=await this.context(userId,role,query),page=Math.max(1,Number(query.page)||1),pageSize=Math.min(1000,Math.max(1,Number(query.pageSize)||100))
+  if(this.needsSnapshot)return this.snapshotRead(userId,role,query,false,()=>this.orders(userId,query,role,unavailable))
+  const c=await this.context(userId,role,query),page=Math.max(1,Number(query.page)||1),pageSize=Math.min(2000,Math.max(1,Number(query.pageSize)||1000))
   if(query.queue==='rma')return this.rmaOrders(userId,query,role,c)
   if(unavailable&&query.queue!=='rma')return this.stockOrders(userId,query,role,c)
   const allocationCapture=c.batch.metadata?.entityCaptures?.allocation
@@ -527,7 +566,7 @@ export class CollectedWorkbenchService {
   const nativeCapture=c.batch.metadata?.entityCaptures?.[['procurement','procurement_shipping'].includes(query.queue)?'procurement':query.queue]
   const nativeReady=['dispatch','procurement','procurement_shipping','shipping'].includes(query.queue)&&nativeCapture?.coverage==='full_parent_scan'&&nativeCapture?.companyId===c.batch.company_id
   const downstream=! ['unpaid','review','exceptions','shipping','dispatch'].includes(query.queue)
-  if(unavailable||downstream&&!allocationReady&&!nativeReady||query.queue==='shipping'&&!query.completed&&!nativeReady){const result=await this.diagnostic(c,query);if((await this.context(userId,role,query)).signature!==c.signature)throw new ConflictException('Local permission or batch changed; reload');return result}
+  if(unavailable||downstream&&!allocationReady&&!nativeReady||query.queue==='shipping'&&!query.completed&&!nativeReady){const result=await this.diagnostic(c,query);this.assertReadContext(await this.context(userId,role,query),c,'Local permission or batch changed; reload');return result}
   const q=collectedWhere(c.batch.id,c.filter.employeeIds,{...query,searchOwnerIds:c.searchOwnerIds})
   const pageQuery=query.queue==='exceptions'?collectedExceptionPage(c.batch.id,c.filter.employeeIds,{...query,searchOwnerIds:c.searchOwnerIds},page,pageSize,{includeStock:true,includeUnassigned:canViewUnassignedStockExceptions(c,query)}):query.queue==='dispatch'&&query.completed?collectedDispatchPage(c.batch.id,c.filter.employeeIds,{...query,searchOwnerIds:c.searchOwnerIds},page,pageSize):null
   const loadPage=async()=>pageQuery?(await this.db.query(pageQuery.sql,pageQuery.params))[0]:null
@@ -543,7 +582,7 @@ export class CollectedWorkbenchService {
    combinedPage?combinedPage.countries.map((country_code:string)=>({country_code})):readPageSql(`SELECT DISTINCT country_code FROM hz_fop_collected_orders WHERE ${countryQuery.where} AND country_code IS NOT NULL ORDER BY country_code`,countryQuery.params)
   ])
   const totals=totalRows[0]
-  if((await this.context(userId,role,query)).signature!==c.signature)throw new ConflictException('Local permission or batch changed; reload')
+  this.assertReadContext(await this.context(userId,role,query),c,'Local permission or batch changed; reload')
   const sourceSyncedAt=publishedTimestampTime(c.batch.metadata?.timestampSync,(nativeCapture??allocationCapture)?.capturedAt??sourceCaptureFallback(c.batch),['hzkj_orders',...(['dispatch','shipping','allocation','allocation_review'].includes(query.queue)?['hzkj_deliver_bill']:[]),...(['shipping','allocation','allocation_review'].includes(query.queue)?['hzkj_alloc_bill']:[])])
   const resolvedItems=await this.productDisplay(c.batch.id,rows.map(row=>localOwnership(row.documentKind==='stock_order'?stockExceptionDisplay(row.display,row.raw,true):withOrderBusinessStatus(withCollectedOrderLogistics(collectedOrderMoney(withSourceOrderNumber({...row.display,...collectedOrderNotes(row.raw),rawBillStatus:row.raw.billstatus??null},row.raw),row.raw,c.batch.company_id),row.raw,c.batch.company_id,query),row.raw,c.batch.company_id,{persistedExceptions:true}),c.org) as CollectedRow),'items',{query:readPageSql})
   if(query.queue==='shipping'&&resolvedItems.length){
@@ -555,7 +594,7 @@ export class CollectedWorkbenchService {
   // Sync snapshots are internal provenance, not list fields; keep source facts intact in the database.
   const sourcedItems=await withProcurementSourceDocuments({query:readPageSql},{id:c.batch.id,company_id:c.batch.company_id},resolvedItems,rows.map(row=>row.raw)) as CollectedRow[]
   const items=query.queue==='exceptions'?sourcedItems.map(({timestampProjection,...item})=>item):sourcedItems
-  if((await this.context(userId,role,query)).signature!==c.signature)throw new ConflictException('Local permission or batch changed; reload')
+  this.assertReadContext(await this.context(userId,role,query),c,'Local permission or batch changed; reload')
   return {...this.metadata(c.batch),...((nativeReady||allocationReady)?{replica:{...this.metadata(c.batch).replica,sourceSyncedAt}}:{}),...(allocationReady?{dataAvailability:{mode:'collected',complete:false,queueAvailable:true,capturedAt:allocationCapture.capturedAt,reason:'按完整履约扫描关联的有效配货单的原生齐套及审核状态展示；非一致快照，执行前仍需实时核验。'}}:{}),...(nativeReady?{dataAvailability:{mode:'collected',complete:false,queueAvailable:true,capturedAt:nativeCapture.capturedAt,coverage:'full_parent_scan',executionAvailable:false,reason:'已采集完整履约扫描关联事实，本地按当前权限分类；不代表独立单据公司全集。未知状态保留核查，缺失字段留空。'}}:{}),...(query.queue==='shipping'?{dataAvailability:{mode:'collected',complete:false,queueAvailable:true,missingFields:query.completed?['dispatchDocuments']:['shipmentInterceptStatus','dispatchDocuments'],reason:query.completed?'按本单原生已出库状态展示；缺失物流关联留空。':'按真实已齐套且已审核配货单、有效审核发运单关联展示待出库；拦截状态未知，执行仍须 FOP 实时门禁。'}}:{}),items,total:totals.total,page,pageSize,queueState:'ready',departments:localDepartments(c.org),salespeople:localSalespeople(c.org,query),shippingCountries:countries.map(row=>row.country_code),totals:{orderCount:totals.total,itemQuantity:exactNumber(totals.quantity),amountsByCurrency:[],complete:false}}
  }
  async rmaDetail(userId:string,caseId:string){
@@ -568,8 +607,8 @@ export class CollectedWorkbenchService {
  private async rmaOrders(userId:string,query:Row,role:WorkbenchRole,c:Awaited<ReturnType<CollectedWorkbenchService['context']>>):Promise<CollectedPage>{
   const reader=this.listReader(userId,role,c,query)
   const capture=c.batch.metadata?.entityCaptures?.rma
-  if(!capture||capture.companyId!==c.batch.company_id){const result=await this.diagnostic(c,query);if((await this.context(userId,role,query)).signature!==c.signature)throw new ConflictException('Local permission or batch changed; reload');return result}
-  const q=collectedRmaWhere(c.batch.id,c.filter.employeeIds,{...query,searchOwnerIds:c.searchOwnerIds,includeAssociationExceptions:c.user.role==='admin'}),page=Math.max(1,Number(query.page)||1),pageSize=Math.min(1000,Math.max(1,Number(query.pageSize)||100))
+  if(!capture||capture.companyId!==c.batch.company_id){const result=await this.diagnostic(c,query);this.assertReadContext(await this.context(userId,role,query),c,'Local permission or batch changed; reload');return result}
+  const q=collectedRmaWhere(c.batch.id,c.filter.employeeIds,{...query,searchOwnerIds:c.searchOwnerIds,includeAssociationExceptions:c.user.role==='admin'}),page=Math.max(1,Number(query.page)||1),pageSize=Math.min(2000,Math.max(1,Number(query.pageSize)||1000))
   const [counts]=await reader.query(`SELECT count(*)::int AS total,count(DISTINCT display->>'sourceOrderId')::int AS order_count FROM hz_fop_collected_entities WHERE ${q.where}`,q.params)
   // Amount and product quantities belong to each RMA case; only order_count deduplicates parents.
   const monies:Row[]=await reader.query(`SELECT display->>'currency' AS currency,CASE WHEN count(display->>'amount')=count(*) THEN sum((display->>'amount')::numeric)::text END AS amount FROM (SELECT display FROM hz_fop_collected_entities WHERE ${q.where}) scoped GROUP BY display->>'currency'`,q.params)
@@ -586,13 +625,13 @@ export class CollectedWorkbenchService {
   const parents:Row[]=parentIds.length?await reader.query('SELECT source_id,raw FROM hz_fop_collected_orders WHERE batch_id=$1 AND source_id=ANY($2::text[]) AND ($3::text[] IS NULL OR owner_employee_id=ANY($3::text[]))',[c.batch.id,parentIds,c.filter.employeeIds]):[]
   const parentTypes=new Map(parents.map(r=>[r.source_id,orderDocumentType(r.raw)]))
   for(const row of rows)row.display={...row.display,...(parentTypes.get(row.display.sourceOrderId)??{orderTypeCode:null,orderTypeName:null})}
-  if((await this.context(userId,role,query)).signature!==c.signature)throw new ConflictException('Local permission or batch changed; reload')
+  this.assertReadContext(await this.context(userId,role,query),c,'Local permission or batch changed; reload')
   const meta=this.metadata(c.batch)
   return {...meta,replica:{...meta.replica,sourceSyncedAt:capture.capturedAt},items:await this.productDisplay(c.batch.id,rows.map(row=>localOwnership(withCollectedRmaDetails(row.display,row.raw),c.org) as CollectedRow),'items',reader),total:counts.total,page,pageSize,queueState:'ready',departments:localDepartments(c.org),salespeople:localSalespeople(c.org,query),shippingCountries:[],totals:{caseCount:counts.total,orderCount:counts.order_count,itemQuantity:exactNumber(quantity.quantity),amountsByCurrency:monies.filter(m=>m.currency&&exactNumber(m.amount)!==null).map(m=>({currency:m.currency,amount:exactNumber(m.amount)})),complete:counts.total>0&&exactNumber(quantity.quantity)!==null&&monies.length>0&&monies.every(m=>!!m.currency&&exactNumber(m.amount)!==null)},dataAvailability:{mode:'collected',complete:false,queueAvailable:true,capturedAt:capture.capturedAt,coverage:capture.coverage,provesBusinessZero:false,executionAvailable:false,reason:'已采集付款客户范围内的真实售后单；当前为部分客户覆盖，计数仅指当前权限和筛选内已采集记录，不代表公司全部售后或业务零。仅展示业务归属已核验的记录；此售后采集范围尚未纳入时间增量，执行仍须 FOP 实时接口。'}}
  }
  private async stockOrders(userId:string,query:Row,role:WorkbenchRole,c:Awaited<ReturnType<CollectedWorkbenchService['context']>>):Promise<CollectedPage>{
   const reader=this.listReader(userId,role,c,query)
-  const q=collectedStockWhere(c.batch.id,c.filter.employeeIds,{...query,searchOwnerIds:c.searchOwnerIds}),page=Math.max(1,Number(query.page)||1),pageSize=Math.min(1000,Math.max(1,Number(query.pageSize)||100))
+  const q=collectedStockWhere(c.batch.id,c.filter.employeeIds,{...query,searchOwnerIds:c.searchOwnerIds}),page=Math.max(1,Number(query.page)||1),pageSize=Math.min(2000,Math.max(1,Number(query.pageSize)||1000))
   const table=await reader.query("SELECT to_regclass('public.hz_fop_collected_entities') AS name")
   if(!table[0].name)return this.empty(c,query)
   const initialized=c.batch.metadata?.entityCaptures?.stock_orders
@@ -602,7 +641,7 @@ export class CollectedWorkbenchService {
   const aggregates=await reader.query(`SELECT display->>'currency' AS currency,CASE WHEN count(display->>'amount')=count(*) AND count(display->>'currency')=count(*) THEN sum((display->>'amount')::numeric)::text END AS amount FROM hz_fop_collected_entities WHERE ${q.where} GROUP BY display->>'currency'`,q.params)
   const [quantity]=await reader.query(`SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM hz_fop_collected_entities WHERE ${q.where} AND display->'dataQuality'->'missingFields' ? 'items') AND count(line->>'quantity')=count(*) THEN sum((line->>'quantity')::numeric)::text END AS quantity FROM hz_fop_collected_entities CROSS JOIN LATERAL jsonb_array_elements(display->'items') line WHERE ${q.where}`,q.params)
   const rows=query.projection==='count'?[]:await reader.query(`SELECT ${persistedExceptionDisplaySql('hz_fop_collected_entities')} AS display FROM hz_fop_collected_entities WHERE ${q.where} ORDER BY ${q.orderBy} LIMIT $${q.params.length+1} OFFSET $${q.params.length+2}`,[...q.params,pageSize,(page-1)*pageSize])
-  if((await this.context(userId,role,query)).signature!==c.signature)throw new ConflictException('Local permission or batch changed; reload')
+  this.assertReadContext(await this.context(userId,role,query),c,'Local permission or batch changed; reload')
   const meta=this.metadata(c.batch)
   return {...meta,replica:{...meta.replica,sourceSyncedAt:initialized.capturedAt},items:await this.productDisplay(c.batch.id,rows.map((r:Row)=>localOwnership(r.display,c.org) as CollectedRow),'items',reader),total:totals[0].total,page,pageSize,queueState:'ready',departments:localDepartments(c.org),salespeople:localSalespeople(c.org,query),warehouses,totals:{orderCount:totals[0].total,itemQuantity:exactNumber(quantity.quantity),amounts:aggregates.map((a:Row)=>({currency:a.currency,amount:exactNumber(a.amount)})),complete:quantity.quantity!==null&&aggregates.every((a:Row)=>a.amount!==null&&a.currency!==null)},dataAvailability:{mode:'collected',complete:false,reason:'备货订单已采集入库；缺失字段留空，此实体修改时间增量契约仍待核验。',capturedAt:initialized.capturedAt}}
  }
@@ -637,14 +676,15 @@ export class CollectedWorkbenchService {
    sourceEvidence:{state:sourceState,provesBusinessZero:false,provesAuthorizationFailure:false,evidence:'all-queues-integration-20261112'},
    reason:(reasons[query.queue]??'本清单来源实体与状态尚未采集，不能据此解释为业务零。')+(query.queue==='rma'?'': ['allocation','allocation_review'].includes(query.queue)?' 本地配货入库、分类查询及导出已实现，仍需核验身份、公司完整范围和有效关联后导入真实采集。':' 本项目采集过渡层还需实现对应来源入库、业务归属与明确关联、清单分类查询及详情导出；仅补源端数据不会自动开通本清单。')}}
  }
- private empty(c:Awaited<ReturnType<CollectedWorkbenchService['context']>>,query:Row){return {...this.metadata(c.batch,true),items:[],total:0,page:Number(query.page)||1,pageSize:Number(query.pageSize)||100,queueState:'ready',departments:localDepartments(c.org),salespeople:localSalespeople(c.org,query),warehouses:[],shippingCountries:[],totals:{orderCount:0,itemQuantity:null,amountsByCurrency:[],amounts:[],quantity:null,inboundQuantity:null,pendingQuantity:null,groupCount:null,purchaseCount:null,uncreatedCount:null,complete:false}}}
- async receiptNotices(userId:string,query:Row){
+ private empty(c:Awaited<ReturnType<CollectedWorkbenchService['context']>>,query:Row){return {...this.metadata(c.batch,true),items:[],total:0,page:Number(query.page)||1,pageSize:Number(query.pageSize)||1000,queueState:'ready',departments:localDepartments(c.org),salespeople:localSalespeople(c.org,query),warehouses:[],shippingCountries:[],totals:{orderCount:0,itemQuantity:null,amountsByCurrency:[],amounts:[],quantity:null,inboundQuantity:null,pendingQuantity:null,groupCount:null,purchaseCount:null,uncreatedCount:null,complete:false}}}
+ async receiptNotices(userId:string,query:Row):Promise<Row>{
+  if(this.needsSnapshot)return this.snapshotRead(userId,'warehouse',query,false,()=>this.receiptNotices(userId,query))
   const c=await this.context(userId,'warehouse',query)
   const capture=c.batch.metadata?.entityCaptures?.fulfillment_inbound
   const readSql=this.listReader(userId,'warehouse',c,query).query
   const loadWarehouses=()=>readSql(`SELECT CASE warehouse_code WHEN '01' THEN 'HZ' WHEN 'HNDGLB' THEN 'SZ' ELSE warehouse_code END code,max(display->>'warehouse') name FROM hz_fop_collected_orders WHERE batch_id=$1 AND ($2::text[] IS NULL OR owner_employee_id=ANY($2)) AND warehouse_code IS NOT NULL GROUP BY 1 ORDER BY 1`,[c.batch.id,c.filter.employeeIds])
-  const page=Math.max(1,Number(query.page)||1),pageSize=Math.min(1000,Math.max(1,Number(query.pageSize)||100))
-  const key=JSON.stringify([userId,c.signature,c.batch.metadata?.receiptSupplement,c.batch.metadata?.timestampSync,c.batch.metadata?.entityCaptures,{...query,refresh:undefined}])
+  const page=Math.max(1,Number(query.page)||1),pageSize=Math.min(2000,Math.max(1,Number(query.pageSize)||1000))
+  const key=JSON.stringify([userId,c.signature,{...query,refresh:undefined}])
   const readPage=async()=>{
    const q=collectedInboundPage(c.batch.id,c.filter.employeeIds,{...query,searchOwnerIds:c.searchOwnerIds},page,pageSize)
    const [dataRows,warehouses]=await Promise.all([this.db.query(q.sql,q.params),loadWarehouses()])
@@ -668,7 +708,7 @@ export class CollectedWorkbenchService {
   const stockDisplays=await this.productDisplay(c.batch.id,(cached.parcels??[]).filter((p:Row)=>p.stockGroup).map((p:Row)=>p.stockGroup),'products',{query:readSql})
   const stockDisplayMap=new Map(stockDisplays.map((s:Row)=>[s.id,s]))
   const parcels=(cached.parcels??[]).map((p:Row)=>({...p,stockGroup:p.stockGroup?stockDisplayMap.get(p.stockGroup.id):null}))
-  if((await this.context(userId,'warehouse',query)).signature!==c.signature)throw new ConflictException('Local permission or batch changed; reload')
+  this.assertReadContext(await this.context(userId,'warehouse',query),c,'Local permission or batch changed; reload')
   return {...this.metadata(c.batch),items:displayedItems,parcelGroups:query.view==='parcel'?parcels.map((p:Row)=>({id:p.parcel_key,carrier:p.carrier,trackingNumber:p.tracking_number,shippedAt:receiptLogistics([{id:p.parcel_key,shippedAt:p.shipped_at}])[0]?.shippedAt??null,noticeNumbers:p.notice_numbers??[],orderIds:p.order_ids,stockGroup:p.stockGroup??undefined})):undefined,total:query.view==='parcel'?cached.parcel_total:count.total,orderTotal:count.total,page,pageSize,view:query.view==='parcel'?'parcel':'fulfillment',departments:localDepartments(c.org),warehouses,
    totals:{quantity:totalQuantity(count.quantity),inboundQuantity:totalQuantity(count.inbound_quantity),pendingQuantity:totalQuantity(count.pending_quantity)},
    dataAvailability:{mode:'collected',complete:unclassified===0,queueAvailable:available,capturedAt:capture?.capturedAt??this.metadata(c.batch).replica.sourceSyncedAt,executionAvailable:false,unclassifiedCount:unclassified,
@@ -677,6 +717,7 @@ export class CollectedWorkbenchService {
  }
 
  async purchaseGroups(userId:string,query:Row,groupId?:string):Promise<any>{
+  if(this.needsSnapshot)return this.snapshotRead(userId,'procurement',query,false,()=>this.purchaseGroups(userId,query,groupId))
   const c=await this.context(userId,'procurement',query),capture=c.batch.metadata?.entityCaptures?.procurement_groups
   if(!capture||capture.companyId!==c.batch.company_id)return this.unavailable(userId,{...query,queue:'procurement_groups'},'procurement',groupId)
   const reader=this.listReader(userId,'procurement',c,query)
@@ -684,7 +725,7 @@ export class CollectedWorkbenchService {
   const source:Row[]=await reader.query(`SELECT display,raw FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type IN ('purchase','purchase_demand')${permission}`,params)
   let all=source.map(r=>scopedPurchaseGroup(r.display.purchase?{...r.display,purchase:{...r.display.purchase,supplier:purchaseLogisticsSupplier(r.raw??{})}}:r.display,c.filter.employeeIds)).filter(g=>g.rows.length>0||c.filter.employeeIds===null)
   if(!query.completed&&query.queue!=='procurement_shipping'){
-   const scopedOrders:Row[]=await reader.query("SELECT source_id,display,raw FROM hz_fop_collected_orders WHERE batch_id=$1 AND raw_bill_status='C' AND raw_payment_status='1' AND raw_order_status IN ('1','2','3','4','5','no') AND display->'procurementQueueFlags'->>'pending'='true' AND ($2::text[] IS NULL OR owner_employee_id=ANY($2::text[]))",[c.batch.id,c.filter.employeeIds])
+   const scopedOrders:Row[]=await reader.query("SELECT source_id,display,raw FROM hz_fop_collected_orders WHERE batch_id=$1 AND raw_bill_status='C' AND raw_payment_status='1' AND raw_order_status IN ('2','3','4','5') AND display->'procurementQueueFlags'->>'pending'='true' AND ($2::text[] IS NULL OR owner_employee_id=ANY($2::text[]))",[c.batch.id,c.filter.employeeIds])
    const pendingOrders=new Map(scopedOrders.map(o=>[o.source_id,o]))
    all=all.filter(g=>g.kind!=='uncreated').map(g=>{
     const rows=g.rows.filter((r:Row)=>pendingOrders.has(r.orderId))
@@ -709,34 +750,35 @@ export class CollectedWorkbenchService {
   const days:Row={'1w':7,'1m':30,'3m':90};if(days[query.timeRange])all=all.filter(g=>g.latestConsumerPaidAt&&Date.parse(g.latestConsumerPaidAt)>=Date.now()-days[query.timeRange]*86400000)
   if(query.mode==='selected')all=all.filter(g=>query.groupIds?.includes(g.id))
   all.sort((a,b)=>((a.latestConsumerPaidAt??'').localeCompare(b.latestConsumerPaidAt??'')||a.id.localeCompare(b.id))*(query.sortOrder==='asc'?1:-1))
-  const page=Math.max(1,Number(query.page)||1),pageSize=Math.min(1000,Number(query.pageSize)||100),meta={...this.metadata(c.batch),replica:{...this.metadata(c.batch).replica,sourceSyncedAt:capture.capturedAt},departments:localDepartments(c.org),salespeople:localSalespeople(c.org,query),page,pageSize,dataAvailability:{mode:'collected',complete:false,queueAvailable:true,capturedAt:capture.capturedAt,coverage:capture.coverage,unclassifiedCount,executionAvailable:false,reason:'已采集履约关联采购单；按本地权限先裁剪关联行再汇总。供应商发货量未提供时留空，状态未知的单据可选择“待核查”查看，不计为采购完成。'}}
-  if((await this.context(userId,'procurement',query)).signature!==c.signature)throw new ConflictException('Local permission or batch changed; reload')
+  const page=Math.max(1,Number(query.page)||1),pageSize=Math.min(2000,Number(query.pageSize)||1000),meta={...this.metadata(c.batch),replica:{...this.metadata(c.batch).replica,sourceSyncedAt:capture.capturedAt},departments:localDepartments(c.org),salespeople:localSalespeople(c.org,query),page,pageSize,dataAvailability:{mode:'collected',complete:false,queueAvailable:true,capturedAt:capture.capturedAt,coverage:capture.coverage,unclassifiedCount,executionAvailable:false,reason:'已采集履约关联采购单；按本地权限先裁剪关联行再汇总。供应商发货量未提供时留空，状态未知的单据可选择“待核查”查看，不计为采购完成。'}}
+  this.assertReadContext(await this.context(userId,'procurement',query),c,'Local permission or batch changed; reload')
   if(groupId){
    const group=all.find(g=>g.id===groupId);if(!group)throw new NotFoundException('Purchase group not found in current result')
    const items=await this.productDisplay(c.batch.id,group.rows.slice((page-1)*pageSize,page*pageSize),'lines',reader)
    const facts:Row[]=items.length?await reader.query(`SELECT source_id,${persistedExceptionDisplaySql()} AS display,raw FROM hz_fop_collected_orders WHERE batch_id=$1 AND source_id=ANY($2::text[]) AND ($3::text[] IS NULL OR owner_employee_id=ANY($3::text[]))`,[c.batch.id,items.map((r:Row)=>r.orderId).filter(Boolean),c.filter.employeeIds]):[]
    const orderLabels=new Map(facts.map(r=>[r.source_id,{...orderDocumentType(r.raw),exception:withOrderBusinessStatus(r.display,r.raw,c.batch.company_id,{persistedExceptions:true}).exception}]))
-   if((await this.context(userId,'procurement',query)).signature!==c.signature)throw new ConflictException('Local permission or batch changed; reload')
+   this.assertReadContext(await this.context(userId,'procurement',query),c,'Local permission or batch changed; reload')
    return{...meta,group:{...group,rows:undefined},items:items.map((r:Row)=>({...r,...(orderLabels.get(r.orderId)??{orderTypeCode:null,orderTypeName:null,exception:null})})),total:group.rows.length}
   }
   return{...meta,items:query.projection==='count'?[]:all.slice((page-1)*pageSize,page*pageSize).map(g=>({...g,rows:undefined})),total:all.length,totals:{groupCount:all.length,purchaseCount:all.filter(g=>g.kind==='purchase').length,orderCount:new Set(all.flatMap(g=>g.rows.map((r:Row)=>r.orderId))).size,uncreatedCount:all.filter(g=>g.kind==='uncreated').length,pendingQuantity:null}}
  }
  private async exportPurchaseGroups(userId:string,query:Row,version:number):Promise<Buffer>{
   const c=await this.context(userId,'procurement',query);if((c.user.sessionVersion??0)!==version)throw new UnauthorizedException('Session expired')
-  if(!['filtered','selected'].includes(query.mode)||query.mode==='selected'&&(!Array.isArray(query.groupIds)||!query.groupIds.length||query.groupIds.length>1000||new Set(query.groupIds).size!==query.groupIds.length)||query.mode==='filtered'&&query.groupIds!==undefined)throw new BadRequestException('Invalid export selection')
+  if(!['filtered','selected'].includes(query.mode)||query.mode==='selected'&&(!Array.isArray(query.groupIds)||!query.groupIds.length||query.groupIds.length>2000||new Set(query.groupIds).size!==query.groupIds.length)||query.mode==='filtered'&&query.groupIds!==undefined)throw new BadRequestException('Invalid export selection')
   const count=await this.purchaseGroups(userId,{...query,projection:'count'});if(count.total>10000)throw new PayloadTooLargeException('单次最多导出 10,000 张采购单')
   const result=await collectReplicaPages<any>(page=>this.purchaseGroups(userId,{...query,page,pageSize:100}));if(query.mode==='selected'&&result.items.length!==query.groupIds.length)throw new ForbiddenException('Selection outside current result')
   const wb=new Workbook(),sheet=wb.addWorksheet('采购单');sheet.columns=[['采购单号','number'],['供应商','supplier'],['联系电话','supplierPhone'],['采购渠道','purchaseType'],['平台单号','platformOrderNumber'],['支付状态','payment'],['下单状态','placement'],['供应商发货状态','shipment'],['履约笔数','orderCount'],['SKU数','skuCount'],['采购数量','quantity'],['供应商发货数量','shippedQuantity'],['未发数量','pendingQuantity']].map(([header,key])=>({header,key,width:24}));const lines=wb.addWorksheet('授权关联明细');lines.columns=[['采购单号','purchaseNumber'],['履约单号','orderNumber'],['业务员','ownerName'],['SKU','sku'],['商品名称','name'],['规格','variant'],['商品图片','imageUrl'],['数量','quantity'],['供应商发货数量','shippedQuantity']].map(([header,key])=>({header,key,width:24}));let lineCount=0
   for(const g of result.items){exportRowIdentity(sheet.addRow({...g,...g.purchase,supplier:g.purchase?.supplier?.name??null,supplierPhone:g.purchase?.supplier?.phone??null}),g.id);const details=await collectReplicaPages<any>(page=>this.purchaseGroups(userId,{...query,page,pageSize:100},g.id));for(const r of details.items)for(const l of r.lines){if(++lineCount>50000)throw new PayloadTooLargeException('单次最多导出 50,000 条明细');exportRowIdentity(exportProductRow(lines.addRow({...l,purchaseNumber:g.purchase?.number,orderNumber:r.orderNumber,ownerName:r.ownerName}),l),g.id)}}
-  const notes=wb.addWorksheet('说明');notes.addRow(['模式','已采集履约关联覆盖，非一致快照；未知字段留空；仅含当前本地权限内明细与合计']);notes.addRow(['采集时间',c.batch.metadata.entityCaptures.procurement_groups.capturedAt]);await singleSheetWorkbook(wb,{main:'采购单',details:['授权关联明细']});const buffer=Buffer.from(await wb.xlsx.writeBuffer());if((await this.context(userId,'procurement',query)).signature!==c.signature)throw new ConflictException('Local permission or batch changed; reload');return buffer
+  const notes=wb.addWorksheet('说明');notes.addRow(['模式','已采集履约关联覆盖，非一致快照；未知字段留空；仅含当前本地权限内明细与合计']);notes.addRow(['采集时间',c.batch.metadata.entityCaptures.procurement_groups.capturedAt]);await singleSheetWorkbook(wb,{main:'采购单',details:['授权关联明细']});const buffer=Buffer.from(await wb.xlsx.writeBuffer());this.assertReadContext(await this.context(userId,'procurement',query),c,'Local permission or batch changed; reload');return buffer
  }
  async purchaseReturns(userId:string,query:Row):Promise<any>{
+  if(this.needsSnapshot)return this.snapshotRead(userId,query.workbenchRole,query,false,()=>this.purchaseReturns(userId,query))
   const role=query.workbenchRole as WorkbenchRole,c=await this.context(userId,role,query)
   const reader=this.listReader(userId,role,c,query)
   const capture=c.batch.metadata?.entityCaptures?.purchase_material_return
   if(!capture||capture.companyId!==c.batch.company_id)return this.unavailable(userId,{...query,queue:'purchase_returns'},role)
   const q=collectedMaterialReturnsQuery(c.batch.id,c.filter.employeeIds,query)
-  const page=Math.max(1,Number(query.page)||1),pageSize=Math.min(1000,Math.max(1,Number(query.pageSize)||100))
+  const page=Math.max(1,Number(query.page)||1),pageSize=Math.min(2000,Math.max(1,Number(query.pageSize)||1000))
   const [countRows,rows]=await Promise.all([
    reader.query(`${q.cte} SELECT (SELECT count(*)::int FROM matched) total,(SELECT count(DISTINCT return_id)::int FROM linked) return_count,(SELECT sum((l->>'quantity')::numeric) FROM linked CROSS JOIN LATERAL jsonb_array_elements(document->'lines') l) quantity`,q.params),
    query.projection==='count'?Promise.resolve([]):reader.query(`${q.cte} SELECT o.display,o.raw,m.documents FROM matched m JOIN hz_fop_collected_orders o ON o.batch_id=$1 AND o.source_id=m.source_id ORDER BY o.paid_at ${query.paidAtOrder==='asc'?'ASC':'DESC'} NULLS LAST,o.source_id LIMIT $${q.params.length+1} OFFSET $${q.params.length+2}`,[...q.params,pageSize,(page-1)*pageSize])
@@ -749,11 +791,11 @@ export class CollectedWorkbenchService {
    const relatedPurchaseOrders=[...new Map<string,Row>(purchaseReturns.flatMap((d:Row)=>d.lines.flatMap((l:Row)=>(l.orderPurchases??[]).map((p:Row)=>[p.id,p] as [string,Row])))).values()]
    return {...order,purchaseReturns,relatedPurchaseOrders,returnQuantity:sum(purchaseReturns.map((d:Row)=>d.quantity)),returnedQuantity:null}
   })
-  if((await this.context(userId,role,query)).signature!==c.signature)throw new ConflictException('Local permission or data changed; reload')
+  this.assertReadContext(await this.context(userId,role,query),c,'Local permission or data changed; reload')
   const meta=this.metadata(c.batch)
   return {...meta,replica:{...meta.replica,sourceSyncedAt:capture.capturedAt},items:await this.productDisplay(c.batch.id,items,'items',reader),total:counts.total,page,pageSize,departments:localDepartments(c.org),totals:{orderCount:counts.total,returnCount:counts.return_count,quantity:counts.quantity==null?null:Number(counts.quantity),returnedQuantity:null,itemQuantity:null,amountsByCurrency:[]},dataAvailability:{mode:'collected',queueAvailable:true,complete:false,executionAvailable:false,missingFields:['return_execution_status','return_logistics','purchase_order_relation','fulfillment_line_id'],capturedAt:capture.capturedAt}}
  }
- async unavailable(userId:string,query:Row,role:WorkbenchRole,groupId?:string){const c=await this.context(userId,role,query);const result=await this.diagnostic(c,{...query,queue:groupId?'procurement_groups':query.queue??(role==='warehouse'?'receipt_notices':'purchase_returns')});if((await this.context(userId,role,query)).signature!==c.signature)throw new ConflictException('Local permission or batch changed; reload');return {...result,...(groupId?{group:null}:{})}}
+ async unavailable(userId:string,query:Row,role:WorkbenchRole,groupId?:string){const c=await this.context(userId,role,query);const result=await this.diagnostic(c,{...query,queue:groupId?'procurement_groups':query.queue??(role==='warehouse'?'receipt_notices':'purchase_returns')});this.assertReadContext(await this.context(userId,role,query),c,'Local permission or batch changed; reload');return {...result,...(groupId?{group:null}:{})}}
  async export(userId:string,query:Row,version:number,kind:string):Promise<Buffer>{
   if(kind==='groups')return this.exportPurchaseGroups(userId,query,version)
   const role=kind==='orders'?FULFILLMENT_QUEUE_ROLES[query.queue as keyof typeof FULFILLMENT_QUEUE_ROLES]:kind==='stock'?query.queue==='procurement'?'procurement':'sales':kind==='rma'?'sales':kind==='returns'?query.workbenchRole:'procurement'
@@ -761,7 +803,7 @@ export class CollectedWorkbenchService {
   const c=await this.context(userId,role,query)
   if((c.user.sessionVersion??0)!==version)throw new UnauthorizedException('Session expired')
   const selectionIds=kind==='rma'?query.caseIds:query.orderIds
-  if(!['selected','filtered'].includes(query.mode)||query.mode==='selected'&&(!Array.isArray(selectionIds)||!selectionIds.length||selectionIds.length>1000||new Set(selectionIds).size!==selectionIds.length)||query.mode==='filtered'&&selectionIds!==undefined)throw new BadRequestException('Invalid export selection')
+  if(!['selected','filtered'].includes(query.mode)||query.mode==='selected'&&(!Array.isArray(selectionIds)||!selectionIds.length||selectionIds.length>2000||new Set(selectionIds).size!==selectionIds.length)||query.mode==='filtered'&&selectionIds!==undefined)throw new BadRequestException('Invalid export selection')
   if(!['orders','stock','rma','returns'].includes(kind))throw new ServiceUnavailableException('该数据集尚未接入，无法导出')
   const read=(q:Row)=>kind==='returns'?this.purchaseReturns(userId,q):this.orders(userId,kind==='rma'?{...q,queue:'rma'}:q,role,kind==='stock')
   const count=await read({...query,projection:'count'})
@@ -792,7 +834,7 @@ export class CollectedWorkbenchService {
   if(returnLines)returnLines.columns=[['订单号','orderNumber'],['退料单号','returnNumber'],['单据状态','billStatusName'],['供应商','supplier'],['SKU','sku'],['中文配货名','name'],['退料数量','quantity'],['原生数量','rawQuantity'],['来源单据','sourceDocumentNumber'],['备注','reason']].map(([header,key])=>({header,key,width:24}))
   const dateText=(value:unknown)=>typeof value==='string'&&Number.isFinite(Date.parse(value))?new Date(Date.parse(value)+8*3600_000).toISOString().slice(0,19).replace('T',' '):null
   for(const row of result.items){
-   sheet.addRow({...row,outboundStatusText:businessStatusLabel(row.businessStatus?.outbound,'outbound'),...(kind==='stock'?{orderStatus:row.orderStatusName??row.orderStatus,purchaseStatus:row.purchaseStatusName??row.purchaseStatus}:{}),relatedPurchaseNumbers:row.relatedPurchaseOrders?.map((p:Row)=>p.number).join(' / '),materialReturnNumbers:row.purchaseReturns?.map((d:Row)=>d.number).join(' / '),materialReturnStatuses:row.purchaseReturns?.map((d:Row)=>d.billStatusName).filter(Boolean).join(' / '),actualChannelNames:[...new Set((row.logisticsChannels??[]).map((channel:Row)=>channel.name?.trim()).filter(Boolean))].join(' / ')||null,actualLogisticsText:logisticsInfoText(row.logisticsInfo,null,null,null,true),exceptionTypeText:({procurement_exception:'采购异常',dispatch_exception:'履约异常',allocation_exception:'配货异常',logistics_exception:'订单异常',outbound_exception:'\u51fa\u5e93\u5f02\u5e38',delivery_exception:'妥投异常'} as Record<string,string>)[row.exception?.type]??'待核查',exceptionReason:row.exception?.reason??null,dispatchStatusText:row.businessStatus?.order==='partial_fulfilled'?'部分履约':({dispatch_missing:'待建发运单',dispatch_pending:'已建单未取号',dispatch_tracking:'已取号未同步',dispatch_cancelled:'已取消',dispatch_synced:'已履约'} as Record<string,string>)[row.dispatchTaskStatus]??'待确认',stockBillStatusText:STOCK_BILL_STATUS_LABELS[row.rawBillStatus??'']??null,rmaNumber:row.rmaCases?.[0]?.number,rmaRawType:row.rmaCases?.[0]?.rawType,rmaType:row.rmaCases?.[0]?.type,rmaRawStatus:row.rmaCases?.[0]?.rawStatus,rmaStage:row.rmaCases?.[0]?.stage,rmaReason:row.rmaCases?.[0]?.reason,refundAmount:row.rmaCases?.[0]?.refundAmount,refundCurrency:row.rmaCases?.[0]?.refundCurrency,associationState:row.rmaAssociation?.state,allocationNumbers:row.allocationDocuments?.map((d:Row)=>d.number).join(' / '),allocationNativeStatuses:row.allocationDocuments?.map((d:Row)=>d.rawAllocationStatus??'unknown').join(' / '),allocationNativeBillStatuses:row.allocationDocuments?.map((d:Row)=>d.rawBillStatus??'unknown').join(' / '),orderNumber:row.orderNumber??row.stockNumber,ownerName:row.owner?.name??null,departmentName:row.department?.name??null,productAmount:row.amountBreakdown?.productAmount??null,shippingFee:row.amountBreakdown?.shippingFee??null,taxFee:row.amountBreakdown?.taxAmount??null,discountFee:row.amountBreakdown?.discountAmount??null,paidAtText:dateText(row.paidAt),buyerPaidAtText:dateText(row.sourceOrderPaidAt),reviewedAtText:dateText(row.reviewedAt),procurementPaidAtText:dateText(row.procurementPaidAt),recipientName:row.shippingRecipient?.name??null,recipientPhone:row.shippingRecipient?.phone??null,recipientEmail:row.shippingRecipient?.email??null,recipientAddress:[row.shippingRecipient?.state,row.shippingRecipient?.city,row.shippingRecipient?.addressLine1,row.shippingRecipient?.addressLine2].filter(Boolean).join(', '),recipientPostalCode:row.shippingRecipient?.postalCode??null,missing:row.dataQuality?.missingFields?.join(', ')})
+   sheet.addRow({...row,outboundStatusText:businessStatusLabel(row.businessStatus?.outbound,'outbound'),...(kind==='stock'?{orderStatus:row.orderStatusName??row.orderStatus,purchaseStatus:row.purchaseStatusName??row.purchaseStatus}:{}),relatedPurchaseNumbers:row.relatedPurchaseOrders?.map((p:Row)=>p.number).join(' / '),materialReturnNumbers:row.purchaseReturns?.map((d:Row)=>d.number).join(' / '),materialReturnStatuses:row.purchaseReturns?.map((d:Row)=>d.billStatusName).filter(Boolean).join(' / '),actualChannelNames:[...new Set((row.logisticsChannels??[]).map((channel:Row)=>channel.name?.trim()).filter(Boolean))].join(' / ')||null,actualLogisticsText:logisticsInfoText(row.logisticsInfo,null,null,null,true),exceptionTypeText:({procurement_exception:'采购异常',dispatch_exception:'履约异常',allocation_exception:'配货异常',logistics_exception:'订单异常',outbound_exception:'\u51fa\u5e93\u5f02\u5e38',delivery_exception:'妥投异常'} as Record<string,string>)[row.exception?.type]??'待核查',exceptionReason:row.exception?.reason??null,dispatchStatusText:taskStatusLabel(orderFulfillmentStatus(row),'dispatch')[0],stockBillStatusText:STOCK_BILL_STATUS_LABELS[row.rawBillStatus??'']??null,rmaNumber:row.rmaCases?.[0]?.number,rmaRawType:row.rmaCases?.[0]?.rawType,rmaType:row.rmaCases?.[0]?.type,rmaRawStatus:row.rmaCases?.[0]?.rawStatus,rmaStage:row.rmaCases?.[0]?.stage,rmaReason:row.rmaCases?.[0]?.reason,refundAmount:row.rmaCases?.[0]?.refundAmount,refundCurrency:row.rmaCases?.[0]?.refundCurrency,associationState:row.rmaAssociation?.state,allocationNumbers:row.allocationDocuments?.map((d:Row)=>d.number).join(' / '),allocationNativeStatuses:row.allocationDocuments?.map((d:Row)=>d.rawAllocationStatus??'unknown').join(' / '),allocationNativeBillStatuses:row.allocationDocuments?.map((d:Row)=>d.rawBillStatus??'unknown').join(' / '),orderNumber:row.orderNumber??row.stockNumber,ownerName:row.owner?.name??null,departmentName:row.department?.name??null,productAmount:row.amountBreakdown?.productAmount??null,shippingFee:row.amountBreakdown?.shippingFee??null,taxFee:row.amountBreakdown?.taxAmount??null,discountFee:row.amountBreakdown?.discountAmount??null,paidAtText:dateText(row.paidAt),buyerPaidAtText:dateText(row.sourceOrderPaidAt),reviewedAtText:dateText(row.reviewedAt),procurementPaidAtText:dateText(row.procurementPaidAt),recipientName:row.shippingRecipient?.name??null,recipientPhone:row.shippingRecipient?.phone??null,recipientEmail:row.shippingRecipient?.email??null,recipientAddress:[row.shippingRecipient?.state,row.shippingRecipient?.city,row.shippingRecipient?.addressLine1,row.shippingRecipient?.addressLine2].filter(Boolean).join(', '),recipientPostalCode:row.shippingRecipient?.postalCode??null,missing:row.dataQuality?.missingFields?.join(', ')})
    exportRowIdentity(sheet.lastRow!,row.id)
    if(returnLines)for(const d of row.purchaseReturns??[])for(const line of d.lines)exportRowIdentity(exportProductRow(returnLines.addRow({...line,orderNumber:row.orderNumber,returnNumber:d.number,billStatusName:d.billStatusName,supplier:d.supplier?.name}),line),row.id)
    for(const item of row.items){const source=sourceExport?item.procurementSource:undefined;exportRowIdentity(exportProductRow(lines.addRow({...item,orderNumber:row.orderNumber??row.stockNumber,...(source?{sourceState:source.complete?'已核验':'来源数据待补齐',sourceDemand:source.demandQuantity,fullPaymentQuantity:source.complete?source.fullPaymentQuantity:null,depositQuantity:source.complete?source.depositQuantity:null,directQuantity:source.complete?source.directQuantity:null}:{})}),item),row.id)}
@@ -806,7 +848,7 @@ export class CollectedWorkbenchService {
   if(sourceExport)notes.addRow(['采购来源口径','按履约订单＋SKU汇总，重复SKU仅首行填写；备货待使用与已使用为同一耗用数量的不同阶段，未知数量留空。来源数量不代表供应商实际发货数量。'])
   await singleSheetWorkbook(wb,{main:'已采集订单',details:kind==='returns'?['商品明细','退料明细']:['商品明细'],title:kind==='returns'?'采购退货清单':kind==='stock'?'备货清单':kind==='rma'?'RMA售后清单':query.completed?(query.queue==='shipping'?'已出库清单':'已完成清单'):({unpaid:'待支付清单',review:'待审核清单',dispatch:'待履约清单',procurement:'待采购清单',procurement_shipping:'已采购待发货清单',allocation:'未齐套清单',allocation_review:'已齐套未审核清单',shipping:'待出库清单',exceptions:'异常订单清单'} as Record<string,string>)[query.queue]??'待办清单'})
   const buffer=Buffer.from(await wb.xlsx.writeBuffer())
-  if((await this.context(userId,role,query)).signature!==c.signature)throw new ConflictException('Local permission or batch changed; reload')
+  this.assertReadContext(await this.context(userId,role,query),c,'Local permission or batch changed; reload')
   return buffer
  }
 }

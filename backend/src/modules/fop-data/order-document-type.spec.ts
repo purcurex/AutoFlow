@@ -12,3 +12,9 @@ it('keeps absent, changed and unknown native types without guessing from amount 
  expect(orderDocumentType({hzkj_billtype_number:'future',hzkj_billtype_name:'未来类型'})).toEqual({orderTypeCode:'future',orderTypeName:'未来类型'})
  expect(withOrderBusinessStatus({id:'1',items:[],orderTypeCode:'hzkj_orders_BT_Sample'},{id:'1',hzkj_billtype:{number:'hzkj_orders_BT'}},'100',{persistedExceptions:true}).orderTypeCode).toBe('hzkj_orders_BT')
 })
+import { isFulfillmentOrderType } from './order-document-type'
+it('accepts fulfillment and sample types at shared detail/action boundaries',()=>{
+ expect(isFulfillmentOrderType('hzkj_orders_BT')).toBe(true)
+ expect(isFulfillmentOrderType('hzkj_orders_BT_Sample')).toBe(true)
+ for(const type of [null,undefined,'stock','hzkj_orders_BT_unknown'])expect(isFulfillmentOrderType(type)).toBe(false)
+})

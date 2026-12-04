@@ -6,6 +6,7 @@ import { rebuildCollectedChain, chainSourceSignature } from './collected-chain-s
 import { normalizeCollectedOrder } from '../fop-data/collected-order-normalizer'
 import { retainCapturedStoreName } from '../fop-data/collected-store-name'
 import { assertOutboundFieldCoverage } from '../fop-data/collected-outbound-supplement'
+import { advanceLocalReadVersion } from './local-read-version'
 import { sourceTime, type TimestampScope, type TimestampSession, type TimestampStore, type TimestampDocument, type TimestampMode, type TimestampQuery } from './timestamp-sync'
 
 type Row=Record<string,any>
@@ -192,6 +193,7 @@ class PgTimestampSession implements TimestampSession {
       ON CONFLICT(batch_id,source_id) DO UPDATE SET ${quoted.filter(k=>k!=='"source_id"').map(k=>k+'=excluded.'+k).join(',')}`,
       [this.scope.batchId,...columns.map(k=>typeof (row as Row)[k]==='object'&&(row as Row)[k]!==null?JSON.stringify((row as Row)[k]):(row as Row)[k])])
    }
+   await advanceLocalReadVersion(this.q,this.scope.batchId)
   }
   // Even a refreshed fulfillment header still needs related entity/analytics projection.
   // Preserve earliest previous state while pending, so A→B→C cannot lose A's old relation.

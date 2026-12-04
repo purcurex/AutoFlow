@@ -159,7 +159,7 @@ router.beforeEach(async (to, _from, next) => {
   if (approvalNavigationBlocked()) { next(false); return }
   const hasSession = Boolean(localStorage.getItem('user'))
   if (to.meta.requiresAuth && !hasSession) return next({ name: 'Login', query: { redirect: to.fullPath } })
-  if (to.meta.guest && hasSession) return next({ name: 'Dashboard' })
+  if (to.meta.guest && hasSession) return next({ name: 'FopDashboard' })
   // The former sales overview now lives in the customer follow-up module.
   if (to.query.queue === 'overview' && (to.name === 'Dashboard' || to.name === 'RoleWorkbench' && to.params.role === 'sales')) return next({ name: 'FollowUps', query: {}, replace: true })
   // Retired workbench analytics use Dashboard's own chart grants and filters.

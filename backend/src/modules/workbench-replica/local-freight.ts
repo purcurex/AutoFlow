@@ -6,6 +6,7 @@ const Decimal=DecimalJs.clone({precision:80})
 type Decimal=DecimalJs
 import { freightPeriods } from '../fop-data/fop-freight'
 import { businessDate, DAY_MS } from '../fop-data/fop-business-time'
+import { analyticsAxisPeriods } from './analytics-axis-reference'
 
 export const dimensions = ['carrier','channel','warehouse','country','customer','owner','department'] as const
 export class LocalFreightQueryDto {
@@ -23,6 +24,13 @@ export class LocalFreightQueryDto {
 }
 export const FREIGHT_START_DATE = '2026-06-01'
 const isoDay=(time:number)=>new Date(time).toISOString().slice(0,10)
+function freightAxisQueries(query:LocalFreightQueryDto,now:Date) {
+ if(!query.monthOf&&!query.range)return []
+ return analyticsAxisPeriods(now,{from:FREIGHT_START_DATE,to:businessDate(now)}).map(period=>({period,query:{...query,
+  grain:'month' as const,year:Number(period.to.slice(0,4)),weekOf:undefined,
+  monthOf:period.id==='halfYear'?undefined:period.from.slice(0,7),range:period.id==='halfYear'?'last6months' as const:undefined,
+ }}))
+}
 export function localFreightPeriods(query: LocalFreightQueryDto, now = new Date()) {
  // Explicit year views retain their full timeline; the default rolling range may span two years.
  let {periods:base} = freightPeriods({grain:query.grain,year:query.year,weekOf:query.weekOf,warehouse:'ALL'},now)
@@ -94,8 +102,10 @@ export const localFreightSourceSql=`WITH warehouse_names AS MATERIALIZED (
 export function localFreightQuery(batchId:string,companyId:string,employeeIds:readonly string[],query:LocalFreightQueryDto,now=new Date()) {
  if(!dimensions.includes(query.dimension??'carrier'))throw new BadRequestException('Invalid freight dimension')
  const periods=localFreightPeriods(query,now)
- const from=periods.reduce((a,p)=>p.previousFrom<a?p.previousFrom:a,periods[0].from)
- const to=periods[periods.length-1].to
+ const referencePeriods=freightAxisQueries(query,now).flatMap(q=>localFreightPeriods(q.query,now))
+ const allPeriods=[...periods,...referencePeriods]
+ const from=allPeriods.reduce((a,p)=>p.previousFrom<a?p.previousFrom:a,periods[0].from)
+ const to=allPeriods.reduce((a,p)=>p.to>a?p.to:a,periods[periods.length-1].to)
  const params=[batchId,companyId,employeeIds,from,to,query.warehouse||null]
 
  const dimensionValues=(query.allDimensions?dimensions:[query.dimension??'carrier']).map(d=>{
@@ -109,11 +119,11 @@ export function localFreightQuery(batchId:string,companyId:string,employeeIds:re
  WHERE currency IS NOT NULL GROUP BY business_day,currency,d.dimension,d.dimension_id)
  SELECT coalesce((SELECT jsonb_agg(buckets) FROM buckets),'[]') buckets,
  (SELECT coalesce(jsonb_agg(w ORDER BY w.name,w.id),'[]') FROM (SELECT raw->>'hzkj_basedatafield_number' id,max(${freightWarehouseLabel}) name FROM source WHERE nullif(raw->>'hzkj_basedatafield_number','') IS NOT NULL GROUP BY raw->>'hzkj_basedatafield_number') w) warehouse_options,
- (SELECT count(*)::int FROM selected WHERE currency IS NULL AND business_day BETWEEN $7::date AND $5::date) missing_currency,
+ (SELECT count(*)::int FROM selected WHERE currency IS NULL AND business_day BETWEEN $7::date AND $8::date) missing_currency,
  (SELECT count(*)::int FROM dated WHERE raw_status='C' AND amount>0 AND occurred_at IS NULL) missing_date,
  (SELECT coalesce(jsonb_agg(DISTINCT currency) FILTER(WHERE currency IS NOT NULL),'[]') FROM selected) currencies,
  (SELECT coalesce(jsonb_agg(DISTINCT raw->>'hzkj_basedatafield_number') FILTER(WHERE nullif(raw->>'hzkj_basedatafield_number','') IS NOT NULL),'[]') FROM hz_fop_collected_analytics_facts WHERE batch_id=$1 AND entity_type='dispatch' AND company_id=$2 AND raw->>'hzkj_bizoperator_id'=ANY($3::text[])) warehouses`
- params.push(periods[0].from)
+ params.push(periods[0].from,periods[periods.length-1].to)
  return {sql,params}
 }
 type Bucket={dimension?:typeof dimensions[number];day:string;currency:string;dimension_id:string;label:string;amount:string;bill_count:number;weight_kg:string|null;weighted_amount:string;weight_count:number}
@@ -121,7 +131,7 @@ const sum=(rows:Bucket[],key:'amount'|'weight_kg'|'weighted_amount')=>rows.reduc
 const comparison=(a:Decimal,b:Decimal,available=true)=>({amount:a.toFixed(),previousAmount:available?b.toFixed():null,delta:available?a.minus(b).toFixed():null,percent:available&&!b.isZero()?a.minus(b).div(b).mul(100).toNumber():null})
 type FreightMember={employeeId:string;englishName?:string;departmentId?:string;departmentName?:string}
 export function aggregateLocalFreight(buckets:Bucket[],query:LocalFreightQueryDto,now=new Date(),members:readonly FreightMember[]=[]) {
- const periods=localFreightPeriods(query,now), rows=buckets.filter(r=>r.currency===(query.currency??'CNY'))
+ const periods=localFreightPeriods(query,now), rows=buckets.filter(r=>r.currency===(query.currency??'CNY')&&periods.some(p=>r.day>=p.from&&r.day<=p.to||r.day>=p.previousFrom&&r.day<=p.previousTo))
  const inRange=(r:Bucket,from:string,to:string)=>r.day>=from&&r.day<=to
  const current=rows.filter(r=>periods.some(p=>inRange(r,p.from,p.to)))
  const total=(matching:Bucket[])=>{
@@ -159,4 +169,18 @@ export function aggregateLocalFreight(buckets:Bucket[],query:LocalFreightQueryDt
   weightKg:weight.toFixed(),weightBillCount:current.reduce((n,r)=>n+r.weight_count,0),
   costPerKg:weight.gt(0)?sum(current,'weighted_amount').div(weight).toDecimalPlaces(4).toFixed():null,
   dateBasis:'freight_confirmed_at',timeZone:'UTC+8'}
+}
+
+/** Reuse the same daily buckets; references include the displayed top-ten/other and owner subtotal bars. */
+export function freightAxisReference(buckets:Bucket[],query:LocalFreightQueryDto,now=new Date(),members:readonly FreightMember[]=[]) {
+ const queries=freightAxisQueries(query,now)
+ if(!queries.length)return undefined
+ return {periods:queries.map(q=>q.period),bounds:queries.flatMap(({period,query:referenceQuery})=>{
+  const result=aggregateLocalFreight(buckets,referenceQuery,now,members)
+  const values=query.dimension==='owner'?[...result.series,...result.departmentSeries??[]].map(s=>s.totals):result.series.flatMap(s=>s.values)
+  return (['amount','delta'] as const).map(metric=>{
+   const numbers=values.map(v=>v[metric]).filter((v):v is string=>v!==null).map(Number).filter(Number.isFinite)
+   return {period:period.id,dimension:query.dimension??'carrier',metric,currency:query.currency??'CNY',min:Math.min(0,...numbers),max:Math.max(0,...numbers)}
+  })
+ })}
 }

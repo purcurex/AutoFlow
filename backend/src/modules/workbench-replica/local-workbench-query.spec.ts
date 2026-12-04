@@ -23,8 +23,8 @@ describe('formal queue alignment with current list date and physical purchase fa
     expect(sql.where).toContain("o.customer_paid_at >= CURRENT_TIMESTAMP - INTERVAL '90 days'")
     expect(sql.where).not.toContain('phase_completed_at >=')
   })
-  it('defaults unpaid to 90 days of source payment and preserves unrestricted ordinary queues', () => {
-    expect(buildLocalOrderQuery(scopes, { queue: 'unpaid' }).where).toContain("o.consumer_paid_at >= CURRENT_TIMESTAMP - INTERVAL '90 days'")
+  it('defaults unpaid to all dates and preserves unrestricted ordinary queues', () => {
+    expect(buildLocalOrderQuery(scopes, { queue: 'unpaid' }).where).not.toContain("o.consumer_paid_at >=")
     for (const queue of ['review', 'procurement', 'procurement_shipping', 'allocation', 'allocation_review', 'shipping', 'purchase_returns']) {
       expect(buildLocalOrderQuery(scopes, { queue }).where).not.toContain('customer_paid_at >=')
     }
@@ -127,10 +127,10 @@ it('keeps source checkout independent for unpaid date range, sort and response',
 })
 
 it('uses the same unnumbered grouping in the formal local replica',()=>{
- const q=buildLocalOrderQuery(scopes,{queue:'dispatch',taskStatus:'dispatch_pending'})
- expect(q.where).toContain("delivery.has_tracking")
- expect(q.where).toContain("IN ('unfulfilled','partial')")
- expect(q.values).toContain('dispatch_pending')
+ const q=buildLocalOrderQuery(scopes,{queue:'dispatch',taskStatus:'unfulfilled'})
+ expect(q.where).toContain("CASE native.raw_order_status")
+ expect(q.where).toContain("native.raw_order_status IN ('2','3','5')")
+ expect(q.values).toContain('unfulfilled')
  expect(q.where).toContain('owner_employee_id = ANY')
 })
 
@@ -178,3 +178,5 @@ it('reads stock purchase status from the native stock header, not derived suppli
 it('retains simultaneous dispatch causes in the formal local adapter',()=>{
  expect(localOrder({...row(),native_order_status:'4',dispatch_sync_failed:true,fulfilled_tracking_missing:true},[]).exception?.reason).toBe('发运审核同步状态与履约状态不一致；履约订单物流跟踪号为空')
 })
+
+it('requires post-payment native status even with an old pending procurement membership',()=>{expect(buildLocalOrderQuery(scopes,{queue:'procurement'}).where).toContain("native.raw_order_status IN ('2','3','4','5')")})

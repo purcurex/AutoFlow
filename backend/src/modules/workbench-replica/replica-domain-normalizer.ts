@@ -455,9 +455,10 @@ function orderProjection(scope:ReplicaDatasetScope,d:ReplicaDomainDocument,depen
  for(const queue of queues){
   let member=false,known=ready
   if(isStock){member=queue==='stock'||queue==='stock_procurement'&&w.cancelled===false&&states.customer_payment_state==='paid'&&review==='approved'&&['0','1','2'].includes(h.rawPurchaseStatus as string);if(!['stock','stock_procurement'].includes(queue))known=true}
+  else if(queue==='unpaid'){known=h.rawOrderStatus!=null;member=['no','1'].includes(h.rawOrderStatus as string)}
   else if(queue==='sales_completed'){known=review!=='unknown';member=review==='approved'}
-  else if(queue==='dispatch'){known=review!=='unknown'&&h.rawOrderStatus!=null;member=review==='approved'&&['2','3','6'].includes(h.rawOrderStatus as string)}
-  else if(queue==='dispatch_completed'){known=review!=='unknown'&&h.rawOrderStatus!=null;member=review==='approved'&&['4','5'].includes(h.rawOrderStatus as string)}
+  else if(queue==='dispatch'){known=review!=='unknown'&&h.rawOrderStatus!=null;member=review==='approved'&&['2','3','5'].includes(h.rawOrderStatus as string)}
+  else if(queue==='dispatch_completed'){known=review!=='unknown'&&h.rawOrderStatus!=null;member=review==='approved'&&h.rawOrderStatus==='4'}
   else if(queue==='procurement_completed')member=w.cancelled===false&&states.customer_payment_state==='paid'&&states.supplier_shipment_state==='shipped'&&states.purchase_coverage_state!=='not_required'
   // Allocation tasks follow the approved order and allocation itself, independently of receipt or outbound progress.
   else if(['allocation','allocation_review','allocation_completed'].includes(queue))member=review==='approved'&&w.allocationCreated===true&&states.stock_readiness_state===(queue==='allocation'?'incomplete':'ready')&&states.allocation_review_state===(queue==='allocation_completed'?'approved':'pending')

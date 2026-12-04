@@ -163,8 +163,8 @@ export class ListFulfillmentOrdersDto extends FulfillmentOrderFiltersDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(1000)
-  pageSize = 100
+  @Max(2000)
+  pageSize = 1000
 }
 
 export class ExportFulfillmentOrdersDto extends FulfillmentOrderFiltersDto {
@@ -174,7 +174,7 @@ export class ExportFulfillmentOrdersDto extends FulfillmentOrderFiltersDto {
   @IsOptional()
   @IsArray()
   @ArrayMinSize(1)
-  @ArrayMaxSize(1000)
+  @ArrayMaxSize(2000)
   @ArrayUnique()
   @IsString({ each: true })
   @MinLength(1, { each: true })

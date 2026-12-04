@@ -460,13 +460,13 @@
     ]
   },
   "履约状态": {
-    "display": "dispatchTaskStatus / salesSourceStatus",
-    "local": "hz_fop_collected_orders.raw / display；hz_fop_collected_entities[dispatch].raw",
-    "source": "hzkj_fulfillment_status（Shopify源单状态）；发运单号与跟踪号",
-    "rule": "已履约分类依据源单状态；待建发运单、已建单未取号为独立发运进度。",
+    "display": "businessStatus.order → orderFulfillmentStatus",
+    "local": "hz_fop_collected_orders.raw_order_status / display.businessStatus.order",
+    "source": "履约及样品订单本单 hzkj_orderstatus",
+    "rule": "5部分履约归待履约清单；4已履约归已履约清单；6履约取消归异常。已审核2/3显示待履约。源单发货、跟踪号不替代本单状态。",
     "evidence": [
-      "backend/src/modules/fop-data/fulfillment-source-status.ts",
-      "backend/src/modules/fop-data/collected-native-facts.ts"
+      "backend/src/modules/fop-data/order-fulfillment-status.ts",
+      "backend/src/modules/workbench-replica/collected-workbench-query.ts"
     ]
   },
   "发运单编号": {

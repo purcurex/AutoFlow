@@ -45,7 +45,7 @@ it('publishes explicit procurement demand and allocation facts with stable sourc
  expect(out.projections[0].rows.find(r=>r.table==='hz_fop_workbench_purchase_allocations')?.values).toMatchObject({allocation_state:'known',purchase_document_id:sourceEntityIdentity(scope,'hzkj_purorderbill','purchase-1'),supplier_shipped_quantity:'0'})
 })
 it('provides an explicit complete synthetic unpaid fixture that is ready and has correct queue membership',()=>{
- const fixture=completeFulfillmentDomainFixture();fixture.documents[0].workbench!.outboundState='pending';const out=normalizeReplicaGroup(scope,fixture);expect(out.projections[0].rows[0].values).toMatchObject({readiness:'ready',total_amount:'10',currency_code:'USD'})
+ const fixture=completeFulfillmentDomainFixture();fixture.documents[0].header!.rawOrderStatus='1';fixture.documents[0].workbench!.outboundState='pending';const out=normalizeReplicaGroup(scope,fixture);expect(out.projections[0].rows[0].values).toMatchObject({readiness:'ready',total_amount:'10',currency_code:'USD'})
  expect(out.projections[0].rows.find(r=>r.table==='hz_fop_workbench_memberships'&&r.values.queue_code==='unpaid')?.values.classification_state).toBe('member')
 })
 it('classifies complete current related documents locally instead of leaving RMA permanently unknown',()=>{
@@ -66,7 +66,7 @@ it.each(['2','3','4','5','6'])('uses native header %s for exclusive fulfillment 
  const g=completeFulfillmentDomainFixture() as any
  g.documents[0].sourceFields.rawBillStatus='C';g.documents[0].header.rawOrderStatus=status
  const memberships=normalizeReplicaGroup(scope,g).projections[0].rows.filter(r=>r.table==='hz_fop_workbench_memberships')
- for(const [queue,expected] of [['dispatch',['2','3','6'].includes(status)],['dispatch_completed',['4','5'].includes(status)]] as const)
+ for(const [queue,expected] of [['dispatch',['2','3','5'].includes(status)],['dispatch_completed',status==='4']] as const)
   expect(memberships.find(r=>r.values.queue_code===queue)?.values.classification_state).toBe(expected?'member':'non_member')
 })
 
@@ -128,4 +128,11 @@ describe('formal memberships preserve current queue boundaries', () => {
   d.sourceFields.rawBillStatus='C';d.workbench.cancelled=true
   expect(membership(g,'stock_procurement')).toBe('non_member')
  })
+})
+
+it.each(['no','1'])('uses raw order state %s for unpaid membership despite collected receipt state',status=>{
+ const g=completeFulfillmentDomainFixture() as any
+ g.documents[0].header.rawOrderStatus=status;g.documents[0].workbench.customerPaymentState='paid'
+ const rows=normalizeReplicaGroup(scope,g).projections[0].rows
+ expect(rows.find(r=>r.table==='hz_fop_workbench_memberships'&&r.values.queue_code==='unpaid')?.values.classification_state).toBe('member')
 })

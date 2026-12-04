@@ -1,3 +1,4 @@
+import { localReadVersion } from './local-read-version'
 import { PersistedExceptionState1794980000000 } from '../../database/migrations/1794980000000-PersistedExceptionState'
 import { DataSource } from 'typeorm'
 import { readFileSync } from 'node:fs'
@@ -27,6 +28,15 @@ integration('ordinary timestamp atomic local publication',()=>{
  const purchase=(root='1')=>({id:'80',billno:'P80',org_id:'100000',billstatus:'C',hzkj_cancelstatus:'A',hzkj_pay_status:'0',hzkj_purchase_channel:'2',hzkj_billentry:[{id:'81',hzkj_salbillnumber:'SO'+root,hzkj_qty:'2'}]})
  async function capture(entity:string,raws:any[]){const s={...scope,entityCode:entity};const prior=await db.query('SELECT 1 FROM hz_fop_timestamp_state WHERE batch_id=$1 AND entity_code=$2',[scope.batchId,entity]);return new TimestampPagedSync(new TimestampPostgresStore(db),{assertReady:()=>{},page:async()=>({scope:s,rows:raws.map(raw=>({id:raw.id,companyId:'100000',createdAt:'2026-11-15T00:00:00Z',modifiedAt:'2026-11-15T00:01:00Z',raw})),totalCount:raws.length,lastPage:true})},()=> new Date(Date.parse('2026-11-15T00:06:00Z')+(++tick)*1000).toISOString()).run(s,prior.length?'reconcile':'initialize')}
  const rows=(table:string)=>db.query('SELECT * FROM '+table+' WHERE batch_id=$1',[scope.batchId])
+ it('advances the read version only with committed read-model changes, not no-change captures',async()=>{
+  await capture('hzkj_orders',[order('1')])
+  const version=async()=>(await db.query('SELECT metadata FROM hz_fop_collected_batches WHERE id=$1',[scope.batchId]))[0].metadata.localReadRevision
+  const first=await version();expect(Number(first)).toBeGreaterThan(0)
+  const readVersion=async()=>localReadVersion((await db.query('SELECT * FROM hz_fop_collected_batches WHERE id=$1',[scope.batchId]))[0])
+  const published=await readVersion()
+  await capture('hzkj_orders',[order('1')]);expect(await version()).toBe(first);expect(await readVersion()).toBe(published)
+  await capture('hzkj_orders',[{...order('1'),hzkj_orderstatus:'3'}]);expect(Number(await version())).toBeGreaterThan(Number(first))
+ })
  beforeAll(async()=>{
   db=await new DataSource({type:'postgres',host:'127.0.0.1',port:55432,username:'autoflow_demo',database,password:process.env.TIMESTAMP_PROJECTION_TEST_PASSWORD??readFileSync(resolve(__dirname,'../../../../.runtime/local-demo/database-password'),'utf8').trim(),synchronize:false}).initialize()
   const [{ready}]=await db.query("SELECT to_regclass('hz_fop_timestamp_state') IS NOT NULL AS ready");const [{projected}]=await db.query("SELECT to_regclass('hz_fop_exception_versions') IS NOT NULL AS projected")
@@ -67,6 +77,8 @@ integration('ordinary timestamp atomic local publication',()=>{
   },()=> '2026-11-15T00:06:00Z',{overlapSeconds:600,safetyLagSeconds:120,pageSize:1,maxPages:1000,fullCompensationSeconds:86400},true)
   await expect(engine.run(scope,'initialize',true)).rejects.toThrow('timestamp_test_interrupt')
   expect(await rows('hz_fop_collected_orders')).toHaveLength(1)
+  const [{metadata:firstPage}]=await db.query('SELECT metadata FROM hz_fop_collected_batches WHERE id=$1',[scope.batchId])
+  expect(Number(firstPage.localReadRevision)).toBeGreaterThan(0)
   expect(await rows('hz_fop_timestamp_state')).toHaveLength(0)
   interrupted=false
   await expect(engine.run(scope,'initialize',true)).resolves.toMatchObject({rows:2,changed:1,unchanged:1})

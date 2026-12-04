@@ -1,3 +1,4 @@
+import { analyticsAxisSql, type AxisPeriod } from './analytics-axis-reference'
 import { sampleOrderSql, zeroAmountSampleOrderSql } from '../fop-data/order-document-type'
 import type { DashboardTrendFocus, CustomerContributionFocus } from './collected-analytics.dto'
 import { warehouseCodes } from './warehouse-codes'
@@ -5,6 +6,7 @@ import { customerRegistrationQuery } from './customer-registration-query'
 export interface DashboardAnalyticsOptions {
  batchId:string;companyId:string;employeeIds:readonly string[]|null;members:unknown[];start:string;end:string
  chartId:string;summaryOnly:boolean;warehouseCode?:string;currency?:string;entityType?:string
+ axisPeriods?:AxisPeriod[]
  trend?:DashboardTrendFocus
  contribution?:CustomerContributionFocus
  customerOwnershipScope?:boolean;recordEmployeeIds?:readonly string[]
@@ -38,6 +40,7 @@ export function dashboardAnalyticsQuery(o:DashboardAnalyticsOptions){
  // Contribution details have no independent date/warehouse selectors: narrow the source before JSON decoding.
  // Keep the customer lookup hashed; a direct join can repeatedly decode every order for every customer.
  // COALESCE evaluates the receipt subquery only for a missing order amount; do not eagerly join the company-wide fallback.
+ const axis=o.axisPeriods?.length&&!focus?analyticsAxisSql({param:10+(o.customerOwnershipScope&&customerOwners?1:0),dimensions,money,strictAmount:customerAmounts}):undefined
  const sql=`WITH members AS (
  SELECT * FROM jsonb_to_recordset($6::jsonb) AS m("employeeId" text,"fopUserId" text,"departmentId" text,"name" text,"englishName" text,"departmentName" text)
  ), ${customerMetadata?`customer_owners AS (
@@ -113,7 +116,8 @@ export function dashboardAnalyticsQuery(o:DashboardAnalyticsOptions){
  FROM filtered CROSS JOIN LATERAL (VALUES ${dimensions.join(',')}) d(dimension,id,label)
  ${money&&!o.trend&&!customerAmounts?'WHERE currency IS NOT NULL AND order_amount IS NOT NULL':''}
  GROUP BY d.dimension,d.id${o.contribution?'':',d.label'}${money?',currency':''}
- ) SELECT jsonb_build_object(
+ )${axis?.ctes??''} SELECT jsonb_build_object(
+ ${axis?.json??''}
  'rows',${o.contribution?`coalesce((SELECT jsonb_agg(to_jsonb(g) ORDER BY g.amount::numeric DESC,g.id) FROM (SELECT * FROM grouped WHERE amount IS NOT NULL ORDER BY amount::numeric DESC,id LIMIT ${o.contribution.dimension==='department'?10:5}) g),'[]'::jsonb)`:`coalesce((SELECT jsonb_agg(to_jsonb(g) ORDER BY dimension,id,currency) FROM grouped g),'[]'::jsonb)`},
  ${o.contribution?"'customerCount',(SELECT count(*)::int FROM grouped),":''}
  'orderCount',(SELECT count(*)::int FROM filtered),
@@ -132,5 +136,5 @@ export function dashboardAnalyticsQuery(o:DashboardAnalyticsOptions){
  ) analytics`
  // Department performance has one reporting currency; old client filters cannot switch it.
  const currency=o.chartId==='department_receipts'||customerAmounts?'USD':o.currency??null
- return {sql,params:[o.batchId,o.companyId,o.employeeIds,o.start,o.end,JSON.stringify(o.members),o.warehouseCode?warehouseCodes(o.warehouseCode):null,currency,o.entityType??'fulfillment',...o.customerOwnershipScope&&customerOwners?[o.recordEmployeeIds??[]]:[],...focus?[focus.id]:[]]}
+ return {sql,params:[o.batchId,o.companyId,o.employeeIds,o.start,o.end,JSON.stringify(o.members),o.warehouseCode?warehouseCodes(o.warehouseCode):null,currency,o.entityType??'fulfillment',...o.customerOwnershipScope&&customerOwners?[o.recordEmployeeIds??[]]:[],...focus?[focus.id]:[],...axis?[JSON.stringify(o.axisPeriods)]:[]]}
 }

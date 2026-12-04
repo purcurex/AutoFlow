@@ -126,7 +126,7 @@ it('shows native purchase, received and pending quantities without borrowing con
  expect(wrapper.get('.product').text()).toContain('采购 10')
  expect(wrapper.get('.product').text()).toContain('已入库 2')
  expect(wrapper.get('.product').text()).toContain('待入库 8')
- expect(getReceiptNotices).toHaveBeenCalledWith(expect.objectContaining({pageSize:100}),expect.any(AbortSignal))
+ expect(getReceiptNotices).toHaveBeenCalledWith(expect.objectContaining({pageSize:1000}),expect.any(AbortSignal))
 })
 it('requeries automatically when clearing a submitted search',async()=>{
  vi.mocked(getReceiptNotices).mockResolvedValue(page)

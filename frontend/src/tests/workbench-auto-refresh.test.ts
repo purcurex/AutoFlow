@@ -95,3 +95,27 @@ it('checks deferred shared work every thirty seconds and follows it once running
  const {w}=setup();await flushPromises();await vi.advanceTimersByTimeAsync(25000);expect(getCollectedSyncJob).not.toHaveBeenCalled()
  await vi.advanceTimersByTimeAsync(5000);expect(w.text()).toContain('同步进行中');await vi.advanceTimersByTimeAsync(5000);expect(w.text()).toContain('采集完成');expect(requestCollectedSync).not.toHaveBeenCalled();w.unmount()
 })
+
+it('recovers an initial version conflict without a replica, after publication, using only local reads',async()=>{
+ const busy=ref(false),replica=ref<any>(),retryAfterMs=ref<number>(),reload=vi.fn(()=>{busy.value=true})
+ const Host=defineComponent({setup(){useWorkbenchRefresh({replica:computed(()=>replica.value),disabled:computed(()=>busy.value),retryAfterMs:computed(()=>retryAfterMs.value),reload});return()=>null}})
+ const w=mount(Host);await flushPromises();expect(reload).not.toHaveBeenCalled()
+ retryAfterMs.value=5000
+ vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({available:true,version:'v2',revision:'r2',publishing:true,pollAfterMs:5000})
+ await vi.advanceTimersByTimeAsync(10000);expect(reload).not.toHaveBeenCalled()
+ vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({available:true,version:'v2',revision:'r2',publishing:false,pollAfterMs:5000})
+ await vi.advanceTimersByTimeAsync(5000);expect(reload).toHaveBeenCalledTimes(1)
+ replica.value={readMode:'local',dataMode:'collected',revision:'r2'};retryAfterMs.value=undefined;busy.value=false;await flushPromises()
+ await vi.advanceTimersByTimeAsync(10000);expect(reload).toHaveBeenCalledTimes(1);expect(requestCollectedSync).not.toHaveBeenCalled();w.unmount()
+})
+it('waits through local rate limiting and retries at a bounded cadence until recovery',async()=>{
+ const busy=ref(false),retryAfterMs=ref<number>(60000),reload=vi.fn(()=>{busy.value=true})
+ const Host=defineComponent({setup(){useWorkbenchRefresh({replica:computed(()=>undefined),disabled:computed(()=>busy.value),retryAfterMs:computed(()=>retryAfterMs.value),reload});return()=>null}})
+ const w=mount(Host);await flushPromises()
+ await vi.advanceTimersByTimeAsync(55000);expect(reload).not.toHaveBeenCalled()
+ for(let i=1;i<=3;i++){
+  await vi.advanceTimersByTimeAsync(i===1?5000:60000);expect(reload).toHaveBeenCalledTimes(i)
+  busy.value=false;await flushPromises()
+ }
+ await vi.advanceTimersByTimeAsync(55000);expect(reload).toHaveBeenCalledTimes(3);await vi.advanceTimersByTimeAsync(5000);expect(reload).toHaveBeenCalledTimes(4);w.unmount()
+})

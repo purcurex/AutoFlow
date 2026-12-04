@@ -5,7 +5,7 @@
   "displayFields": 290,
   "upstreamCalled": false,
   "databaseQueried": false,
-  "sha256": "c3c1e3536be7de7762fce24764b6b00e8adfd916bc5458dc5902c8d470bc2678",
+  "sha256": "7177420f699d7b6b6926deea7fc503585e658a1f0c5ef7ff320f8eac835a9dd3",
   "sourceEvidence": [
     {
       "path": "backend/src/database/migrations/1795560000000-AutomaticRelations.ts",
@@ -52,12 +52,12 @@
       "sha256": "08dfd3849c1608c6f7b7319de18866b6d65206e06f66cb39608519662882199f"
     },
     {
-      "path": "backend/src/modules/fop-data/fulfillment-source-status.ts",
-      "sha256": "a5d425f9dc2e33ecc0bee2a3ee97f61ed09e54e8008ebd7cf71e25a625c50caf"
-    },
-    {
       "path": "backend/src/modules/fop-data/order-business-status.ts",
       "sha256": "4b6d58774426ec495726444258c83f530a79f8ba71482ecd1c975fa05ed31c35"
+    },
+    {
+      "path": "backend/src/modules/fop-data/order-fulfillment-status.ts",
+      "sha256": "3cc4bbff000189caad90fcaf0a5a9b3117ab91c0717315ede6bdc4077b54cb3f"
     },
     {
       "path": "backend/src/modules/fop-data/order-outbound-time.ts",
@@ -69,7 +69,7 @@
     },
     {
       "path": "backend/src/modules/fop-data/workbench-queue-rules.ts",
-      "sha256": "5d7634158668f0e4f4d829d2d7736b9e23b82de22bb68eaa0891268e6c27205d"
+      "sha256": "aa00ccf85f530596a9783cf1f0adba8671fd617cae235e98e68bb5d0fe0aa09b"
     },
     {
       "path": "backend/src/modules/workbench-replica/collected-allocation-query.ts",
@@ -93,19 +93,19 @@
     },
     {
       "path": "backend/src/modules/workbench-replica/collected-workbench-query.ts",
-      "sha256": "399fd785083ed3569ae9d97fa94e1a819dfaf522039b6033a79d010740c08794"
+      "sha256": "979299e73f04cb42a69327f52dd8f1a1e947d4230d3c5c61261f1840ce6123fa"
     },
     {
       "path": "backend/src/modules/workbench-replica/collected-workbench.service.ts",
-      "sha256": "e4cbc9fdc888a91255d937565fbf6069cd127bc1e9ee2c9f6e515ea5dd6debb2"
+      "sha256": "c393c61f7c321876bcb35696ba050d7bb921a15bf3f4f82daf9136b9c8bc36cd"
     },
     {
       "path": "backend/src/modules/workbench-replica/dashboard-analytics-query.ts",
-      "sha256": "1c9cf5264037652a15de671b701708cdbc2cbe8a11304b220b2187b24890f6f9"
+      "sha256": "2ab1206bc136c17ecebda6cc91fe4b69f345171b93f7a9b75930503b57f1ace3"
     },
     {
       "path": "backend/src/modules/workbench-replica/order-progress.ts",
-      "sha256": "236707e4a391b58f16e5ff677beaef32b0103fa44014ef576a91a5b259790c93"
+      "sha256": "737b4e8daf510ce86b7ce7f660407b2e29ef5d5e678019aee5bd504a4fecaa93"
     },
     {
       "path": "backend/src/modules/workbench-replica/receipt-logistics.ts",
@@ -137,23 +137,23 @@
     },
     {
       "path": "frontend/src/views/autoflow/FopOrdersView.vue",
-      "sha256": "2271a9d84264947b705c47d0b189c0efd1e9e3b46ae853596efb2cfa8311000d"
+      "sha256": "b2c4fd009b49661fc3d562521f093ebe69c0f52181c3066a92a8ed34b3924597"
     },
     {
       "path": "frontend/src/views/autoflow/PurchaseGroupsView.vue",
-      "sha256": "f4f3c42e42a95e3a4c8ab6e18550472a98944e0ab1aad6f8e0233f23159a1d0c"
+      "sha256": "8869ba034afb6f6342f01b2275c27215cb10577c4bb268ed208bd6df6cb597ca"
     },
     {
       "path": "frontend/src/views/autoflow/ReceiptNoticesView.vue",
-      "sha256": "21e78d9f4bc053f28c588ab320d7ea57ac8523ae8502ee7d45ecc68071d31d41"
+      "sha256": "1d0d111a25e84e95f709613fffafeec37321fbfca15e34c29c1c3290fa070b43"
     },
     {
       "path": "frontend/src/views/autoflow/StockOrdersView.vue",
-      "sha256": "ccb4e3f12dff9679a741ed7f5c7ce890e1825466bb363db2f6f220db3031ed1b"
+      "sha256": "2fa6607709e86263ac6005211f42e0805445d0ff4defe31acf064fadec78dc1a"
     },
     {
       "path": "frontend/src/views/autoflow/WorkbenchView.vue",
-      "sha256": "c558d8b0c1be98849a6bffeb80cd6dde45b636fb03ec7bd43801c09a98d7679e"
+      "sha256": "74b25f0badf8f6295f572f2e50f059ffd96088bb3896f64c293ed556e9edb671"
     },
     {
       "path": "scripts/build-standalone-field-matrix.py",
@@ -161,7 +161,7 @@
     },
     {
       "path": "scripts/fop-local-field-matrix/collected-mapping.json",
-      "sha256": "f7d5ccbd864359f5a3c80667df0e3579407cd0df8ffa38002a03c175bde96522"
+      "sha256": "45ac15456f7064803e8e8b4848ec14f38966b69ee0d42cfd9df00b547db31aaa"
     },
     {
       "path": "scripts/fop-local-field-matrix/current-additional.body.html",

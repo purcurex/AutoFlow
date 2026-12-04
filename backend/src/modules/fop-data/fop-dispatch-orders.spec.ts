@@ -74,10 +74,10 @@ describe('待履约真实分页接口', () => {
     await expect(service.getOrders(user.id, { queue: 'dispatch', page: 1, pageSize: 10, taskStatus })).rejects.toMatchObject({ response: { code: 'fop_feature_not_configured' } })
     expect(request).not.toHaveBeenCalled()
   })
-  it('未取号兼容筛选保留接口已声明的dispatch_missing能力',async()=>{
-    const {service,user}=setup('dispatch_missing')
-    const result=await service.getOrders(user.id,{queue:'dispatch',page:1,pageSize:10,taskStatus:'dispatch_missing'})
-    expect(result.items).toHaveLength(1);expect(result.items[0].dispatchTaskStatus).toBe('dispatch_missing')
+  it('旧未取号阶段不能继续作为履约状态筛选',async()=>{
+    const {service,user,request}=setup('dispatch_missing')
+    await expect(service.getOrders(user.id,{queue:'dispatch',page:1,pageSize:10,taskStatus:'dispatch_missing'})).rejects.toMatchObject({response:{code:'fop_feature_not_configured'}})
+    expect(request).not.toHaveBeenCalled()
   })
   it('未发布交付状态筛选时明确拒绝，不能沿用旧审核状态代替', async () => {
     const {service,user,request}=setup('dispatch_approved')

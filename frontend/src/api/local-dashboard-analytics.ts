@@ -1,3 +1,4 @@
+import type { AxisReference } from '@/utils/chart-axis'
 import { analyticsQuery, type AnalyticsQueryOptions } from '@/utils/analytics-cache'
 import api from './index'
 import { assertCurrentSession, captureSession } from '@/utils/session'
@@ -5,6 +6,7 @@ export type LocalChartId = 'registrations'|'department_receipts'|'salesperson_re
 export interface LocalAnalyticsQuery {chartId:LocalChartId;from:string;to:string;comparison?:'week'|'month';departmentId?:string;warehouseCode?:string;currency?:string;entityType?:'fulfillment'|'stock'}
 export interface AnalyticsRow {fulfillmentAmount?:string|null;fullStockAmount?:string|null;dimension:string;id:string;label:string;currency:string|null;orderCount:number;amount:string|null;quantity:string|null;registrationCount?:number;customerOwnerName?:string|null;customerDepartmentName?:string|null;departmentId?:string|null;departmentName?:string|null;englishName?:string|null}
 export interface LocalAnalyticsResult {
+ axisReference?:AxisReference
  customerContributionTargets?:{dimension:ContributionTarget['dimension'];id:string}[]
  comparison?:{mode:'week'|'month';available:boolean;current:{from:string;to:string;start:string;end:string};previous:{from:string;to:string;start:string;end:string};previousData:LocalAnalyticsResult|null;metrics:ComparisonMetric[];departmentMetrics?:ComparisonMetric[]}
  personalDepartmentId?:string

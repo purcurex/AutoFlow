@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useLocalQueryDisplay } from '@/composables/useLocalQueryDisplay'
+import LocalQueryNotice from '@/components/autoflow/LocalQueryNotice.vue'
 import OrderTypeLabel from '@/components/autoflow/OrderTypeLabel.vue'
 import WorkbenchPagination from '@/components/autoflow/WorkbenchPagination.vue'
 import OrderExceptionLabel from '@/components/autoflow/OrderExceptionLabel.vue'
@@ -56,7 +58,7 @@ import { ArrowUp, ArrowDown, ArrowUpDown, Check, Copy, PackageSearch, Search, Me
 import { copyText } from '@/utils/copyText'
 import { procurementPaymentTime } from '@/utils/procurement-payment'
 import { getFopOrders, isFopOrderPageDataValid, orderItemQuantity, canSortFopQueue, isFopOrderSortBy, type FopOrderSortBy, isFopOrderQueue, isWarehouseStage, matchesFopQueue, type FopOrder, type FopOrderQuery, type FopQueuePage } from '@/api/fop-orders'
-import { fopAccessError } from '@/api/fop-access'
+import { localQueryError } from '@/api/fop-access'
 
 import { defaultWorkbenchQueue, isWorkbenchRole, workbenchOrderLocation, workbenchQueues } from '@/utils/workbench'
 
@@ -78,10 +80,10 @@ const queue = computed(() => {
   const value = route.query.queue ?? defaultWorkbenchQueue(role.value)
   return isFopOrderQueue(value) && workbenchQueues[role.value].includes(value) ? value : undefined
 })
-const showProcurementSourceFilter = computed(() => role.value === 'procurement' && (queue.value === 'procurement' || queue.value === 'procurement_shipping'))
+const showProcurementSourceFilter = computed(() => role.value === 'procurement' && (queue.value === 'procurement_shipping' || completed.value && queue.value === 'procurement'))
 const procurementSource = computed(() => showProcurementSourceFilter.value && ['full_payment', 'deposit', 'direct'].includes(String(route.query.procurementSource)) ? route.query.procurementSource as ProcurementSourceFilter : undefined)
 const skuAssociation = computed(() => queue.value === 'unpaid' ? route.query.skuAssociation === 'unlinked' ? 'unlinked' : 'linked' : undefined)
-const timeRange = computed(() => completed.value ? workbenchTimeRange(route.query.timeRange) : queue.value === 'unpaid' ? workbenchTimeRange(route.query.timeRange, true) : undefined)
+const timeRange = computed(() => completed.value ? workbenchTimeRange(route.query.timeRange) : queue.value === 'unpaid' ? workbenchTimeRange(route.query.timeRange ?? 'all', true) : undefined)
 const shippingCountryCode = computed(() => queue.value === 'review' ? normalizeShippingCountry(route.query.shippingCountryCode) ?? '' : '')
 const shippingCountries = computed(() => [...new Set((data.value?.shippingCountries ?? []).map(normalizeShippingCountry).filter((code): code is string => code !== null))].sort())
 const countryFlag = (code: string) => String.fromCodePoint(...[...code].map(char => 127397 + char.charCodeAt(0)))
@@ -167,13 +169,13 @@ function statusLabel(order: FopOrder) {
 const warehouseStage = computed(() => isWarehouseStage(route.query.warehouseStage) ? route.query.warehouseStage : 'all')
 const labels = computed(() => ({ unpaid: text('待支付', 'Pending payment'), procurement_shipping: text('已采购待发货', 'Purchased · shipment pending'), allocation_review: text('已齐套未审核', 'Fully allocated · approval pending'), procurement: text('待采购', 'Pending purchase'), review: text('待审核', 'Pending review'), allocation: text('未齐套', 'Incomplete allocation'), dispatch: text('待履约', 'Pending fulfillment'), shipping: text('待出库', 'Pending outbound'), exceptions: text('异常订单', 'Order exceptions') }))
 const descriptions = computed(() => ({
-  unpaid: text('展示订单状态为“未关联本地 SKU”或“待支付”的履约订单，排除源单已发货及源单付款状态为已退款、已作废、已过期、未付款的订单；时间取C端源单付款时间。', 'Fulfillment orders with status “Local SKU not linked” or “Pending payment”, excluding fulfilled source orders and refunded, voided, expired or unpaid source payments. Dates use source-order buyer payment time.'),
+  unpaid: text('按FOP订单状态分类：未关联SKU、待支付（已关联）。包含履约订单与样品订单，默认全部时间；可按C端付款时间筛选。', 'Fulfillment and sample orders classified by native SKU-unlinked or awaiting-payment state. All dates by default; optional source payment date filter.'),
   procurement: text('跟进采购建单、1688 下单及采购付款，业务处理请在 FOP 完成。', 'Track purchase preparation, 1688 placement and payment. Process orders in FOP.'),
   procurement_shipping: text('展示直接采购及全款／押金备货中已采购待发货的商品。', 'Items awaiting supplier shipment from direct purchases, fully paid stock or deposit stock.'),
   allocation_review: text('已齐套的配货单待审核；发运单制作完成后，可单笔或批量审核配货单。请及时处理未完成的发运单后审核配货单。', 'Fully allocated documents awaiting approval. Once dispatch preparation is complete, approve allocations individually or in batches. Please complete unfinished dispatch documents promptly, then approve the allocation documents.'),
   review: text('订单状态已支付、单据状态暂存或已提交的履约订单。', 'Paid fulfillment orders with draft or submitted document status.'),
   allocation: text('已生成配货单但尚未齐套，可按选中订单查询即时库存，配货操作请在 FOP 完成。', 'Existing allocation documents awaiting stock completion. Query current inventory for selected orders and allocate in FOP.'),
-  dispatch: text('已审核履约订单按实际跟踪号区分待建发运单、已建单未取号、已取号未同步；取消履约进入订单异常，部分履约及已履约进入已履约清单。', 'Approved orders grouped by current tracking; cancelled fulfillment moves to order exceptions, while partial and full fulfillment move to fulfilled orders.'),
+  dispatch: text('展示已审核且订单状态为已支付、处理中或部分履约的订单，分为待履约与部分履约；完整履约进入已履约订单，履约取消进入订单异常。', 'Approved paid, processing or partially fulfilled orders; only fully fulfilled orders enter the fulfilled list. Cancelled fulfillment appears in exceptions.'),
   shipping: text('配货单已审核，按履约订单整单跟进打包及出库。', 'Approved allocations awaiting packing and whole-order outbound completion.'),
   exceptions: text('按异常类型跟进；正常清单同时保留业务行并标注异常类型，问题解决且同步后取消异常。', 'Track exceptions alongside normal queues; resolved issues clear after synchronization.'),
 }))
@@ -207,12 +209,12 @@ const copyMessage = ref('')
 let copyTimer: ReturnType<typeof setTimeout> | undefined
 let recoveringPage = false
 const page = computed(() => Number(route.query.page || 1))
-const pageSize = computed(() => Number(route.query.pageSize || 100))
+const pageSize = computed(() => Number(route.query.pageSize || 1000))
 const sortBy = computed<FopOrderSortBy>(() => isFopOrderSortBy(route.query.sortBy) ? route.query.sortBy : 'consumerPaidAt')
 const sortOrder = computed(() => route.query.sortOrder === 'desc' ? 'desc' : route.query.sortOrder === 'asc' ? 'asc' : sortBy.value === 'paidAt' ? route.query.paidAtOrder === 'asc' ? 'asc' : 'desc' : ['completedAt', 'consumerPaidAt', 'reviewedAt'].includes(sortBy.value) ? 'desc' : 'asc')
 const paidAtOrder = computed(() => sortBy.value === 'paidAt' ? sortOrder.value : 'desc')
 const leadingSortField = computed<FopOrderSortBy | undefined>(() => completed.value ? undefined : isAllocation.value || queue.value === 'dispatch' ? 'dispatchDocumentStatus' : queue.value === 'shipping' ? 'outboundStatus' : undefined)
-const dispatchSortHint = computed(() => isAllocation.value ? text('未完成 → 已完成；关联发运单全部审核后为已完成', 'Incomplete → Complete; all linked dispatch documents approved') : queue.value === 'dispatch' ? text('待建发运单 → 已建单未取号 → 已取号未同步；依据履约订单状态与有效跟踪号，未知置后', 'Awaiting dispatch → Created, awaiting tracking → Tracking obtained; native order state and active tracking, unknown last') : text('未创建 → 暂存 → 已提交 → 已审核 → 已同步；多单取最早进度；含未知状态的订单置后', 'Not created → Draft → Submitted → Approved → Synced; earliest document stage; orders with unknown statuses last'))
+const dispatchSortHint = computed(() => isAllocation.value ? text('未完成 → 已完成；关联发运单全部审核后为已完成', 'Incomplete → Complete; all linked dispatch documents approved') : queue.value === 'dispatch' ? text('待履约 → 部分履约 → 已履约 → 履约取消；依据履约订单的订单状态', 'Unfulfilled → Partially fulfilled → Fulfilled → Fulfillment cancelled; based on the fulfillment order header') : text('未创建 → 暂存 → 已提交 → 已审核 → 已同步；多单取最早进度；含未知状态的订单置后', 'Not created → Draft → Submitted → Approved → Synced; earliest document stage; orders with unknown statuses last'))
 function sortDirection(field: FopOrderSortBy) { return sortBy.value === field ? sortOrder.value : undefined }
 function sortStatus(field: FopOrderSortBy) {
   return navigate({ sortBy: field, sortOrder: sortBy.value === field ? sortOrder.value === 'asc' ? 'desc' : 'asc' : field === 'completedAt' ? 'desc' : 'asc', page: 1 })
@@ -243,6 +245,8 @@ const columnCount = computed(() => 8 - (pendingOutbound.value ? 2 : 0)
 let requestId = 0
 
 function reloadReplica() { clearApproval(); selectedOrders.value = []; void load(false, false, true) }
+const localDisplay=useLocalQueryDisplay(data,()=>({...currentFilters(),page:page.value,pageSize:pageSize.value}))
+const retryAfterMs=localDisplay.retryAfterMs
 async function load(reset = false, afterApproval = false, refresh = false) {
   currentTime.value = Date.now()
   if (approvalOrderIds.value && !afterApproval) return
@@ -261,6 +265,7 @@ async function load(reset = false, afterApproval = false, refresh = false) {
     recoveringPage = false
   }
   error.value = ''
+  localDisplay.begin()
   if (!queue.value) {
     busy.value = false
     error.value = text('无效的清单类型，请在当前工作台重新选择。', 'Invalid list type. Select a list in this workbench.')
@@ -271,7 +276,7 @@ async function load(reset = false, afterApproval = false, refresh = false) {
     await router.replace({ query: { ...route.query, taskStatus: 'outbound_pending', page: '1' } })
     return
   }
-  if (queue.value === 'dispatch' && ['dispatch_updating', 'dispatch_synced', 'dispatch_cancelled'].includes(String(route.query.taskStatus))) {
+  if (queue.value === 'dispatch' && ['dispatch_missing', 'dispatch_pending', 'dispatch_tracking', 'dispatch_updating', 'dispatch_synced', 'dispatch_cancelled', 'fulfilled', 'fulfillment_cancelled'].includes(String(route.query.taskStatus))) {
     busy.value = false
     await router.replace({ query: { ...route.query, taskStatus: undefined, page: '1' } })
     return
@@ -295,7 +300,7 @@ async function load(reset = false, afterApproval = false, refresh = false) {
     await router.replace({ query: { ...route.query, taskStatus: completed ? 'dispatch_complete' : 'dispatch_incomplete', page: '1' } })
     return
   }
-  if (!Number.isInteger(page.value) || page.value < 1 || ![20, 50, 100, 200, 500, 1000].includes(pageSize.value)) {
+  if (!Number.isInteger(page.value) || page.value < 1 || ![20, 50, 100, 200, 500, 1000, 2000].includes(pageSize.value)) {
     busy.value = false
     error.value = text('分页参数无效，请重新选择清单。', 'Invalid pagination. Select the queue again.')
     return
@@ -314,6 +319,11 @@ async function load(reset = false, afterApproval = false, refresh = false) {
   if (route.query.procurementStage !== undefined && !canFilterProcurementStage(queue.value, route.query.procurementStage)) {
     busy.value = false
     error.value = text('采购状态筛选无效，请重新选择清单。', 'Invalid procurement filter. Select the queue again.')
+    return
+  }
+  if (!completed.value && queue.value === 'procurement' && route.query.procurementSource !== undefined) {
+    busy.value = false
+    await router.replace({ query: { ...route.query, procurementSource: undefined, page: '1' } })
     return
   }
   if (route.query.procurementSource !== undefined && !procurementSource.value) {
@@ -363,13 +373,15 @@ async function load(reset = false, afterApproval = false, refresh = false) {
       else await router.replace(location)
       return
     }
+    retryAfterMs.value = undefined
     data.value = result
+    localDisplay.success()
     emit('filter-labels', [...(result.departments ?? []), ...(result.salespeople ?? [])])
     selectedOrders.value = selectedOrders.value.filter(id => result.items.some(row => row.id === id))
   } catch (cause) {
     if (currentRequest === requestId) {
-      data.value = undefined
-      error.value = fopAccessError(cause, zh.value)
+      localDisplay.failure(cause)
+      error.value = localQueryError(cause, zh.value)
     }
   } finally {
     if (currentRequest === requestId) busy.value = false
@@ -436,7 +448,11 @@ function clearSearchIfEmpty(event: Event) {
     void navigate({ search: undefined, page: 1 })
   }
 }
-function submitSearch() { return navigate({ search: search.value.trim() || undefined, page: 1 }) }
+function submitSearch() {
+  const value=search.value.trim()||undefined
+  if(value===(typeof route.query.search==='string'?route.query.search.trim()||undefined:undefined)&&page.value===1)return load(false,false,true)
+  return navigate({ search: value, page: 1 })
+}
 const usesConsumerOrderTime = computed(() => ['unpaid', 'review', 'exceptions', 'dispatch', 'allocation'].includes(queue.value ?? ''))
 const timeSortField = computed(() => !showEventTime.value ? null : completed.value ? 'completedAt' as const : queue.value === 'procurement' ? 'reviewedAt' as const : usesConsumerOrderTime.value ? 'consumerPaidAt' as const : null)
 const createdTimeLabel = computed(() => completed.value ? completedTimeNames[role.value][zh.value ? 0 : 1] : queue.value === 'shipping' ? text('WMS创建时间', 'WMS creation time') : queue.value === 'procurement' ? text('订单审核时间', 'Order approval time') : queue.value === 'allocation_review' ? text('齐套时间', 'Allocation completion time') : queue.value === 'procurement_shipping' ? text('采购付款时间', 'Procurement payment time') : queue.value === 'unpaid' ? text('C端付款时间', 'Buyer payment time') : usesConsumerOrderTime.value ? text('客户付款时间', 'Customer payment time') : text('创建时间', 'Created at'))
@@ -487,7 +503,7 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
 
 <template>
   <div class="fulfillment-page" :aria-busy="busy">
-      <WorkbenchTaskHeading :data-availability="data?.dataAvailability" :replica="data?.replica" :sync-disabled="busy || !!exporting || !!approvalOrderIds || !!inventoryOrderIds || !!recipientOrderId || !!followUpOrder || !!sourceSelection" @replica-synced="reloadReplica" class="list-heading" :title="completed ? completedNames[role][zh ? 0 : 1] : (queue ? labels[queue] : text('履约订单', 'Fulfillment orders')) + (queue && !['exceptions', 'allocation_review', 'procurement_shipping'].includes(queue) ? text('清单', ' orders') : '')" :description="completed ? role === 'sales' ? text('单据状态为已审核的履约订单，默认按客户付款时间查询近一月。', 'Approved fulfillment orders, defaulting to the last month by customer payment time.') : undefined : queue ? descriptions[queue] : undefined"></WorkbenchTaskHeading>
+      <WorkbenchTaskHeading :retry-after-ms="retryAfterMs" :data-availability="data?.dataAvailability" :replica="data?.replica" :sync-disabled="busy || !!exporting || !!approvalOrderIds || !!inventoryOrderIds || !!recipientOrderId || !!followUpOrder || !!sourceSelection" @replica-synced="reloadReplica" class="list-heading" :title="completed ? completedNames[role][zh ? 0 : 1] : (queue ? labels[queue] : text('履约订单', 'Fulfillment orders')) + (queue && !['exceptions', 'allocation_review', 'procurement_shipping'].includes(queue) ? text('清单', ' orders') : '')" :description="completed ? role === 'sales' ? text('单据状态为已审核的履约订单，默认按客户付款时间查询近一月。', 'Approved fulfillment orders, defaulting to the last month by customer payment time.') : undefined : queue ? descriptions[queue] : undefined"></WorkbenchTaskHeading><LocalQueryNotice :visible="!!error && !!data" />
       <p v-if="queue === 'shipping' && warehouseStage === 'pending_review'" class="read-only-note">{{ text('已齐套未审核已归入配货工作台。', 'Allocation approval is tracked in the Allocation Workbench.') }} <button class="clear-selection" @click="navigate({ warehouseStage: undefined, page: 1 })">{{ text('查看待出库清单', 'View pending outbound') }}</button></p>
       <p v-if="copyMessage" class="copy-feedback" role="status">{{ copyMessage }}</p>
       <section class="list-panel">
@@ -498,7 +514,7 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
 
           <label v-if="['review', 'dispatch'].includes(queue ?? '') && completed" class="department-filter"><span>{{ queue === 'dispatch' ? text('出库状态', 'Outbound status') : text('履约进度', 'Fulfillment progress') }}</span><select class="workbench-filter-select" :value="fulfillmentStage || ''" :disabled="busy" :aria-label="queue === 'dispatch' ? text('出库状态', 'Outbound status') : text('履约进度', 'Fulfillment progress')" @change="navigate({ fulfillmentStage: ($event.target as HTMLSelectElement).value || undefined, page: 1 })"><option value="">{{ text('全部', 'All') }}</option><option v-for="[value, cn, en] in progressFilterOptions" :key="value" :value="value">{{ text(cn, en) }}</option></select></label>
           <label v-if="approvalQueue" class="department-filter"><span>{{ text('单据状态', 'Document status') }}</span><select class="workbench-filter-select" :value="billStatus || ''" :disabled="busy" :aria-label="text('单据状态', 'Document status')" @change="navigate({ billStatus: ($event.target as HTMLSelectElement).value || undefined, page: 1 })"><option value="">{{ text('全部', 'All') }}</option><option value="A">{{ text('暂存', 'Draft') }}</option><option value="B">{{ text('已提交', 'Submitted') }}</option></select></label>
-          <label v-if="queue === 'unpaid'" class="department-filter"><span>{{ text('关联SKU', 'SKU association') }}</span><select class="workbench-filter-select" :value="skuAssociation" :disabled="busy" :aria-label="text('关联SKU', 'SKU association')" @change="navigate({ skuAssociation: ($event.target as HTMLSelectElement).value, page: 1 })"><option value="linked">{{ text('已关联', 'Linked') }}</option><option value="unlinked">{{ text('未关联', 'Unlinked') }}</option></select></label>
+          <label v-if="queue === 'unpaid'" class="department-filter"><span>{{ text('关联SKU', 'SKU association') }}</span><select class="workbench-filter-select" :value="skuAssociation" :disabled="busy" :aria-label="text('关联SKU', 'SKU association')" @change="navigate({ skuAssociation: ($event.target as HTMLSelectElement).value, page: 1 })"><option value="linked">{{ text('待支付（已关联）', 'Awaiting payment (linked)') }}</option><option value="unlinked">{{ text('未关联SKU', 'SKU not linked') }}</option></select></label>
           <label v-if="hasStatus && !completed" class="department-filter status-filter">{{ filterStatusHeading }}
               <select class="workbench-filter-select" :value="taskStatus ?? (procurementStage ? `legacy:${procurementStage}` : '')" :disabled="busy" :aria-label="`${filterStatusHeading}${text('筛选', ' filter')}`" @change="navigate({ taskStatus: ($event.target as HTMLSelectElement).value || undefined, procurementStage: undefined, page: 1 })">
                 <option value="">{{ queue === 'dispatch' ? text('全部待履约', 'All pending fulfillment') : text('全部状态', 'All statuses') }}</option>
@@ -572,7 +588,7 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
                 <th v-if="timeSortField" :aria-sort="sortDirection(timeSortField) === 'asc' ? 'ascending' : sortDirection(timeSortField) === 'desc' ? 'descending' : 'none'"><button type="button" class="sort-consumer" :disabled="busy" :aria-label="`${createdTimeLabel}：${consumerSortHint}`" :title="`${consumerSortHint} · ${createdTimeHint}`" @click="sortStatus(timeSortField)">{{ createdTimeLabel }}<component :is="sortDirection(timeSortField) === 'asc' ? ArrowUp : sortDirection(timeSortField) === 'desc' ? ArrowDown : ArrowUpDown" :size="13" aria-hidden="true" /></button></th>
                 <th v-else-if="showEventTime">{{ createdTimeLabel }}</th><th v-if="queue === 'procurement_shipping'">{{ text('操作', 'Action') }}</th>
               </tr></thead>
-              <tbody :inert="busy || !!error"><tr v-for="order in error ? [] : data?.items" :key="order.id" class="order-record" :style="{ '--detail-rows': Math.ceil((columnCount - 2 + (showDispatchNumbers ? 1 : 0) + (queue === 'allocation_review' || queue === 'dispatch' || queue === 'shipping' ? 1 : 0)) / 4) }">
+              <tbody :inert="busy || !!error"><tr v-for="order in data?.items" :key="order.id" class="order-record" :style="{ '--detail-rows': Math.ceil((columnCount - 2 + (showDispatchNumbers ? 1 : 0) + (queue === 'allocation_review' || queue === 'dispatch' || queue === 'shipping' ? 1 : 0)) / 4) }">
                 <td class="order-cell" :data-label="text('订单编号', 'Order number')">
                   <input v-model="selectedOrders" type="checkbox" class="order-checkbox" :value="order.id" :disabled="busy" :aria-label="`${text('选择订单', 'Select order')} ${order.orderNumber}`" />
                   <span class="order-identity">
@@ -605,14 +621,15 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
                 <td v-if="queue === 'allocation_review' && completed" class="dispatch-numbers mono" :data-label="text('配货单号', 'Allocation document number')"><div v-for="document in (order.allocationDocuments ?? (order.allocationDocument ? [order.allocationDocument] : []))" :key="document.id"><button v-if="document.number?.trim()" type="button" class="copy-value" :title="document.number" :aria-label="`${text('复制配货单号', 'Copy allocation number')} ${document.number}`" @click="copyValue(document.number, `allocation:${order.id}:${document.id}`, text('配货单号', 'Allocation number'))"><span>{{ document.number }}</span><Check v-if="copiedValue === `allocation:${order.id}:${document.id}`" :size="12" /><Copy v-else :size="12" /></button><span v-else>—</span></div><span v-if="!(order.allocationDocuments ?? (order.allocationDocument ? [order.allocationDocument] : [])).length">—</span></td>
                 <td v-if="showDispatchNumbers" class="dispatch-numbers mono" :data-label="text('发运单编号', 'Dispatch document number')"><div v-for="document in order.dispatchDocuments" :key="document.id"><button v-if="document.number?.trim()" type="button" class="copy-value" :title="document.number" :aria-label="`${text('复制发运单编号', 'Copy dispatch number')} ${document.number}`" @click="copyValue(document.number, `dispatch:${order.id}:${document.id}`, text('发运单编号', 'Dispatch number'))"><span>{{ document.number }}</span><Check v-if="copiedValue === `dispatch:${order.id}:${document.id}`" :size="12" /><Copy v-else :size="12" /></button><span v-else>—</span></div><span v-if="!order.dispatchDocuments?.length">—</span></td>
                 <td v-if="queue === 'procurement' && order.sourcePurchaseStatus !== undefined" :data-label="statusHeading">
-                  <WorkbenchStatusBadge v-if="completed || (order.businessStatus ? order.businessStatus.purchase !== 'unpurchased' : order.sourcePurchaseStatus !== '0')" :tone="order.businessStatus ? (['received','shipped','purchased'].includes(order.businessStatus.purchase) ? 'success' : order.businessStatus.purchase.startsWith('partial_') ? 'warning' : 'neutral') : ['3','4'].includes(order.sourcePurchaseStatus ?? '') ? 'success' : order.sourcePurchaseStatus === '1' ? 'warning' : 'neutral'">{{ order.businessStatus ? businessStatusLabel(order.businessStatus.purchase, 'purchase', !zh) : sourceStatusLabel(order.sourcePurchaseStatus, 'purchase', !zh) }}</WorkbenchStatusBadge>
+                  <WorkbenchStatusBadge v-if="completed || (order.businessStatus ? order.businessStatus.purchase !== 'unpurchased' : order.sourcePurchaseStatus !== '0')" :tone="order.businessStatus ? (['received','shipped','purchased'].includes(order.businessStatus.purchase) ? 'success' : order.businessStatus.purchase.startsWith('partial_') ? 'warning' : 'neutral') : ['3','4'].includes(order.sourcePurchaseStatus ?? '') ? 'success' : order.sourcePurchaseStatus === '1' ? 'warning' : 'neutral'">{{ completedPurchaseLabel(order, true, !zh) || text('待确认', 'Unconfirmed') }}</WorkbenchStatusBadge>
                   <div v-if="!completed && queue === 'procurement'" class="native-status-detail"><ProcurementStatus :stage="getTaskStatus(order, 'procurement')" :paid-at="order.procurementPaidAt" :now="currentTime" :progress="order.procurementProgress" :shipment="order.fulfillmentProgress.supplierShipment" /></div>
                 </td>
                 <td v-else-if="!pendingOutbound && queue === 'shipping' && order.sourceOutboundStatus !== undefined" :data-label="statusHeading"><WorkbenchStatusBadge :tone="order.businessStatus ? (order.businessStatus.outbound === 'completed' ? 'success' : order.businessStatus.outbound === 'partial' ? 'warning' : 'neutral') : order.sourceOutboundStatus === '2' ? 'success' : order.sourceOutboundStatus === '1' ? 'warning' : 'info'">{{ order.businessStatus ? businessStatusLabel(order.businessStatus.outbound, 'outbound', !zh) : sourceStatusLabel(order.sourceOutboundStatus, 'outbound', !zh) }}</WorkbenchStatusBadge></td>
+                <td v-else-if="queue === 'dispatch'" :data-label="statusHeading"><DispatchStatus queue="dispatch" :stage="getTaskStatus(order, 'dispatch')" /></td>
                 <td v-else-if="completed && hasStatus && role === 'allocation'" :data-label="statusHeading"><div class="allocation-references"><WorkbenchStatusBadge v-for="document in (order.allocationDocuments ?? (order.allocationDocument ? [order.allocationDocument] : [])).filter(document => ['A', 'B', 'C'].includes(document.rawBillStatus ?? ''))" :key="document.id" :tone="document.rawBillStatus === 'C' ? 'success' : document.rawBillStatus === 'B' ? 'info' : 'warning'">{{ document.rawBillStatus === 'C' ? text('已审核', 'Approved') : document.rawBillStatus === 'B' ? text('已提交', 'Submitted') : document.rawBillStatus === 'A' ? text('暂存', 'Draft') : '' }}</WorkbenchStatusBadge></div></td>
                 <td v-else-if="completed && hasStatus" :data-label="statusHeading"><WorkbenchStatusBadge tone="success">{{ role === 'warehouse' ? text('已出库', 'Outbound completed') : role === 'dispatch' ? (order.businessStatus?.order === 'partial_fulfilled' ? text('部分履约', 'Partially fulfilled') : text('已履约', 'Fulfilled')) : text('已完成', 'Completed') }}</WorkbenchStatusBadge></td>
                 <td v-else-if="queue === 'procurement'" :data-label="statusHeading"><ProcurementStatus :stage="getTaskStatus(order, 'procurement')" :paid-at="order.procurementPaidAt" :now="currentTime" :progress="order.procurementProgress" :shipment="order.fulfillmentProgress.supplierShipment" /></td>
-                <td v-else-if="queue === 'dispatch' || isAllocation" :data-label="statusHeading"><DispatchStatus :queue="queue ?? undefined" :stage="queue === 'dispatch' ? getTaskStatus(order, 'dispatch') as FopOrder['dispatchTaskStatus'] : order.dispatchTaskStatus" :documents="order.dispatchDocuments" :shopify-sync="order.fulfillmentProgress.shopifySync" /></td>
+                <td v-else-if="isAllocation" :data-label="statusHeading"><DispatchStatus :queue="queue ?? undefined" :stage="order.dispatchTaskStatus" :documents="order.dispatchDocuments" :shopify-sync="order.fulfillmentProgress.shopifySync" /></td>
                 <td v-else-if="queue === 'procurement_shipping'" :data-label="statusHeading"><SupplierShipmentStatus class="status-pill" :paid-at="order.procurementPaidAt" :now="currentTime" :shipment="order.fulfillmentProgress.supplierShipment === 'partial' ? 'partial' : 'pending'" /></td>
                 <td v-else-if="queue === 'exceptions' && canFilterTaskStatus('exceptions', getTaskStatus(order, 'exceptions'))" :data-label="statusHeading"><ExceptionTypeBadge :type="getTaskStatus(order, 'exceptions')" /></td>
                 <td v-else-if="hasStatus && !pendingOutbound" :data-label="statusHeading"><WorkbenchStatusBadge class="status-pill pending" tone="info">{{ statusLabel(order) }}</WorkbenchStatusBadge></td>
@@ -628,7 +645,7 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
                 <td class="workbench-date-cell" v-if="extraConsumerTime" :data-label="text('客户付款时间', 'Customer payment time')">{{ formatDate(order.paidAt ?? null) }}</td>
                 <td class="workbench-date-cell" v-if="showEventTime" :data-label="createdTimeLabel" :title="createdTimeHint">{{ formatDate(orderTime(order)) }}</td>
                 <td v-if="queue === 'procurement_shipping'" class="follow-up-cell" :data-label="text('操作', 'Action')"><button type="button" class="follow-up-order" :disabled="!online" :aria-label="`${text('催办', 'Follow up')} ${order.orderNumber}`" @click="followUpOrder = { id: order.id, orderNumber: order.orderNumber }"><MessageCircle :size="14" />{{ text('催办', 'Follow up') }}</button></td>
-              </tr><WorkbenchTableState v-if="!data?.items?.length || error" :columns="columnCount" :loading="busy" :error="error" :message="unavailable ? text('清单所需的单据数据尚未齐全，暂时无法查询。', 'Required document data is incomplete.') : text('暂无符合条件的订单，请调整搜索条件或切换清单。', 'No matching orders. Adjust your search or select another queue.')"><button v-if="error" class="workbench-button" :disabled="busy" @click="load()">{{ text('重试', 'Retry') }}</button></WorkbenchTableState></tbody>
+              </tr><WorkbenchTableState v-if="!data?.items?.length" :columns="columnCount" :loading="busy" :error="error" :message="unavailable ? text('清单所需的单据数据尚未齐全，暂时无法查询。', 'Required document data is incomplete.') : text('暂无符合条件的订单，请调整搜索条件或切换清单。', 'No matching orders. Adjust your search or select another queue.')"><button v-if="error" class="workbench-button" :disabled="busy" @click="load()">{{ text('重试', 'Retry') }}</button></WorkbenchTableState></tbody>
               <TableTotals>
                 <th scope="row">{{ text('筛选合计', 'Filtered total') }} · {{ unavailable ? '—' : data?.totals?.orderCount.toLocaleString() ?? '—' }} {{ text('笔订单', 'orders') }}</th>
                 <td class="quantity-total">{{ data?.totals?.itemQuantity?.toLocaleString() ?? '—' }} {{ text('件', 'units') }}</td><td class="total-spacer" />

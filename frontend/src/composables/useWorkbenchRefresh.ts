@@ -5,19 +5,23 @@ import { clearWorkbenchCounts } from '@/utils/workbench-counts'
 import { clearWorkbenchAccess } from '@/composables/useWorkbenchAccess'
 export interface WorkbenchRefreshActions { request:()=>Promise<void>; syncing:ComputedRef<boolean>; notice:ComputedRef<string>; error:ComputedRef<boolean>; automatic:ComputedRef<boolean> }
 export const workbenchRefreshActions:InjectionKey<WorkbenchRefreshActions>=Symbol('workbenchRefreshActions')
-type List={replica:ComputedRef<WorkbenchReplicaSnapshot|undefined>;disabled:ComputedRef<boolean>;reload:()=>void}
+type List={replica:ComputedRef<WorkbenchReplicaSnapshot|undefined>;disabled:ComputedRef<boolean>;retryAfterMs?:ComputedRef<number|undefined>;reload:()=>void}
 /** Poll only the local version; source collection is exclusively an explicit authorized user action. */
 export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false){
  const job=ref<CollectedSyncJob>(),submitting=ref(false),notice=ref(''),error=ref(false),automatic=ref(false)
  const active=computed(()=>job.value?.state==='pending'||job.value?.state==='running'||job.value?.state==='cancelled'&&job.value.sharedState==='running')
  let lastJobRead=0,disposed=false,checking=false,timer:ReturnType<typeof setTimeout>|undefined,failures=0,version:string|undefined,pending:string|undefined,attempted:string|undefined,publishing=false,requestKey:string|undefined
  const controller=new AbortController(),session=captureSession()
- let reloadRevision:string|undefined,awaitingReload=false
+ let reloadRevision:string|undefined,awaitingReload=false,recoveryAttempts=0,retryNotBefore=0
+ watch(()=>list.retryAfterMs?.value,delay=>{if(delay)retryNotBefore=Date.now()+delay;else recoveryAttempts=0},{immediate:true})
  const valid=()=>!disposed&&!controller.signal.aborted&&isCurrentSession(session)
  const visible=()=>document.visibilityState!=='hidden'&&navigator.onLine!==false
  function flush(){
-  if(!valid()||!visible()||publishing||!pending||pending===attempted||list.disabled.value||!list.replica.value||interacting())return
-  attempted=pending;pending=undefined;reloadRevision=list.replica.value.revision;awaitingReload=true;clearWorkbenchCounts();list.reload()
+  const recovering=!!list.retryAfterMs?.value
+  if(!valid()||!visible()||publishing||!pending||list.disabled.value||interacting())return
+  if(recovering){if(Date.now()<retryNotBefore)return;recoveryAttempts++}
+  else if(pending===attempted||!list.replica.value)return
+  attempted=pending;pending=undefined;reloadRevision=list.replica.value?.revision;awaitingReload=true;clearWorkbenchCounts();list.reload()
  }
  function accept(next:CollectedSyncJob,initial=false){
   const previous=job.value;job.value=next
@@ -43,6 +47,8 @@ export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false)
    automatic.value=next.available;publishing=!!next.publishing
    if(next.available&&next.version){
     if(version&&version!==next.version||list.replica.value&&next.revision!==list.replica.value.revision)pending=next.version
+    if(version!==next.version)recoveryAttempts=0
+    if(list.retryAfterMs?.value)pending=next.version
     version=next.version
    }
    if(job.value&&(active.value||job.value.state==='cancelled'&&(!job.value.sharedState||job.value.sharedState==='waiting')&&Date.now()-lastJobRead>=30000)){lastJobRead=Date.now();const polledId=job.value.id;const nextJob=await getCollectedSyncJob(polledId,controller.signal);if(!valid())return;if(job.value?.id===polledId)accept(nextJob)}
@@ -50,7 +56,7 @@ export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false)
    failures=0;if(notice.value==='connection_retry'){notice.value='';error.value=false};flush()
   }catch(cause){
    if(!valid())return
-   failures++;const status=(cause as {response?:{status?:number}})?.response?.status
+   failures++;const status=(cause as {statusCode?:number;response?:{status?:number}})?.statusCode??(cause as {response?:{status?:number}})?.response?.status
    if(status===401||status===403){clearWorkbenchAccess();controller.abort();automatic.value=false;return}
    notice.value='connection_retry';error.value=true
   }finally{checking=false;schedule()}
@@ -72,6 +78,7 @@ export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false)
   if(wasBusy&&!busy&&awaitingReload){
    // Retry on the next local check if the query failed and retained the old rows.
    if(list.replica.value?.revision===reloadRevision)attempted=undefined
+   if(list.retryAfterMs?.value)retryNotBefore=Date.now()+Math.max(list.retryAfterMs.value,recoveryAttempts>=3?60000:0)
    awaitingReload=false
   }
   flush()

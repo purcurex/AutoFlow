@@ -344,7 +344,7 @@ function validateQuery(query: FopOrderQuery) {
   if (query.paidAtOrder !== undefined && !['asc', 'desc'].includes(query.paidAtOrder)) throw new Error('Invalid payment sort order')
   if (query.departmentId !== undefined && (typeof query.departmentId !== 'string' || query.departmentId.length > 128)) throw new Error('Invalid department')
   if (query.ownerId !== undefined && (typeof query.ownerId !== 'string' || query.ownerId.length > 128)) throw new Error('Invalid salesperson')
-  if (!Number.isInteger(query.page) || query.page < 1 || !Number.isInteger(query.pageSize) || query.pageSize < 1 || query.pageSize > 1000) {
+  if (!Number.isInteger(query.page) || query.page < 1 || !Number.isInteger(query.pageSize) || query.pageSize < 1 || query.pageSize > 2000) {
     throw new Error('Invalid pagination')
   }
 }
@@ -352,14 +352,17 @@ function validateQuery(query: FopOrderQuery) {
 export function matchesFopQueue(order: FopOrder, queue: FopOrderQueue, warehouseStage?: WarehouseStage, completed = false): boolean {
   if (queue === 'exceptions' && order.businessStatus?.order === 'fulfillment_cancelled') return true
   if (queue === 'exceptions' && hasDispatchException(order)) return true
-  if (queue === 'dispatch' && order.businessStatus) return order.reviewStatus === 'approved' && (completed ? order.businessStatus.sourceShipment === 'fulfilled' : !order.cancelled && !['cancelled','fulfillment_cancelled'].includes(order.businessStatus.order) && ['unfulfilled','partial'].includes(order.businessStatus.sourceShipment))
+  if (queue === 'dispatch' && order.businessStatus) return order.reviewStatus === 'approved' && (completed ? order.businessStatus.order === 'fulfilled' : !order.cancelled && ['paid','processing','partial_fulfilled'].includes(order.businessStatus.order))
   if (completed) return matchesCompletedQueue(order, queue)
   if (queue === 'exceptions' && order.dataQuality?.mode === 'collected' && order.dataQuality.readOnly === true && order.dataQuality.reasons.length > 0) return true
   if (['allocation','allocation_review'].includes(queue) && order.dataQuality?.mode === 'collected' && order.dataQuality.readOnly) return matchesCollectedAllocation(order, queue)
+  if (queue === 'unpaid' && order.businessStatus) return ['sku_unlinked','unpaid'].includes(order.businessStatus.order)
   if (order.cancelled) return false
   if (queue === 'exceptions') return order.exception != null
-  if (queue === 'unpaid') return order.paymentStatus === 'unpaid' && !['refunded', 'voided', 'expired', 'unpaid'].includes(order.sourcePaymentStatus ?? '')
+  if (queue === 'unpaid') return order.paymentStatus === 'unpaid'
   if (order.paymentStatus !== 'paid') return false
+  // Receipt state alone cannot move a pre-payment order into procurement.
+  if (queue === 'procurement' && order.businessStatus && !['paid','processing','fulfilled','partial_fulfilled'].includes(order.businessStatus.order)) return false
   if (queue === 'review') return order.reviewStatus === 'pending'
   if (order.dataQuality?.mode === 'collected' && order.dataQuality.readOnly) {
     if (queue === 'dispatch' && order.nativeFactsCaptured) return ['dispatch_missing','dispatch_pending','dispatch_tracking','dispatch_updating','dispatch_cancelled'].includes(order.dispatchTaskStatus ?? '')

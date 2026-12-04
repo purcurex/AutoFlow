@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { localQueryRetryDelay } from '@/api/fop-access'
 import { installDashboardPanelSnap } from '@/utils/dashboard-panel-snap'
 import { peekDashboardSnapshot, saveDashboardSnapshot, clearDashboardSnapshots } from '@/utils/dashboard-snapshot'
 import { isWorkbenchScopeError } from '@/api/workbench-dashboard'
@@ -57,9 +58,11 @@ const pending = computed(() => pendingData.value ?? data.value)
 const chart = (id: ChartId) => data.value?.chartAccess?.find(item => item.chartId === id)
 const visible = (id: ChartId) => chart(id)?.visible === true
 const canDetails = (id: ChartId) => visible(id) && chart(id)?.canViewDetails === true && !chart(id)?.summaryOnly
+const retryAfterMs=ref<number>()
 const busy = ref(false)
 useWorkbenchRefresh({
   replica: computed(() => data.value?.replica),
+  retryAfterMs:computed(()=>retryAfterMs.value),
   disabled: computed(() => busy.value),
   reload: () => { void refresh(true) },
 }, () => !!document.querySelector('[role="dialog"]'))
@@ -155,15 +158,18 @@ async function refresh(force = false) {
   try {
     const result = await getFopDashboard(submitted, undefined, counts => { if (id === requestId) pendingData.value = counts }, { force })
     if (id !== requestId) return
+    if(result.analyticsUnavailable && data.value && appliedRange.value===`${submitted.from} — ${submitted.to}`)throw {statusCode:503}
     saveDashboardSnapshot(submitted,result)
     data.value = result
+    retryAfterMs.value=result.queryStale?10000:undefined
+    if(result.queryStale)error.value=text('更新暂未完成，当前显示上次成功结果。','Update pending. Showing the last successful result.')
     dashboardMode.value = result.localAnalytics ? 'local' : 'remote'
     if (!result.receipts.departments.some(department => department.id === selectedDepartmentId.value)) selectedDepartmentId.value = result.receipts.departments[0]?.id ?? 'sales1'
     if (registrationScope.value !== 'marketing' && !result.registrationDepartments?.some(department => department.id === registrationScope.value)) registrationScope.value = 'marketing'
     appliedRange.value = `${submitted.from} — ${submitted.to}`
     appliedYear.value = submitted.year
   } catch (cause) {
-    if (id === requestId) { if(isWorkbenchScopeError(cause)){clearDashboardSnapshots();data.value=undefined;pendingData.value=undefined} error.value = fopAccessError(cause, zh.value) }
+    if (id === requestId) { retryAfterMs.value=localQueryRetryDelay(cause);if(isWorkbenchScopeError(cause)){clearDashboardSnapshots();data.value=undefined;pendingData.value=undefined} error.value = fopAccessError(cause, zh.value) }
   } finally { if (id === requestId) busy.value = false }
 }
 type IndependentChart = keyof typeof chartRequests

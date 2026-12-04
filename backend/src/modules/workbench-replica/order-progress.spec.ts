@@ -22,7 +22,7 @@ it('looks up stock roots with stock ownership and restricts unavailable queue na
 })
 
 it('reports dispatch and allocation facts independently without inferring completion',()=>{
- expect(progressConclusions({order_status:'2'},'dispatch_pending',[{rawBillStatus:'B',rawAllocationStatus:'completed'}])).toEqual({fulfillment:'已建单未取号',allocation:'已齐套未审核'})
+ expect(progressConclusions({order_status:'2'},'dispatch_pending',[{rawBillStatus:'B',rawAllocationStatus:'completed'}])).toEqual({fulfillment:'待履约',allocation:'已齐套未审核'})
  expect(progressConclusions({order_status:'5'},'dispatch_synced',[{rawBillStatus:'C',rawAllocationStatus:'completed'}])).toEqual({fulfillment:'部分履约',allocation:'已齐套已审核'})
  expect(progressConclusions({},undefined,[]).allocation).toBe('待确认')
  expect(progressConclusions({},undefined,[{rawBillStatus:'C',rawAllocationStatus:'completed',association:{state:'conflict'}}]).allocation).toBe('待确认')

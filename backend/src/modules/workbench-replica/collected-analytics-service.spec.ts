@@ -8,7 +8,7 @@ function setup() {
   const db = { query: jest.fn(async (_sql:string,_params:unknown[]): Promise<any[]> => [{ analytics: { customerPaidOrders: { summary: [{ itemQuantity: '9007199254740993.123456789' }] } } }]) }
   const service = new CollectedWorkbenchService(db as any, {} as any, new ConfigService({ WORKBENCH_COLLECTED_ENABLED: 'true' }))
   const context: any = {
-    user: { role: 'admin', workbenchRoles: ['sales'], chartPermissions: [] }, signature: 'stable',
+    user: { role: 'admin', workbenchRoles: ['sales'], chartPermissions: [] }, signature: 'stable', authorizationSignature:'authorized',
     filter: { employeeIds: null }, org: { version: 'v1', employeeIds: null, members: [{ employeeId: '70', departmentId: 'd1' }, { employeeId: '71', departmentId: 'd2' }],
       departments: [{ id: 'marketing', name: '营销中心', parentId: 'root', pathIds: ['root','marketing'] }, { id: 'd1', name: '业务一部', parentId: 'marketing', pathIds: ['root','marketing','d1'] }, { id: 'd2', name: '业务二部', parentId: 'marketing', pathIds: ['root','marketing','d2'] }] },
     batch: { id: 'batch', tenant_id: 'tenant', company_id: '100000', source_as_of: '2026-11-12T00:00:00Z', metadata: { analyticsCaptures: { stock: { companyId: '100000', coverage: 'full_company_scan', capturedAt: '2026-11-12T01:00:00Z' }, fulfillment: { companyId: '100000', coverage: 'full_company_scan', capturedAt: '2026-11-12T01:00:00Z' } }, entityCaptures: {} } },
@@ -16,6 +16,20 @@ function setup() {
   const contextSpy = jest.spyOn(service as any, 'context').mockResolvedValue(context)
   return { service, db, context, contextSpy }
 }
+
+it.each([false,true])('uses a stable read snapshot and rechecks live authorization (revoked=%s)',async revoked=>{
+ const {service,db,context,contextSpy}=setup()
+ const runner={connect:jest.fn(),query:db.query,startTransaction:jest.fn(),commitTransaction:jest.fn(),release:jest.fn(),rollbackTransaction:jest.fn()}
+ Object.assign(db,{createQueryRunner:()=>runner})
+ contextSpy.mockResolvedValueOnce(context).mockResolvedValueOnce(context).mockResolvedValueOnce(context)
+  .mockResolvedValue({...context,signature:'new-published-data',authorizationSignature:revoked?'revoked':context.authorizationSignature})
+ const operation=service.analytics('u',query)
+ if(revoked)await expect(operation).rejects.toMatchObject({response:{code:'business_scope_changed'}})
+ else await expect(operation).resolves.toHaveProperty('replica.readMode','local')
+ expect(runner.startTransaction).toHaveBeenCalledWith('REPEATABLE READ')
+ expect(runner.release).toHaveBeenCalledTimes(1)
+ expect(contextSpy).toHaveBeenCalledTimes(4)
+})
 
 it('returns exact decimal strings, local capture metadata and aggregate-only scope', async () => {
   const { service } = setup()
@@ -85,8 +99,8 @@ it('uses the requested dashboard chart permission rather than inheriting volume 
 })
 it('checks dashboard scope again after querying the local database',async()=>{
  const {service,context,contextSpy}=setup()
- contextSpy.mockResolvedValueOnce(context).mockResolvedValueOnce({...context,signature:'new'})
- await expect(service.dashboardAnalytics('u',{...query,chartId:'order_volume'})).rejects.toThrow('Permission or source changed')
+ contextSpy.mockResolvedValueOnce(context).mockResolvedValueOnce({...context,signature:'new',authorizationSignature:'revoked'})
+ await expect(service.dashboardAnalytics('u',{...query,chartId:'order_volume'})).rejects.toThrow('Chart permission changed')
 })
 it('reads customer registrations using their creation window and current user-to-employee mappings',async()=>{
  const {service,context,db}=setup()
@@ -135,6 +149,20 @@ it('advertises the last fully captured UTC+8 date only to accounts with registra
  expect((await service.dashboardShell('u')).registrationWindow).toEqual({from:'1970-01-01',to:'2026-11-16',asOf:'2026-11-16T10:41:50Z'})
  context.user={role:'user',businessRole:'salesperson',businessEmployeeId:'70',workbenchRoles:['sales'],chartPermissions:[{chartId:'registrations',visibility:'deny',dataScope:'inherit',summaryMode:'inherit',summaryDepartments:[],details:'inherit',export:'inherit'}]}
  expect((await service.dashboardShell('u')).registrationWindow).toBeUndefined()
+})
+it('uses the same fully captured registration days for shortcuts and axis references',async()=>{
+ jest.useFakeTimers().setSystemTime(new Date('2026-12-04T00:00:00Z'))
+ try{
+ const {service,context,db}=setup()
+ context.batch.metadata.analyticsCaptures.registrations={companyId:'100000',coverage:'company_creation_window',scopeProof:{companyId:'100000',basis:'native_response_createorg_conjunction'},connectionProof:{tenantId:'tenant',userId:'900',companyId:'100000',basis:'authenticated_connection_context'},start:'1969-12-31T16:00:00Z',end:'2026-11-17T04:00:00Z',capturedAt:'2026-11-17T04:00:00Z'}
+ const window=(await service.dashboardShell('u')).registrationWindow
+ expect(window.to).toBe('2026-11-16')
+ await service.dashboardAnalytics('u',{chartId:'registrations',from:'2026-11-01',to:window.to})
+ const params=db.query.mock.calls[0][1]
+ const periods=JSON.parse(String(params[params.length-1]))
+ expect(periods.find((p:any)=>p.id==='previous')).toMatchObject({from:'2026-11-01',to:window.to})
+ expect(periods.every((p:any)=>p.to<=window.to)).toBe(true)
+ }finally{jest.useRealTimers()}
 })
 it.each(['end','identity','scope'])('does not advertise an unverified registration %s window',async kind=>{
  const {service,context}=setup()
@@ -223,7 +251,7 @@ it('merges manager own-member aggregates with peer summaries without widening pr
  expect(result.rows.filter((r:any)=>r.dimension==='department')).toHaveLength(2)
  expect(result.departments.map((d:any)=>d.id)).toEqual(['marketing','d1','d2'])
  expect(result.defaultDepartmentId).toBe('marketing');expect(result.summaryOnly).toBe(false)
- expect(db.query.mock.calls[0][1][2]).toEqual(['70']);expect(db.query.mock.calls[0][1][11]).toEqual(['70','71'])
+ expect(db.query.mock.calls[0][1][2]).toEqual(['70']);expect(db.query.mock.calls[0][1].filter(Array.isArray)).toContainEqual(['70','71'])
  db.query.mockClear();db.query.mockResolvedValue([{analytics:{orderCount:5,rows:[{dimension:'department',id:'d2',orderCount:5}]}}])
  const peer=await service.dashboardAnalytics('u',{...query,chartId:'order_volume',departmentId:'d2'})
  expect(peer.summaryOnly).toBe(true);expect(peer.departmentSummary).toBeUndefined()
@@ -284,8 +312,8 @@ it('never serves a cached trend after access is revoked or changes during the re
  db.query.mockResolvedValue([{analytics:{rows:[],orderCount:2}}])
  const args={...query,chartId:'order_volume' as const,dimension:'person' as const,id:'70',grain:'month' as const}
  await service.dashboardTrend('u',args)
- contextSpy.mockResolvedValueOnce(context).mockResolvedValueOnce({...context,signature:'revoked'})
- await expect(service.dashboardTrend('u',args)).rejects.toThrow('Permission or source changed')
+ contextSpy.mockResolvedValueOnce(context).mockResolvedValueOnce({...context,signature:'revoked',authorizationSignature:'revoked'})
+ await expect(service.dashboardTrend('u',args)).rejects.toThrow('Chart permission changed')
  expect(db.query).toHaveBeenCalledTimes(1)
  context.user={role:'user',businessRole:'salesperson',businessEmployeeId:'71',businessDepartmentId:'d2',workbenchRoles:['sales']}
  context.org.employeeIds=['71'];context.org.employeeId='71'
@@ -320,8 +348,8 @@ it('uses peer department aggregates for manager trends but rejects peer member t
  expect(db.query.mock.calls[0][1][2]).toEqual(['70','71'])
  expect(db.query.mock.calls[0][0]).not.toContain("('person',")
  await expect(service.dashboardTrend('u',{...args,dimension:'person',id:'71'})).rejects.toThrow()
- contextSpy.mockResolvedValueOnce(context).mockResolvedValueOnce({...context,signature:'revoked'})
- await expect(service.dashboardTrend('u',args)).rejects.toThrow('Permission or source changed')
+ contextSpy.mockResolvedValueOnce(context).mockResolvedValueOnce({...context,signature:'revoked',authorizationSignature:'revoked'})
+ await expect(service.dashboardTrend('u',args)).rejects.toThrow('Chart permission changed')
 })
 
 it('returns bounded customer contributions with exact totals and excludes unrelated result metadata',async()=>{
@@ -356,8 +384,8 @@ it('manager customer contributions stay within the assigned department',async()=
  expect(db.query.mock.calls[0][1][2]).toEqual(['70'])
  await expect((service as any).customerContribution('u',{...args,id:'d2'})).rejects.toThrow()
  await expect((service as any).customerContribution('u',{...args,dimension:'person',id:'71'})).rejects.toThrow()
- contextSpy.mockResolvedValueOnce(context).mockResolvedValueOnce({...context,signature:'revoked'})
- await expect((service as any).customerContribution('u',args)).rejects.toThrow('Permission or source changed')
+ contextSpy.mockResolvedValueOnce(context).mockResolvedValueOnce({...context,signature:'revoked',authorizationSignature:'revoked'})
+ await expect((service as any).customerContribution('u',args)).rejects.toThrow('Chart permission changed')
 })
 it('contribution target metadata only advertises customer-detail grants',async()=>{
  const {service,context,db}=setup()

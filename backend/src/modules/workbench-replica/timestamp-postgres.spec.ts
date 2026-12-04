@@ -30,7 +30,10 @@ integration('timestamp durable PostgreSQL capture and local projection',()=>{
  })
  afterEach(async()=>{await db.query('DELETE FROM hz_fop_collected_batches WHERE id=$1',[scope.batchId])})
  it('commits native facts, primary workbench display and W together; identical replay is idempotent',async()=>{
-  await engine.run(scope,'initialize');await engine.run(scope,'reconcile')
+  await engine.run(scope,'initialize')
+  const revision=async()=>(await db.query('SELECT metadata FROM hz_fop_collected_batches WHERE id=$1',[scope.batchId]))[0].metadata.localReadRevision
+  const first=await revision();expect(Number(first)).toBeGreaterThan(0)
+  await engine.run(scope,'reconcile');expect(await revision()).toBe(first)
   const [o]=await db.query('SELECT * FROM hz_fop_collected_orders WHERE batch_id=$1',[scope.batchId])
   expect(o.owner_employee_id).toBe('7');expect(o.display.orderNumber).toBe('SO1');expect(o.display.paymentStatus).toBe('unpaid')
   const [s]=await db.query('SELECT * FROM hz_fop_timestamp_state WHERE batch_id=$1',[scope.batchId]);expect(s.watermark).toBe('2026-11-15T00:03:00.000000000Z')

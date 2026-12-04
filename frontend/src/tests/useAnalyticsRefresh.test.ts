@@ -70,3 +70,11 @@ it('reloads after a data revision changes without waiting for the aggregate TTL'
  wrapper.unmount()
  vi.mocked(getAnalyticsCacheScope).mockResolvedValue({cacheable:true,version:'scope'})
 })
+it('retries a temporary first-load failure without requiring an existing snapshot',async()=>{
+ const refresh=vi.fn().mockResolvedValue(undefined)
+ let updates!:ReturnType<typeof useAnalyticsRefresh>
+ const wrapper=mount(defineComponent({setup(){updates=useAnalyticsRefresh(refresh,()=>false,true);return()=>null}}))
+ updates.failed(10000);await vi.advanceTimersByTimeAsync(9999);expect(refresh).not.toHaveBeenCalled()
+ await vi.advanceTimersByTimeAsync(1);expect(refresh).toHaveBeenCalledTimes(1)
+ wrapper.unmount()
+})

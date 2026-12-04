@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { localQueryRetryDelay } from '@/api/fop-access'
+import { analyticsIsStale } from '@/utils/analytics-cache'
+import { initialAnalyticsRange } from '@/utils/analytics-date-default'
+import { comparisonAxis } from '@/utils/chart-axis'
 import { isWorkbenchScopeError } from '@/api/workbench-dashboard'
 import { useChartQuerySchedule } from '@/composables/useChartQuerySchedule'
 import { freightBarLayout } from '@/utils/freight-chart-layout'
@@ -22,8 +26,9 @@ const {locale}=useI18n()
 const t=(cn:string,en:string)=>String(locale.value).startsWith('zh')?cn:en
 const businessToday=()=>new Date(Date.now()+8*3600000).toISOString().slice(0,10)
 const today=ref(businessToday()),currentYear=computed(()=>Number(today.value.slice(0,4)))
-const year=ref(currentYear.value),grain=ref<LocalFreightQuery['grain']>('month'),weekOf=ref(today.value),warehouse=ref(''),dimension=ref<FreightDimension>('carrier'),compare=ref(false)
-const shortcut=ref<''|'current'|'previous'|'last6months'>('last6months')
+const initialRange=initialAnalyticsRange(today.value,{min:'2026-06-01'})
+const year=ref(Number(initialRange.from.slice(0,4))),grain=ref<LocalFreightQuery['grain']>('month'),weekOf=ref(today.value),warehouse=ref(''),dimension=ref<FreightDimension>('carrier'),compare=ref(false)
+const shortcut=ref<''|'current'|'previous'|'last6months'>(initialRange.shortcut)
 const selectedMonth=computed(()=>{
  const [y,m]=today.value.split('-').map(Number)
  return new Date(Date.UTC(y!,m!-1-(shortcut.value==='previous'?1:0),1)).toISOString().slice(0,7)
@@ -73,8 +78,8 @@ async function load(force=false){
  const submitted={...query.value}
  const cached=peekLocalFreight(submitted)
  if(cached)data.value={...cached,query:submitted,series:cached.series.map(s=>submitted.dimension==='warehouse'?{...s,label:warehouseName(s.label)}:s)}
- try{const result=await getLocalFreight(submitted,{force});if(id===request){data.value={...result,query:submitted,series:result.series.map(s=>submitted.dimension==='warehouse'?{...s,label:warehouseName(s.label)}:s)};refresh.updated(result)}}
- catch(cause){if(id===request){if(isWorkbenchScopeError(cause)){data.value=undefined;warehouseOptions.value=[]}error.value=t('运费加载失败，请重试。','Unable to load freight data. Please retry.')}}
+ try{const result=await getLocalFreight(submitted,{force});if(id===request){data.value={...result,query:submitted,series:result.series.map(s=>submitted.dimension==='warehouse'?{...s,label:warehouseName(s.label)}:s)};refresh.updated(result);if(analyticsIsStale(result))error.value=t('更新暂未完成，当前显示上次查询结果。','Update pending. Showing the previous result.')}}
+ catch(cause){if(id===request){const delay=localQueryRetryDelay(cause);if(delay)refresh.failed(delay);if(isWorkbenchScopeError(cause)){data.value=undefined;warehouseOptions.value=[]}error.value=t('运费加载失败，请重试。','Unable to load freight data. Please retry.')}}
  finally{if(id===request)busy.value=false}
 }
 watch(year,v=>{weekOf.value=v===currentYear.value?today.value:`${v}-12-31`},{flush:'sync'})
@@ -117,7 +122,7 @@ function freightTooltip(items:any[],rows:LocalFreightResult['series']){
  }).join('')
  return `<div style="display:grid;grid-template-columns:max-content 5ch 1px max-content;column-gap:8px;row-gap:8px;align-items:center;font-size:12px;line-height:18px;color:var(--color-text)">${cells}</div>`
 }
-function chart(group?:string){
+function chartOption(group?:string){
  const d=data.value;if(!d)return {}
  const rows=group?d.series.filter(s=>s.id===group):d.series
  return {tooltip:{trigger:'axis',confine:true,formatter:(items:any[])=>freightTooltip(items,rows)},
@@ -125,7 +130,12 @@ function chart(group?:string){
   yAxis:{type:'value',axisLabel:{formatter:(v:number)=>v.toLocaleString(String(locale.value))}},
   series:rows.map(s=>({id:s.id,name:s.label,type:group&&!compare.value?'line':'bar',...freightBarLayout,data:s.values.map(v=>compare.value?v.delta===null?null:Number(v.delta):Number(v.amount)),emphasis:{focus:'series'}}))}
 }
-const option=computed(()=>ownerChart.value?.option??chart()),trend=computed(()=>chart(selected.value)),selectedName=computed(()=>data.value?.series.find(s=>s.id===selected.value)?.label??'')
+const fixedAxis=computed(()=>{
+ const d=data.value;if(!d||!d.query.monthOf&&!d.query.range)return undefined
+ const range=d.query.range?d.axisReference?.periods.find(p=>p.id==='halfYear'):d.axisReference?.periods.find(p=>p.id!=='halfYear'&&p.from.startsWith(d.query.monthOf!))
+ return comparisonAxis(d.axisReference,range,d.query.dimension,compare.value?'delta':'amount','CNY')
+})
+const option=computed(()=>{const chart=ownerChart.value?.option??chartOption();return fixedAxis.value?{...chart,yAxis:{...(('yAxis' in chart?chart.yAxis:{}) as Record<string,unknown>),...fixedAxis.value}}:chart}),trend=computed(()=>chartOption(selected.value)),selectedName=computed(()=>data.value?.series.find(s=>s.id===selected.value)?.label??'')
 function openDetails(dimensionId?:string,periodId?:string){
  const d=data.value;if(!d?.canViewDetails||busy.value)return
  const series=d.series.find(s=>s.id===dimensionId),period=d.periods.find(p=>p.id===periodId)
@@ -159,8 +169,8 @@ const displayPeriods=computed(()=>data.value?.periods.map((p,index)=>({...p,inde
    <label :title="t('上期为零或无可比数据时，增长率显示—；未结束周期按相同已覆盖天数比较。','Growth rate is unavailable for a zero or missing baseline; partial periods compare equal elapsed days.')"><input v-model="compare" type="checkbox">{{t('环比','Period comparison')}}</label>
   </div>
   <p v-if="busy&&!data" class="ov-empty" role="status">{{t('正在统计实际运费…','Loading actual freight…')}}</p>
-  <p v-else-if="error" class="ov-error" role="alert">{{error}} <button @click="load(true)">{{t('重试','Retry')}}</button></p>
-  <template v-else-if="data">
+  <p v-else-if="error && !data" class="ov-error" role="alert">{{error}} <button @click="load(true)">{{t('重试','Retry')}}</button></p>
+  <template v-else-if="data"><p v-if="error" class="ov-note" role="status">{{error}}</p>
    <dl class="freight-metrics" :aria-label="t('运费汇总','Freight summary')">
     <div class="freight-metric freight-metric-primary"><dt>{{t('实际运费合计','Actual freight')}}</dt><dd data-freight-total>{{money(data.totals.amount)}}</dd></div>
     <div class="freight-metric"><dt>{{t('订单量','Orders')}}</dt><dd>{{number(data.billCount)}} <span class="metric-unit">{{t('单','bills')}}</span></dd></div>

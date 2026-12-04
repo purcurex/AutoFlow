@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useLocalQueryDisplay } from '@/composables/useLocalQueryDisplay'
+import LocalQueryNotice from '@/components/autoflow/LocalQueryNotice.vue'
 import OrderTypeLabel from '@/components/autoflow/OrderTypeLabel.vue'
 import WorkbenchPagination from '@/components/autoflow/WorkbenchPagination.vue'
 import OrderExceptionLabel from '@/components/autoflow/OrderExceptionLabel.vue'
@@ -28,7 +30,7 @@ import StockCopy from '@/components/autoflow/StockCopy.vue'
 import OrderProductImage from '@/components/autoflow/OrderProductImage.vue'
 import SupplierFollowUpDialog from '@/components/autoflow/SupplierFollowUpDialog.vue'
 import { purchaseCurrentStage } from '@/utils/purchase-current-stage'
-import { fopAccessError } from '@/api/fop-access'
+import { localQueryRetryDelay, localQueryError } from '@/api/fop-access'
 import { fopExportError } from '@/api/fop-order-export'
 import { captureSession, isCurrentSession, onSessionReset } from '@/utils/session'
 const { defaultDepartmentLabel, departmentOptions, defaultDepartmentValue } = useWorkbenchDepartment(computed(() => Object.fromEntries((result.value?.departments ?? []).map(d => [d.id, d.name]))))
@@ -38,7 +40,7 @@ const zh = computed(() => String(locale.value).startsWith('zh')), t = (cn: strin
 const scalar = (key: string) => typeof route.query[key] === 'string' ? route.query[key] as string : ''
 const completed = computed(() => route.query.queue === 'completed')
 const filters = computed<PurchaseFilters>(() => ({ ...(completed.value ? { completed: true, timeRange: workbenchTimeRange(route.query.timeRange) } : {}), purchaseStage: !completed.value && route.query.queue !== 'procurement_shipping' && isPurchaseStage(route.query.purchaseStage) ? route.query.purchaseStage : undefined, queue: route.query.queue === 'procurement_shipping' ? 'procurement_shipping' : 'procurement', search: scalar('search') || undefined, departmentId: scalar('departmentId') || undefined, ownerId: scalar('ownerId') || undefined, warehouseCode: scalar('warehouseCode') || undefined, sortOrder: scalar('sortOrder') === 'desc' ? 'desc' : scalar('sortOrder') === 'asc' ? 'asc' : 'desc' }))
-const query = computed<PurchaseQuery>(() => ({ ...filters.value, page: Math.max(1, Number(scalar('page')) || 1), pageSize: [20, 50, 100, 200, 500, 1000].includes(Number(scalar('pageSize'))) ? Number(scalar('pageSize')) : 100 }))
+const query = computed<PurchaseQuery>(() => ({ ...filters.value, page: Math.max(1, Number(scalar('page')) || 1), pageSize: [20, 50, 100, 200, 500, 1000, 2000].includes(Number(scalar('pageSize'))) ? Number(scalar('pageSize')) : 1000 }))
 const search = ref(scalar('search')), result = ref<PurchasePage>(), loading = ref(false), error = ref(''), now = ref(Date.now())
 const unavailable = computed(() => isUncollectedPage(result.value))
 const expanded = ref<string[]>([]), selected = ref<string[]>([]), details = ref<Record<string, PurchaseDetails>>({}), detailErrors = ref<Record<string, string>>({}), detailBusy = ref<Record<string, boolean>>({})
@@ -67,25 +69,28 @@ async function loadDetails(id: string, page = 1) {
   const session = captureSession(), current = generation, ticket = (detailTickets.get(id) ?? 0) + 1
   detailControllers.get(id)?.abort()
   const controller = new AbortController(); detailControllers.set(id, controller)
-  detailTickets.set(id, ticket); detailBusy.value[id] = true; delete details.value[id]; delete detailErrors.value[id]
+  detailTickets.set(id, ticket); detailBusy.value[id] = true
+  if(details.value[id]?.page!==page)delete details.value[id]
+  delete detailErrors.value[id]
   try {
     const next = await getPurchaseGroupDetails(id, { ...filters.value, page, pageSize: 20 }, controller.signal)
     if (disposed || current !== generation || detailTickets.get(id) !== ticket || !isCurrentSession(session)) return
     details.value[id] = next
+    if(!error.value&&!Object.keys(detailErrors.value).length)retryAfterMs.value=undefined
     // Refresh the group header with the same snapshot as the expanded rows.
     if (result.value) result.value.items = result.value.items.map(g => g.id === id ? next.group : g)
 
-  } catch (cause) { if (!disposed && current === generation && isCurrentSession(session) && detailTickets.get(id) === ticket) detailErrors.value[id] = fopAccessError(cause, zh.value) }
+  } catch (cause) { if (!disposed && current === generation && isCurrentSession(session) && detailTickets.get(id) === ticket) {const delay=localQueryRetryDelay(cause);if(!delay)delete details.value[id];else retryAfterMs.value=delay;detailErrors.value[id] = localQueryError(cause, zh.value)} }
   finally { if (!disposed && current === generation && detailTickets.get(id) === ticket) detailBusy.value[id] = false }
 }
 function toggle(id: string) { if (expanded.value.includes(id)) expanded.value = expanded.value.filter(x => x !== id); else { expanded.value.push(id); if (!details.value[id] && !detailBusy.value[id]) void loadDetails(id) } }
-// Bound detail reads to four concurrent requests, including 1000-row pages.
-async function loadExpanded(ids: string[], ticket = generation) {
+// Bound detail reads to four concurrent requests, including 2000-row pages.
+async function loadExpanded(ids: string[], ticket = generation, refresh = false) {
   let cursor = 0
   await Promise.all(Array.from({ length: Math.min(4, ids.length) }, async () => {
     while (!disposed && !sessionClosed && ticket === generation && cursor < ids.length) {
       const id = ids[cursor++]!
-      if (expanded.value.includes(id) && !details.value[id] && !detailBusy.value[id]) await loadDetails(id)
+      if (expanded.value.includes(id) && (refresh || !details.value[id]) && !detailBusy.value[id]) await loadDetails(id,details.value[id]?.page??1)
     }
   }))
 }
@@ -100,21 +105,27 @@ function followPurchase(group: PurchaseGroup) {
   if (group.purchase) followUp.value = { orderId: group.id, orderNumber: group.purchase.number, purchaseOrderId: group.purchase.id }
 }
 function reloadReplica() { selected.value = []; void load(true) }
+const localDisplay=useLocalQueryDisplay(result,()=>query.value)
+const retryAfterMs=localDisplay.retryAfterMs
 async function load(refresh = false) {
   if (disposed || sessionClosed) return
   const ticket = ++generation, session = captureSession(), prior = [...expanded.value]
   cancelListReads(); listController = new AbortController()
-  now.value = Date.now(); loading.value = true; error.value = ''; details.value = {}; detailErrors.value = {}; detailBusy.value = {}; followUp.value = undefined
+  now.value = Date.now(); loading.value = true; error.value = ''; detailErrors.value = {}; detailBusy.value = {}; followUp.value = undefined
+  localDisplay.begin()
+  if(!result.value){details.value={};expanded.value=[]}
   try {
     const next = await getPurchaseGroups({...query.value,...(refresh?{refresh:true}:{})}, listController.signal)
     if (disposed || ticket !== generation || !isCurrentSession(session)) return
     const lastPage = Math.max(1, Math.ceil(next.total / query.value.pageSize))
     if (query.value.page > lastPage) { await update({ page: lastPage }); return }
-    result.value = next; emit('filter-labels', next.departments)
+    retryAfterMs.value = undefined
+    localDisplay.success(); result.value = next; emit('filter-labels', next.departments)
     selected.value = selected.value.filter(id => next.items.some(g => g.id === id))
     expanded.value = prior.filter(id => next.items.some(g => g.id === id && canExpandGroup(g)))
-    void loadExpanded(expanded.value, ticket)
-  } catch (cause) { if (!disposed && ticket === generation && isCurrentSession(session)) { result.value = undefined; error.value = fopAccessError(cause, zh.value); selected.value = []; expanded.value = [] } }
+    details.value=Object.fromEntries(Object.entries(details.value).filter(([id])=>next.items.some(g=>g.id===id)))
+    void loadExpanded(expanded.value, ticket, true)
+  } catch (cause) { if (!disposed && ticket === generation && isCurrentSession(session)) { localDisplay.failure(cause); retryAfterMs.value = localQueryRetryDelay(cause); error.value = localQueryError(cause, zh.value); selected.value = []; if(!result.value){expanded.value=[];details.value={}} } }
   finally { if (!disposed && ticket === generation && isCurrentSession(session)) loading.value = false }
 }
 function selectAll() { selected.value = allSelected.value ? [] : result.value?.items.map(g => g.id) ?? [] }
@@ -134,7 +145,7 @@ onBeforeUnmount(() => { disposed = true; cancelListReads(); generation++; export
 </script>
 <template>
   <section class="purchase-groups">
-    <WorkbenchTaskHeading :data-availability="result?.dataAvailability" :replica="result?.replica" :sync-disabled="loading || exporting || !!followUp" @replica-synced="reloadReplica" :title="completed ? t('采购完成清单', 'Completed purchases') : filters.queue === 'procurement_shipping' ? t('已采购待发货', 'Awaiting supplier shipment') : t('待采购清单', 'Pending procurement')" :description="completed ? undefined : t('按采购订单跟进付款与发货，展开查看关联履约订单及商品明细。', 'Track purchase payment and shipment. Expand linked fulfillment orders and products.')"></WorkbenchTaskHeading>
+    <WorkbenchTaskHeading :retry-after-ms="retryAfterMs" :data-availability="result?.dataAvailability" :replica="result?.replica" :sync-disabled="loading || exporting || !!followUp" @replica-synced="reloadReplica" :title="completed ? t('采购完成清单', 'Completed purchases') : filters.queue === 'procurement_shipping' ? t('已采购待发货', 'Awaiting supplier shipment') : t('待采购清单', 'Pending procurement')" :description="completed ? undefined : t('按采购订单跟进付款与发货，展开查看关联履约订单及商品明细。', 'Track purchase payment and shipment. Expand linked fulfillment orders and products.')"></WorkbenchTaskHeading><LocalQueryNotice :visible="!!error && !!result" />
     <div class="group-panel">
       <form class="group-filters workbench-filter-toolbar" @submit.prevent="submit">
           <div class="workbench-inline-actions"><slot name="heading-actions" /><WorkbenchRefreshControl :busy="loading" :disabled="loading || exporting" :refreshed-at="result?.refreshedAt" @refresh="load(true)" /></div>
@@ -175,9 +186,9 @@ onBeforeUnmount(() => { disposed = true; cancelListReads(); generation++; export
           <div class="group-actions"><button v-if="filters.queue !== 'procurement_shipping'" type="button" class="detail-link" @click="toggle(group.id)">{{ expanded.includes(group.id) ? t('收起', 'Collapse') : t('展开明细', 'Details') }}</button><button v-if="group.purchase?.platform === '1688' && group.purchase.platformOrderNumber && filters.queue === 'procurement_shipping'" type="button" class="group-follow-up" @click="followPurchase(group)">{{ t('旺旺催办', 'Follow up') }}</button></div>
         </header>
         <div v-if="expanded.includes(group.id)" :id="`purchase-details-${encodeURIComponent(group.id)}`" class="group-body">
-          <p v-if="detailBusy[group.id]" class="group-message">{{ t('正在加载履约明细…', 'Loading fulfillment details…') }}</p>
-          <div v-else-if="detailErrors[group.id]" class="group-error" role="alert">{{ detailErrors[group.id] }} <button class="workbench-button" @click="loadDetails(group.id)">{{ t('重试', 'Retry') }}</button></div>
-          <template v-else-if="details[group.id]"><div v-if="details[group.id]!.total > 20" class="detail-pagination"><span>{{ t('履约明细', 'Fulfillment details') }} {{ details[group.id]!.page }} / {{ Math.ceil(details[group.id]!.total / 20) }}</span><button class="workbench-button" :disabled="details[group.id]!.page <= 1" @click="loadDetails(group.id, details[group.id]!.page-1)">{{ t('上一页', 'Previous') }}</button><button class="workbench-button" :disabled="details[group.id]!.page * 20 >= details[group.id]!.total" @click="loadDetails(group.id, details[group.id]!.page+1)">{{ t('下一页', 'Next') }}</button></div><div class="group-table-wrap"><table v-task-table-layout><thead><tr><th>{{ t('履约订单', 'Fulfillment order') }}</th><th>{{ t('关联商品 / SKU', 'Linked products / SKU') }}</th><th>{{ t('客户 / 店铺', 'Customer / store') }}</th><th>{{ t('业务员 / 部门', 'Salesperson / department') }}</th><th >{{ completed ? t('发货仓库 / 采购完成时间', 'Warehouse / purchase completion') : t('发货仓库 / 客户付款时间', 'Warehouse / customer payment time') }}</th></tr></thead><tbody :inert="loading || !!error"><tr v-for="row in details[group.id]!.items" :key="row.orderId || row.orderNumber"><td class="fulfillment-cell"><StockCopy :value="row.orderNumber" /><OrderTypeLabel :code="row.orderTypeCode" :name="row.orderTypeName" /><OrderExceptionLabel :exception="row.exception" /><small v-if="row.shopifyOrderNumber"><StockCopy :value="row.shopifyOrderNumber" /></small></td><td><CollapsibleProductLines :items="physicalProductsFirst(row.lines)" :label="row.orderNumber" v-slot="{ item: line }"><div class="linked-product"><OrderProductImage :src="line.imageUrl" :name="skuPickingName(line)" /><div><p v-picking-name-tooltip="skuPickingName(line)">{{ skuPickingName(line) || '—' }}</p><StockCopy :value="line.sku" /><small v-if="!group.purchase">{{ t('待采购数量', 'Quantity to purchase') }} {{ number(line.quantity) }}</small><small v-else>{{ t('采购', 'Purchased') }} {{ number(line.quantity) }} · {{ t('已发', 'Shipped') }} {{ number(line.shippedQuantity) }} · {{ t('未发', 'Unshipped') }} {{ number(line.quantity == null || line.shippedQuantity == null ? null : Number((line.quantity-line.shippedQuantity).toFixed(8))) }}</small></div></div></CollapsibleProductLines></td><td>{{ row.customerName || '—' }}<small>{{ row.storeName }}</small></td><td>{{ row.ownerName || '—' }}<small>{{ row.departmentName }}</small></td><td>{{ warehouseName(row.warehouse) }}<small>{{ date(completed ? row.completedAt ?? null : row.paidAt ?? null) }}</small></td></tr></tbody></table></div></template>
+          <p v-if="detailBusy[group.id] && !details[group.id]" class="group-message">{{ t('正在加载履约明细…', 'Loading fulfillment details…') }}</p>
+          <div v-if="detailErrors[group.id]" class="group-error" role="alert">{{ detailErrors[group.id] }} <button class="workbench-button" @click="loadDetails(group.id,details[group.id]?.page??1)">{{ t('重试', 'Retry') }}</button></div>
+          <template v-if="details[group.id]"><div v-if="details[group.id]!.total > 20" class="detail-pagination"><span>{{ t('履约明细', 'Fulfillment details') }} {{ details[group.id]!.page }} / {{ Math.ceil(details[group.id]!.total / 20) }}</span><button class="workbench-button" :disabled="details[group.id]!.page <= 1" @click="loadDetails(group.id, details[group.id]!.page-1)">{{ t('上一页', 'Previous') }}</button><button class="workbench-button" :disabled="details[group.id]!.page * 20 >= details[group.id]!.total" @click="loadDetails(group.id, details[group.id]!.page+1)">{{ t('下一页', 'Next') }}</button></div><div class="group-table-wrap"><table v-task-table-layout><thead><tr><th>{{ t('履约订单', 'Fulfillment order') }}</th><th>{{ t('关联商品 / SKU', 'Linked products / SKU') }}</th><th>{{ t('客户 / 店铺', 'Customer / store') }}</th><th>{{ t('业务员 / 部门', 'Salesperson / department') }}</th><th >{{ completed ? t('发货仓库 / 采购完成时间', 'Warehouse / purchase completion') : t('发货仓库 / 客户付款时间', 'Warehouse / customer payment time') }}</th></tr></thead><tbody :inert="loading || !!error || detailBusy[group.id] || !!detailErrors[group.id]"><tr v-for="row in details[group.id]!.items" :key="row.orderId || row.orderNumber"><td class="fulfillment-cell"><StockCopy :value="row.orderNumber" /><OrderTypeLabel :code="row.orderTypeCode" :name="row.orderTypeName" /><OrderExceptionLabel :exception="row.exception" /><small v-if="row.shopifyOrderNumber"><StockCopy :value="row.shopifyOrderNumber" /></small></td><td><CollapsibleProductLines :items="physicalProductsFirst(row.lines)" :label="row.orderNumber" v-slot="{ item: line }"><div class="linked-product"><OrderProductImage :src="line.imageUrl" :name="skuPickingName(line)" /><div><p v-picking-name-tooltip="skuPickingName(line)">{{ skuPickingName(line) || '—' }}</p><StockCopy :value="line.sku" /><small v-if="!group.purchase">{{ t('待采购数量', 'Quantity to purchase') }} {{ number(line.quantity) }}</small><small v-else>{{ t('采购', 'Purchased') }} {{ number(line.quantity) }} · {{ t('已发', 'Shipped') }} {{ number(line.shippedQuantity) }} · {{ t('未发', 'Unshipped') }} {{ number(line.quantity == null || line.shippedQuantity == null ? null : Number((line.quantity-line.shippedQuantity).toFixed(8))) }}</small></div></div></CollapsibleProductLines></td><td>{{ row.customerName || '—' }}<small>{{ row.storeName }}</small></td><td>{{ row.ownerName || '—' }}<small>{{ row.departmentName }}</small></td><td>{{ warehouseName(row.warehouse) }}<small>{{ date(completed ? row.completedAt ?? null : row.paidAt ?? null) }}</small></td></tr></tbody></table></div></template>
         </div>
       </article>
       <p v-if="!result?.items.length" class="group-message" role="status">{{ loading ? t('正在查询…', 'Loading…') : error ? t('请刷新重试', 'Refresh to retry') : unavailable ? '' : t('暂无符合条件的采购待办', 'No matching purchase tasks') }}</p>

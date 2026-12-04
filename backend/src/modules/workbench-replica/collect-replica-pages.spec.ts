@@ -13,3 +13,9 @@ describe('replica export page collection', () => {
       replica: drift === 'missing' ? undefined : { ...proof, datasetId: drift === 'dataset' && page === 2 ? 'other' : proof.datasetId, revision: drift === 'revision' && page === 2 ? 'company:8' : proof.revision } }))).rejects.toThrow()
   })
 })
+
+it('collects 2000-row local pages without truncation', async () => {
+ const items = Array.from({length: 2001}, (_, i) => ({id: String(i)}))
+ const result = await collectReplicaPages(async page => ({items: items.slice((page-1)*2000,page*2000),total:items.length,page,pageSize:2000,replica:proof}))
+ expect(result.items).toEqual(items)
+})

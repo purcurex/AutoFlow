@@ -21,3 +21,9 @@ export function sampleOrderSql(raw = 'raw'): string {
 export function zeroAmountSampleOrderSql(raw = 'raw'): string {
   return `(${sampleOrderSql(raw)} AND coalesce(trim(${raw}->>'hzkj_total_amount') ~ '^-?0+([.]0+)?$',false))`
 }
+
+/** Both native types share hzkj_orders and all fulfillment workbench queues. */
+export const fulfillmentOrderTypeCodes = ['hzkj_orders_BT','hzkj_orders_BT_Sample'] as const
+export function isFulfillmentOrderType(code: unknown): boolean {
+  return typeof code === 'string' && (fulfillmentOrderTypeCodes as readonly string[]).includes(code)
+}

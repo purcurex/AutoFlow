@@ -1,3 +1,5 @@
+import { analyticsQuery } from '@/utils/analytics-cache'
+import { localQueryRetryDelay } from './fop-access'
 import { getFopOrders, type FopOrderQueue } from './fop-orders'
 import { getWorkbenchAccess } from './workbench-access'
 import type { DashboardQueue, DashboardQueueState, FopDashboardData } from './fop-dashboard'
@@ -13,10 +15,13 @@ export function isWorkbenchScopeError(cause: unknown): boolean {
   const raw = cause as { code?: string; statusCode?: number; status?: number; response?: {status?:number;data?:{code?:string}} }
   const error = {code:raw?.code??raw?.response?.data?.code,statusCode:raw?.statusCode??raw?.status??raw?.response?.status}
   return cause instanceof StaleSessionError || error?.statusCode === 401 || error?.statusCode === 403
-    || ['fop_binding_required', 'fop_binding_changed', 'fop_permission_denied', 'business_access_disabled', 'business_scope_required', 'local_organization_scope_required', 'chart_access_denied', 'chart_scope_changed'].includes(error?.code ?? '')
+    || ['fop_binding_required', 'fop_binding_changed', 'fop_permission_denied', 'business_access_disabled', 'business_scope_required', 'local_organization_scope_required', 'chart_access_denied', 'chart_scope_changed', 'timestamp_ownership_projection_pending'].includes(error?.code ?? '')
 }
 export type DashboardPending = Pick<FopDashboardData, 'queues' | 'queueStates' | 'queueBreakdown' | 'integratedQueues' | 'tasks'>
-export async function getWorkbenchDashboardCounts(): Promise<DashboardPending> {
+export function getWorkbenchDashboardCounts(): Promise<DashboardPending> {
+  return analyticsQuery('/workbench/dashboard-counts',{},loadWorkbenchDashboardCounts,{force:true})
+}
+async function loadWorkbenchDashboardCounts(): Promise<DashboardPending> {
   const session = captureSession()
   const access = await getWorkbenchAccess()
   assertCurrentSession(session)
@@ -37,7 +42,7 @@ export async function getWorkbenchDashboardCounts(): Promise<DashboardPending> {
         } catch (cause) {
           const error = cause as { code?: string; statusCode?: number }
           // A revoked scope must discard the entire snapshot, not combine old authorized totals.
-          if (isWorkbenchScopeError(cause)) throw cause
+          if (isWorkbenchScopeError(cause) || localQueryRetryDelay(cause)) throw cause
           state = error.code === 'fop_feature_not_configured' ? 'not_configured' : 'unavailable'
         }
       }

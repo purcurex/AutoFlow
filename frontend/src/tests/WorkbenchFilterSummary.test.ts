@@ -7,7 +7,7 @@ import { clearWorkbenchAccess, useWorkbenchAccess } from '@/composables/useWorkb
 afterEach(clearWorkbenchAccess)
 
 it.each([
-  ['procurement', 'full_payment', '全款备货'],
+  ['procurement_shipping', 'full_payment', '全款备货'],
   ['procurement_shipping', 'deposit', '押金备货'],
   ['completed', 'direct', '直接采购'],
 ])('summarizes the applied %s source and follows route changes', async (queue, source, label) => {
@@ -27,6 +27,7 @@ it.each([
   ['procurement', 'procurement_shipping', 'fulfillment', 'purchase', true],
   ['sales', 'review', 'fulfillment', 'fulfillment', false],
   ['procurement', 'stock_procurement', 'fulfillment', 'fulfillment', false],
+  ['procurement', 'procurement', 'fulfillment', 'fulfillment', false],
 ] as const)('limits source summary to the effective fulfillment view (%s/%s/%s/default %s)', async (role, queue, view, defaultProcurementView, visible) => {
   useWorkbenchAccess().access.value = { roles: ['sales', 'procurement'], isAdmin: false, defaultProcurementView }
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/workbench/:role', component: { template: '<div />' } }] })
@@ -45,14 +46,16 @@ it('summarizes existing completed and unpaid ranges as customer payment time', a
   expect(wrapper.text()).toContain('客户付款时间：近一月')
   await wrapper.setProps({ queue: 'unpaid' }); await router.push('/workbench/sales?queue=unpaid&timeRange=3m'); await flushPromises()
   expect(wrapper.text()).toContain('C端付款时间：近三月')
+  await router.push('/workbench/sales?queue=unpaid'); await flushPromises()
+  expect(wrapper.text()).toContain('C端付款时间：全部')
   wrapper.unmount()
 })
 it('summarizes applied query values without loading or data-source text and retains its element on navigation', async () => {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { template: '<div />' } }] })
-  await router.push('/?departmentId=d1&warehouseCode=HZ&taskStatus=dispatch_tracking&search=YT')
+  await router.push('/?departmentId=d1&warehouseCode=HZ&taskStatus=unfulfilled&search=YT')
   const w = mount(WorkbenchFilterSummary, { props: { queue: 'dispatch', labels: { d1: '业务一部' } }, global: { plugins: [router, createI18n({ legacy: false, locale: 'zh-CN', messages: {} })] } })
   const original = w.element
-  expect(w.text()).toContain('业务一部'); expect(w.text()).toContain('HangZhou'); expect(w.text()).toContain('已取号未同步'); expect(w.text()).toContain('YT')
+  expect(w.text()).toContain('业务一部'); expect(w.text()).toContain('HangZhou'); expect(w.text()).toContain('待履约'); expect(w.text()).toContain('YT')
   expect(w.text()).not.toMatch(/MOCK|演示|业务范围|加载/)
   await router.push('/?warehouseCode=SZ'); await flushPromises()
   expect(w.element).toBe(original); expect(w.text()).toContain('营销中心'); expect(w.text()).toContain('ShenZhen'); expect(w.text()).not.toContain('YT')

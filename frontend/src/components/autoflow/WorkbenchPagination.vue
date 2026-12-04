@@ -3,7 +3,7 @@ import { inject } from 'vue'
 import { workbenchListScrollKey } from '@/composables/useWorkbenchListScroll'
 import { useI18n } from 'vue-i18n'
 import { ChevronLeft, ChevronRight, ArrowUpToLine, ArrowDownToLine } from 'lucide-vue-next'
-defineProps<{ page: number; pageSize: number; pages: number; disabled?: boolean; pageSizeLabel?: string }>()
+defineProps<{ page: number; pageSize: number; pages: number; disabled?: boolean; pageSizeLabel?: string; pageSizes?: number[] }>()
 defineEmits<{ page: [value: number]; pageSize: [value: number] }>()
 const { locale } = useI18n()
 const listScroll = inject(workbenchListScrollKey, undefined)
@@ -12,7 +12,7 @@ const text = (cn: string, en: string) => String(locale.value).startsWith('zh') ?
 
 <template>
   <nav class="workbench-pagination" :aria-label="text('列表分页', 'List pagination')">
-    <label>{{ pageSizeLabel || text('每页', 'Per page') }}<select class="workbench-filter-select" :value="pageSize" :disabled="disabled" :aria-label="text('每页条数', 'Page size')" @change="$emit('pageSize', Number(($event.target as HTMLSelectElement).value))"><option v-for="size in [20, 50, 100, 200, 500, 1000]" :key="size" :value="size">{{ size }}</option></select></label>
+    <label>{{ pageSizeLabel || text('每页', 'Per page') }}<select class="workbench-filter-select" :value="pageSize" :disabled="disabled" :aria-label="text('每页条数', 'Page size')" @change="$emit('pageSize', Number(($event.target as HTMLSelectElement).value))"><option v-for="size in (pageSizes ?? [20, 50, 100, 200, 500, 1000, 2000])" :key="size" :value="size">{{ size }}</option></select></label>
     <button type="button" class="workbench-button" :disabled="disabled || page <= 1" :aria-label="text('上一页', 'Previous page')" @click="$emit('page', page - 1)"><ChevronLeft :size="14" /><span>{{ text('上一页', 'Previous') }}</span></button>
     <span class="page-number" aria-live="polite">{{ page }} / {{ Math.max(1, pages) }}</span>
     <button type="button" class="workbench-button" :disabled="disabled || page >= Math.max(1, pages)" :aria-label="text('下一页', 'Next page')" @click="$emit('page', page + 1)"><span>{{ text('下一页', 'Next') }}</span><ChevronRight :size="14" /></button>

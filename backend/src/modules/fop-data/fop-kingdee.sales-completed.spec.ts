@@ -84,3 +84,7 @@ it('uses receipt date even when audit and source times disagree, and never fills
  expect(result.map(r=>r.id)).toEqual(['1002'])
  expect(result[0].consumerPaidAt).toBe(recent)
 })
+it('includes sample orders in the same authorized sales archive',async()=>{
+ const result=await setup({},[row('1001',{hzkj_billtype:{number:'hzkj_orders_BT_Sample'}})]).read()
+ expect(result.items.map(o=>o.id)).toEqual(['1001'])
+})

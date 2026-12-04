@@ -42,11 +42,11 @@ export async function getWorkbenchCount(queue: FopOrderQueue, load: () => Promis
   const session = captureSession(), epoch = generation, revision = revisions.get(queue)
   const request = Promise.resolve().then(load).then(total => {
     assertCurrentSession(session)
-    if (epoch !== generation) throw new Error('Workbench counts changed; reload')
+    if (epoch !== generation) throw Object.assign(new Error('Workbench counts changed; reload'),{statusCode:409,code:'local_data_changed'})
     const value = valid(total)
     if (revisions.get(queue) !== revision) {
       const latest = totals.get(queue)
-      if (!latest) throw new Error('Workbench count superseded; reload')
+      if (!latest) throw Object.assign(new Error('Workbench count superseded; reload'),{statusCode:409,code:'local_data_changed'})
       return latest.total
     }
     totals.set(queue, { total: value, at: Date.now() })

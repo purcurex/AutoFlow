@@ -42,5 +42,9 @@ export function combineDashboardStatements(statements: { key: string; sql: strin
 export function withDepartmentSummary(detail: any, summary: any, customerOwners: boolean) {
   return { ...detail, rows: [...(detail.rows ?? []).filter((r: any) => !['department', 'person_department'].includes(r.dimension)),
     ...(summary.rows ?? []).filter((r: any) => r.dimension === 'department').map((r: any) => ({ ...r, dimension: customerOwners ? 'person_department' : 'department' }))],
+    ...(detail.axisReference&&summary.axisReference?{axisReference:{periods:detail.axisReference.periods,bounds:[
+      ...detail.axisReference.bounds.filter((b:any)=>!['department','person_department'].includes(b.dimension)),
+      ...summary.axisReference.bounds.filter((b:any)=>b.dimension==='department').map((b:any)=>({...b,dimension:customerOwners?'person_department':'department'})),
+    ]}}:{}),
     departmentSummary: summary }
 }

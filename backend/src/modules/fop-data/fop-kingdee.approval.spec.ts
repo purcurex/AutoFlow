@@ -81,3 +81,9 @@ describe('allocation receipts and source readback', () => {
     expect(await adapter.approve(identity, { ...t, operation: 'audit', idempotencyKey: 'b'.repeat(64), requestId: 'request', actorAccountId: 'account', currentScope: scope })).toMatchObject({ status: 'failed', message: '地址校验未通过' })
   })
 })
+it('supports sample-order review with the same realtime scope and audit gates',async()=>{
+ const {adapter}=setup({hzkj_billtype:{number:'hzkj_orders_BT_Sample'}})
+ expect((await adapter.context(identity,scope,'review','1001')).targets[0].eligible).toBe(true)
+ await expect(setup({hzkj_billtype:{number:'stock'}}).adapter.context(identity,scope,'review','1001')).rejects.toThrow()
+ expect((await setup({hzkj_billtype:{number:'hzkj_orders_BT_Sample'},hzkj_receipt_status:'0'}).adapter.context(identity,scope,'review','1001')).targets[0].eligible).toBe(false)
+})

@@ -4,6 +4,7 @@ import type { WorkbenchReplicaSnapshot } from '@/api/workbench-replica'
 interface ReplicaList {
   replica: ComputedRef<WorkbenchReplicaSnapshot | undefined>
   disabled: ComputedRef<boolean>
+  retryAfterMs?: ComputedRef<number | undefined>
   reload: () => void
 }
 export const workbenchReplicaContext: InjectionKey<{ register: (list: ReplicaList) => () => void }> = Symbol('workbench-replica')
@@ -18,6 +19,7 @@ export function provideWorkbenchReplica() {
   return {
     replica: computed(() => current.value?.replica.value),
     disabled: computed(() => current.value?.disabled.value ?? false),
+    retryAfterMs: computed(() => current.value?.retryAfterMs?.value),
     navigationReady: computed(() => !!current.value && !current.value.disabled.value),
     reload: () => current.value?.reload(),
   }

@@ -81,7 +81,7 @@ export async function readOrderProgress(db:Pick<DataSource,'query'>,batch:Row,em
 
 /** Conclusions use current source facts, never the presence of a graph node alone. */
 export function progressConclusions(root:Row,task:string|undefined,allocations:Row[]){
- const fulfillment=root.order_status==='5'?'部分履约':root.order_status==='4'?'已履约':root.order_status==='6'?'取消履约':({dispatch_missing:'待建发运单',dispatch_pending:'已建单未取号',dispatch_tracking:'已取号待履约'} as Row)[task??'']??(['A','B'].includes(root.status)?'待审核':'待确认')
+ const fulfillment=root.order_status==='5'?'部分履约':root.order_status==='4'?'已履约':root.order_status==='6'?'履约取消':'待履约'
  let allocation='待确认'
  if(allocations.length && allocations.every(d=>(d.association?.state??'verified')==='verified' && ['A','B','C'].includes(d.rawBillStatus) && ['pending','available','completed'].includes(d.rawAllocationStatus))){
   if(allocations.every(d=>d.rawAllocationStatus==='completed' && d.rawBillStatus==='C'))allocation='已齐套已审核'

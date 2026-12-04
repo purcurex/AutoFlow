@@ -1,3 +1,4 @@
+import { isFulfillmentOrderType } from './order-document-type'
 import { createHash } from 'crypto'
 import { normalizeTimestampProjectionRaw } from '../workbench-replica/timestamp-projection-normalizer'
 import { FopPermissionDeniedError, type FopIdentity } from './fop-data.types'
@@ -77,7 +78,7 @@ export class KingdeeNativeApprovalAdapter {
     if (!this.organizations.includes(company) || !page.organizationIds?.includes(company) || !grant.grants?.orders?.includes(company)
       || scope.employeeFilter.employeeIds !== null && !scope.employeeFilter.employeeIds.includes(owner)
       || scope.business.role === 'salesperson' && owner !== scope.business.employeeId
-      || order.hzkj_billtype?.number !== 'hzkj_orders_BT') throw new FopPermissionDeniedError('Order outside current company or employee scope')
+      || !isFulfillmentOrderType(order.hzkj_billtype?.number)) throw new FopPermissionDeniedError('Order outside current company or employee scope')
     const number = str(order.billno), active = order.hzkj_use_status === '1'
     let target: ApprovalTarget
     let allocationDocument: FopRealtimeApprovalContext['order']['allocationDocument'] = null

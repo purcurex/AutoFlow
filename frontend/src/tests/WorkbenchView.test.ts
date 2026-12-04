@@ -121,6 +121,7 @@ describe('role workbench content', () => {
     expect(wrapper.find('.workbench-queues').text()).toContain('异常订单清单')
     await wrapper.findAll('.workbench-queues a').find(a => a.text() === '待支付清单')!.trigger('click'); await flushPromises()
     expect(router.currentRoute.value.query.queue).toBe('unpaid')
+    expect(router.currentRoute.value.query.timeRange).toBe('all')
     expect(wrapper.find('h2').text()).toContain('待支付清单')
     expect(wrapper.findAll('tbody tr')).toHaveLength(2)
     expect(wrapper.find('thead').text()).not.toContain('支付状态')
@@ -154,7 +155,7 @@ describe('role workbench content', () => {
     await flushPromises()
     expect(router.currentRoute.value.query).toMatchObject({ queue: 'procurement', view: 'fulfillment', departmentId: 'd1', ownerId: 'employee-1' })
     expect(router.currentRoute.value.query.procurementSource).toBeUndefined()
-    expect(wrapper.get<HTMLSelectElement>('select[aria-label="采购来源"]').element.value).toBe('')
+    expect(wrapper.find('select[aria-label="采购来源"]').exists()).toBe(false)
     wrapper.unmount()
   })
 

@@ -17,7 +17,7 @@ export async function collectReplicaPages<T extends { id?: unknown; orderId?: un
       || typeof replica.revision !== 'string' || !replica.revision.trim()) throw changed()
     if (!proof) proof = { readMode: 'local', datasetId: replica.datasetId, revision: replica.revision }
     if (!sameReplicaExportProof(proof, replica) || !Number.isSafeInteger(result.total) || result.total < 0
-      || !Number.isSafeInteger(result.pageSize) || result.pageSize < 1 || result.pageSize > 1000 || result.page !== page || !Array.isArray(result.items)) throw changed()
+      || !Number.isSafeInteger(result.pageSize) || result.pageSize < 1 || result.pageSize > 2000 || result.page !== page || !Array.isArray(result.items)) throw changed()
     if (total === undefined) { total = result.total; pageSize = result.pageSize }
     if (result.total !== total || result.pageSize !== pageSize || result.items.length !== Math.min(pageSize!, Math.max(0, total - (page - 1) * pageSize!))) throw changed()
     if (total > 100_000) throw new ServiceUnavailableException({ code: 'workbench_replica_export_too_large', message: 'Export exceeds the bounded local result limit' })

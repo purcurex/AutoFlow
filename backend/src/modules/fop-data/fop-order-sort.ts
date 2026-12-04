@@ -49,7 +49,7 @@ export function fulfillmentSortField<T extends string>(query: { sortBy?: T; comp
 
 function statusRank(order: FopOrder, field: Exclude<FulfillmentSortBy, 'completedAt' | 'paidAt' | 'consumerPaidAt' | 'reviewedAt'>): number {
   if (field === 'dispatchDocumentStatus') {
-    const ranks: Record<string, number> = { dispatch_missing: 0, dispatch_draft: 1, dispatch_submitted: 2, dispatch_approved: 3, dispatch_pending: 1, dispatch_tracking: 2, dispatch_updating: 3, dispatch_cancelled: 4, dispatch_synced: 5 }
+    const ranks: Record<string, number> = { unfulfilled: 0, partial_fulfilled: 1, fulfilled: 2, fulfillment_cancelled: 3 }
     return ranks[getTaskStatus(order, 'dispatch')] ?? Infinity
   }
   const progress = order.fulfillmentProgress

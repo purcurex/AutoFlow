@@ -7,11 +7,11 @@ describe('native source shipment stage filters',()=>{
   ['processing','unfulfilled',false,'dispatch_pending',true,false],
   ['processing','partial',true,'dispatch_tracking',true,false],
   ['fulfillment_cancelled','unfulfilled',true,'dispatch_cancelled',false,false],
-  ['partial_fulfilled','fulfilled',true,'dispatch_synced',false,true],
+  ['partial_fulfilled','fulfilled',true,'dispatch_synced',true,false],
   ['fulfilled','fulfilled',true,'dispatch_synced',false,true],
-  ['fulfilled','unfulfilled',false,'dispatch_pending',true,false],
-  ['processing','fulfilled',true,'dispatch_synced',false,true],
-  ['fulfilled',undefined,true,'unknown',false,false],
+  ['fulfilled','unfulfilled',false,'dispatch_pending',false,true],
+  ['processing','fulfilled',true,'dispatch_synced',true,false],
+  ['fulfilled',undefined,true,'unknown',false,true],
  ] as const)('classifies %s with independent source shipment %s', (state,sourceShipment,tracked,expected,pending,completed)=>{
   const row={reviewStatus:'approved',businessStatus:{order:state,sourceShipment},logisticsInfo:[{packageTrackingNumber:tracked?'TRACK':null}],dispatchDocuments:[{number:"FY1",association:{state:'verified'},trackingNumbers:tracked?[{type:'full',number:'TRACK'}]:[]}]} as unknown as FopOrder
   expect(orderDispatchTaskStatus(row)).toBe(expected)
@@ -26,8 +26,8 @@ it('shows sync failure alongside its normal dispatch phase, then removes it afte
  expect(matchesFopQueue(row,'exceptions')).toBe(true)
  expect(matchesFopQueue(row,'dispatch')).toBe(true)
  row.businessStatus!.order='fulfilled'
- expect(matchesFopQueue(row,'dispatch')).toBe(true)
- expect(matchesFopQueue(row,'dispatch',undefined,true)).toBe(false)
+ expect(matchesFopQueue(row,'dispatch')).toBe(false)
+ expect(matchesFopQueue(row,'dispatch',undefined,true)).toBe(true)
  row.businessStatus!.sourceShipment='fulfilled'
  expect(matchesFopQueue(row,'dispatch',undefined,true)).toBe(true)
  row.dispatchDocuments![0].deliveryStatus='FULFILLED'
@@ -38,11 +38,11 @@ it('shows sync failure alongside its normal dispatch phase, then removes it afte
 
 it.each(['fulfilled','partial_fulfilled'])('keeps native %s visible with a missing-tracking exception and recovers on writeback', state=>{
  const row={reviewStatus:'approved',businessStatus:{order:state,sourceShipment:'fulfilled'},exception:null,logisticsInfo:[{packageTrackingNumber:'  ',shopifyTracking:{type:'full',number:'STALE'}}],dispatchDocuments:[{number:"FY1",deliveryStatus:'FULFILLED',trackingNumbers:[{type:'full',number:'OLD'}]}]} as unknown as FopOrder
- expect(matchesFopQueue(row,'dispatch',undefined,true)).toBe(true)
+ expect(matchesFopQueue(row,'dispatch',undefined,true)).toBe(state==='fulfilled')
  expect(matchesFopQueue(row,'exceptions')).toBe(true)
- expect(matchesFopQueue(row,'dispatch')).toBe(false)
+ expect(matchesFopQueue(row,'dispatch')).toBe(state==='partial_fulfilled')
  row.logisticsInfo![0].packageTrackingNumber='CURRENT'
- expect(matchesFopQueue(row,'dispatch',undefined,true)).toBe(true)
+ expect(matchesFopQueue(row,'dispatch',undefined,true)).toBe(state==='fulfilled')
  expect(matchesFopQueue(row,'exceptions')).toBe(false)
 })
 

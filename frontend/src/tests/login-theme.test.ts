@@ -19,21 +19,29 @@ beforeEach(() => {
 afterEach(() => vi.clearAllMocks())
 
 describe('login theme continuity', () => {
-  it.each([false, true])('keeps the selected theme through login, refresh and logout (dark=%s)', async dark => {
+  it.each([
+    { dark: false, query: '', expected: '/dashboard' },
+    { dark: true, query: '', expected: '/dashboard' },
+    { dark: false, query: '?redirect=%2F', expected: '/dashboard' },
+    { dark: false, query: '?redirect=%2Fsettings', expected: '/settings' },
+    { dark: false, query: '?redirect=%2F%2Fexample.com', expected: '/dashboard' },
+  ])('logs in directly to $expected with theme preserved (dark=$dark, query=$query)', async ({dark, query, expected}) => {
     const theme = useTheme()
     theme.setTheme(dark)
     const router = createRouter({ history: createMemoryHistory(), routes: [
       { path: '/login', component: LoginView },
       { path: '/', component: { template: '<div>Workspace</div>' } },
+      { path: '/dashboard', component: { template: '<div>Dashboard</div>' } },
+      { path: '/settings', component: { template: '<div>Settings</div>' } },
       { path: '/register', component: { template: '<div />' } },
     ] })
-    await router.push('/login')
+    await router.push('/login' + query)
     const wrapper = mount(LoginView, { global: { plugins: [router, i18n] } })
     await wrapper.get('input[type="email"]').setValue('theme@example.com')
     await wrapper.get('input[type="password"]').setValue('test-password')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
-    expect(router.currentRoute.value.path).toBe('/')
+    expect(router.currentRoute.value.path).toBe(expected)
     expect(document.documentElement.classList.contains('dark')).toBe(dark)
     expect(localStorage.getItem('autoflow-theme')).toBe(dark ? 'dark' : 'light')
     await useUserStore().logout()

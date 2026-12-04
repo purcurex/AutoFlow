@@ -89,6 +89,7 @@ function measure(table: HTMLTableElement, state: State) {
   if (getComputedStyle(table).display !== 'table' || !table.tHead || getComputedStyle(table.tHead).display !== 'table-header-group') {
     table.style.removeProperty('width')
     table.style.removeProperty('zoom')
+    table.style.removeProperty('--task-table-scale')
     delete table.dataset.taskLayout
     state.signature = undefined
     return
@@ -141,6 +142,7 @@ function measure(table: HTMLTableElement, state: State) {
     table.dataset.taskLayout = layout.compact ? 'compact' : 'wide'
     table.style.width = `${layout.width}px`
     table.style.setProperty('zoom', String(layout.scale))
+    table.style.setProperty('--task-table-scale', String(layout.scale))
 
   } finally { clone.remove() }
 }

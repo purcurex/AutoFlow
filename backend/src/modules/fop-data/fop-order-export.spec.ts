@@ -3,6 +3,7 @@ jest.mock('../workbench-export/single-sheet',()=>({...jest.requireActual('../wor
 import * as ExcelJS from 'exceljs'
 import { logisticsInfoText } from './logistics-info'
 import { buildFulfillmentWorkbook } from './fop-order-export'
+import { orderBusinessStatus } from './order-business-status'
 import type { FopOrder } from './fop-data.types'
 
 const order: FopOrder = {
@@ -22,6 +23,16 @@ const headers = (sheet: ExcelJS.Worksheet) => sheet.getRow(1).values as string[]
 const value = (sheet: ExcelJS.Worksheet, row: number, header: string) => sheet.getRow(row).getCell(headers(sheet).indexOf(header))
 
 describe('fulfillment Excel export', () => {
+  it.each([false, true])('exports the four header fulfillment states with completed=%s', async completed => {
+    const rows = ['2', '5', '4', '6'].map((state, i) => ({ ...order, id: String(i),
+      businessStatus: orderBusinessStatus({ hzkj_orderstatus: state, hzkj_fulfillment_status: '' }),
+      dispatchTaskStatus: 'unknown' as const,
+    }))
+    const workbook = new ExcelJS.Workbook()
+    await workbook.xlsx.load(await buildFulfillmentWorkbook(rows, { queue: 'dispatch', completed, mode: 'filtered' }, 'mock') as unknown as ExcelJS.Buffer)
+    const sheet = workbook.getWorksheet('订单清单')!
+    expect([2, 3, 4, 5].map(row => value(sheet, row, '履约状态').value)).toEqual(['待履约', '部分履约', '已履约', '履约取消'])
+  })
   it('places sales logistics and warehouse after Customer and exports approved tracking', async () => {
     const workbook=new ExcelJS.Workbook()
     await workbook.xlsx.load(await buildFulfillmentWorkbook([{...order,reviewStatus:'approved',customLogisticsChannelName:'Standard Shipping',logisticsChannels:[{name:'标准专线',code:'STD'}],logisticsInfo:[{carrierName:null,channelName:'标准专线',shopifyTracking:{type:'full',number:'TRACK-NEW'}}]}, {...order,id:'empty',reviewStatus:'approved'}],{queue:'review',completed:true,mode:'filtered'},'mock') as unknown as ExcelJS.Buffer)

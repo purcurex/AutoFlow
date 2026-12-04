@@ -1,3 +1,4 @@
+import { analyticsAxisSql } from './analytics-axis-reference'
 import type { DashboardAnalyticsOptions } from './dashboard-analytics-query'
 
 /** UserField IDs resolve through current verified account bindings; names never authorize. */
@@ -6,6 +7,7 @@ export function customerRegistrationQuery(o: DashboardAnalyticsOptions) {
   dimensions.push("('day',to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'),to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'))", "('month',to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM'),to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM'))")
   if (!o.summaryOnly) dimensions.push("('person',coalesce(employee_id,'unknown'),coalesce(owner_name,'未绑定业务员'))")
   if(o.trend){const format=o.trend.grain==='day'?'YYYY-MM-DD':'YYYY-MM';dimensions.splice(0,dimensions.length,`('${o.trend.grain}',to_char(created_at AT TIME ZONE 'Asia/Shanghai','${format}'),to_char(created_at AT TIME ZONE 'Asia/Shanghai','${format}'))`)}
+  const axis=o.axisPeriods?.length&&!o.trend?analyticsAxisSql({param:7,dimensions,registration:true}):undefined
   const sql = `WITH member_input AS (
     SELECT * FROM jsonb_to_recordset($6::jsonb) AS m("employeeId" text,"fopUserId" text,"departmentId" text,"name" text,"englishName" text,"departmentName" text)
   ), members AS (
@@ -24,7 +26,8 @@ export function customerRegistrationQuery(o: DashboardAnalyticsOptions) {
       NULL::text currency,NULL::text amount,NULL::text quantity
     FROM filtered CROSS JOIN LATERAL (VALUES ${dimensions.join(',')}) d(dimension,id,label)
     GROUP BY d.dimension,d.id,d.label
-  ) SELECT jsonb_build_object(
+  )${axis?.ctes??''} SELECT jsonb_build_object(
+    ${axis?.json??''}
     'rows',coalesce((SELECT jsonb_agg(to_jsonb(g) ORDER BY dimension,id) FROM grouped g),'[]'::jsonb),
     'registrationCount',(SELECT count(*)::int FROM filtered),'orderCount',(SELECT count(*)::int FROM filtered),
     'missingCreatedAtCount',(SELECT count(*)::int FROM source WHERE created_at IS NULL),
@@ -32,5 +35,5 @@ export function customerRegistrationQuery(o: DashboardAnalyticsOptions) {
     'missingPaidAtCount',0,'missingAmountCount',0,'missingCurrencyCount',0,
     'currencies','[]'::jsonb,'warehouses','[]'::jsonb,'amountsByCurrency','[]'::jsonb
   ) analytics`
-  return { sql, params: [o.batchId,o.companyId,o.employeeIds,o.start,o.end,JSON.stringify(o.members),...o.trend?[o.trend.id]:[]] }
+  return { sql, params: [o.batchId,o.companyId,o.employeeIds,o.start,o.end,JSON.stringify(o.members),...o.trend?[o.trend.id]:[],...axis?[JSON.stringify(o.axisPeriods)]:[]] }
 }

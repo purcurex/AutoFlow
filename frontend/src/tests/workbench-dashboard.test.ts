@@ -1,3 +1,6 @@
+import { analyticsIsStale,clearAnalyticsCache } from '@/utils/analytics-cache'
+import { getAnalyticsCacheScope } from '@/api/analytics-cache-scope'
+vi.mock('@/api/analytics-cache-scope',()=>({getAnalyticsCacheScope:vi.fn().mockResolvedValue({cacheable:false})}))
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { getWorkbenchDashboardCounts } from '@/api/workbench-dashboard'
 import { getFopOrders } from '@/api/fop-orders'
@@ -7,7 +10,7 @@ import { captureSession } from '@/utils/session'
 vi.mock('@/api/fop-orders', () => ({ getFopOrders: vi.fn() }))
 vi.mock('@/api/workbench-access', () => ({ getWorkbenchAccess: vi.fn() }))
 beforeEach(() => {
-  clearWorkbenchCounts(); vi.clearAllMocks()
+  clearWorkbenchCounts();clearAnalyticsCache(); vi.clearAllMocks();vi.mocked(getAnalyticsCacheScope).mockResolvedValue({cacheable:false})
   vi.mocked(getWorkbenchAccess).mockResolvedValue({ roles: ['sales', 'dispatch', 'procurement', 'allocation', 'warehouse'], isAdmin: false })
   vi.mocked(getFopOrders).mockImplementation(async query => ({ total: query.queue === 'review' ? 0 : 7, items: [{}] }) as never)
 })
@@ -59,4 +62,14 @@ describe('dashboard list counts', () => {
     expect(result.queueStates).toMatchObject({ review: 'ready', dispatch: 'unavailable', procurement: 'not_configured', allocation: 'not_configured', shipping: 'not_configured' })
     expect(result.tasks).toEqual([expect.objectContaining({ kind: 'review', count: 84 })])
   })
+})
+it('retains authorized dashboard counts across temporary local failures but not a changed permission scope',async()=>{
+ vi.mocked(getAnalyticsCacheScope).mockResolvedValue({cacheable:true,version:'data1',authorizationVersion:'auth1'})
+ const first=await getWorkbenchDashboardCounts()
+ vi.mocked(getAnalyticsCacheScope).mockResolvedValue({cacheable:true,version:'data2',authorizationVersion:'auth1'})
+ vi.mocked(getFopOrders).mockRejectedValue({statusCode:503})
+ const fallback=await getWorkbenchDashboardCounts()
+ expect(fallback.queues).toEqual(first.queues);expect(analyticsIsStale(fallback)).toBe(true)
+ vi.mocked(getAnalyticsCacheScope).mockResolvedValue({cacheable:true,version:'data2',authorizationVersion:'auth2'})
+ await expect(getWorkbenchDashboardCounts()).rejects.toMatchObject({statusCode:503})
 })

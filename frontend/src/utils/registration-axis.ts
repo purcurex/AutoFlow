@@ -1,3 +1,4 @@
+import { mergeAxisReferences } from './chart-axis'
 import type { LocalAnalyticsResult, LocalAnalyticsQuery } from '@/api/local-dashboard-analytics'
 
 /** The reference query uses the current account's authorized scope. */
@@ -23,5 +24,5 @@ export function registrationReferences(query:LocalAnalyticsQuery, departments:{i
 export function mergeRegistrationReferences(values:LocalAnalyticsResult[]):LocalAnalyticsResult|undefined {
  if(!values.length)return undefined
  // Concatenate peaks; never sum the four departments into the marketing-center total.
- return {...values[0]!,rows:values.flatMap(value=>[...value.rows,...(value.comparison?.previousData?.rows??[])]),comparison:undefined}
+ return {...values[0]!,axisReference:mergeAxisReferences(values.map(v=>v.axisReference)),rows:values.flatMap(value=>[...value.rows,...(value.comparison?.previousData?.rows??[])]),comparison:undefined}
 }

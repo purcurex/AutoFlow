@@ -103,7 +103,7 @@ it('renders stock-specific completed orders, no fulfillment columns, 100 rows by
   expect(wrapper.find('thead').text()).not.toMatch(/Shopify|Customer|履约|物流|C端/)
   expect(wrapper.find('tbody').text()).toContain('已入库')
   expect(wrapper.find('tbody').text()).toContain('全款备货')
-  expect(api.get).toHaveBeenCalledWith(expect.stringContaining('stock-orders'), expect.objectContaining({ params: expect.objectContaining({ page: 1, pageSize: 100 }) }))
+  expect(api.get).toHaveBeenCalledWith(expect.stringContaining('stock-orders'), expect.objectContaining({ params: expect.objectContaining({ page: 1, pageSize: 1000 }) }))
   wrapper.unmount()
 })
 it('combines order and procurement status filters in sales queries and both export modes', async () => {

@@ -2771,5 +2771,344 @@
     ],
     "verification": "8个相关测试文件124项通过；新增连续切换/旧响应测试后3个变更相关文件76项通过；前端生产构建通过，统一需求构建与校验通过。",
     "limitations": "本轮优化请求调度，未宣称数据库冷查询耗时下降"
+  },
+  "calendarAxisReference20261204": {
+    "status": "implemented_and_verified",
+    "charts": [
+      "registrations",
+      "department_receipts",
+      "salesperson_receipts",
+      "order_volume",
+      "customer_orders",
+      "freight"
+    ],
+    "policy": {
+      "monthly": "本月与上月共用固定纵轴",
+      "halfYear": "近半年绝对峰值不超过两个月峰值4倍时共用，否则独立",
+      "reference": "权限内本地聚合；同一数据库查询快照；不以点击顺序决定",
+      "registration": "只使用已完整采集的UTC+8自然日",
+      "customDates": "保留自身范围刻度"
+    },
+    "verification": {
+      "frontendTestsPassed": 159,
+      "backendTestsPassed": 118,
+      "sqlTemporaryTableCases": 5,
+      "frontendBuild": "passed",
+      "backendBuild": "passed",
+      "visualTheme": "purple/light",
+      "visualViewport": "2560x1440",
+      "monthlyTicksEqualForAllSixCharts": true,
+      "currentHalfYearTicksAlsoEqual": true
+    },
+    "localApi": [
+      {
+        "chartId": "registrations",
+        "status": 200,
+        "window": {
+          "from": "1970-01-02",
+          "to": "2026-12-03",
+          "asOf": "2026-12-04T04:33:04.543Z"
+        },
+        "identicalReferences": true,
+        "results": [
+          {
+            "period": "current",
+            "from": "2026-12-01",
+            "to": "2026-12-03",
+            "count": 11,
+            "bounds": 12,
+            "ms": 14
+          },
+          {
+            "period": "previous",
+            "from": "2026-11-01",
+            "to": "2026-11-30",
+            "count": 50,
+            "bounds": 12,
+            "ms": 9
+          },
+          {
+            "period": "halfYear",
+            "from": "2026-07-01",
+            "to": "2026-12-03",
+            "count": 389,
+            "bounds": 12,
+            "ms": 11
+          }
+        ]
+      },
+      {
+        "chartId": "department_receipts",
+        "status": 200,
+        "ms": 2448,
+        "rows": 9,
+        "periods": [
+          {
+            "id": "current",
+            "from": "2026-12-01",
+            "to": "2026-12-04"
+          },
+          {
+            "id": "previous",
+            "from": "2026-11-01",
+            "to": "2026-11-30"
+          },
+          {
+            "id": "halfYear",
+            "from": "2026-07-01",
+            "to": "2026-12-04"
+          }
+        ],
+        "bounds": 27
+      },
+      {
+        "chartId": "salesperson_receipts",
+        "status": 200,
+        "ms": 2435,
+        "rows": 27,
+        "periods": [
+          {
+            "id": "current",
+            "from": "2026-12-01",
+            "to": "2026-12-04"
+          },
+          {
+            "id": "previous",
+            "from": "2026-11-01",
+            "to": "2026-11-30"
+          },
+          {
+            "id": "halfYear",
+            "from": "2026-07-01",
+            "to": "2026-12-04"
+          }
+        ],
+        "bounds": 36
+      },
+      {
+        "chartId": "order_volume",
+        "status": 200,
+        "ms": 6458,
+        "rows": 168,
+        "periods": [
+          {
+            "id": "current",
+            "from": "2026-12-01",
+            "to": "2026-12-04"
+          },
+          {
+            "id": "previous",
+            "from": "2026-11-01",
+            "to": "2026-11-30"
+          },
+          {
+            "id": "halfYear",
+            "from": "2026-07-01",
+            "to": "2026-12-04"
+          }
+        ],
+        "bounds": 42
+      },
+      {
+        "chartId": "customer_orders",
+        "status": 200,
+        "ms": 2662,
+        "rows": 106,
+        "periods": [
+          {
+            "id": "current",
+            "from": "2026-12-01",
+            "to": "2026-12-04"
+          },
+          {
+            "id": "previous",
+            "from": "2026-11-01",
+            "to": "2026-11-30"
+          },
+          {
+            "id": "halfYear",
+            "from": "2026-07-01",
+            "to": "2026-12-04"
+          }
+        ],
+        "bounds": 54
+      },
+      {
+        "chartId": "freight",
+        "status": 200,
+        "dimensions": [
+          "carrier",
+          "channel",
+          "warehouse",
+          "country",
+          "customer",
+          "owner",
+          "department"
+        ],
+        "bounds": 6
+      }
+    ],
+    "upstreamCallsAdded": false,
+    "businessDataChanged": false,
+    "evidence": [
+      ".runtime/chart-axis-frontend.log",
+      ".runtime/chart-axis-backend.log",
+      ".runtime/chart-axis-capture-window.log",
+      ".runtime/chart-axis-live-results.json"
+    ],
+    "policySupersededBy": "halfYearIndependentAxis"
+  },
+  "firstFullWeekDefault20261204": {
+    "status": "implemented_and_verified",
+    "timezone": "UTC+8",
+    "rule": "月初至当月首个完整周（周一至周日）结束默认上月，随后周一开始默认本月；仅初始化，手动筛选保留。",
+    "charts": [
+      "registrations",
+      "department_receipts",
+      "salesperson_receipts",
+      "order_volume",
+      "customer_orders",
+      "freight"
+    ],
+    "boundaries": {
+      "2026-12-01..2026-12-13": "2026-11-01..2026-11-30",
+      "2026-12-14": "2026-12-01..2026-12-14",
+      "2027-01-01..2027-01-10": "2026-12-01..2026-12-31",
+      "2027-01-11": "2027-01-01..2027-01-11"
+    },
+    "coverage": "注册采集截止日只截断范围，不移动自然月锚点；2026年业务起点和2026年6月运费起点之前不查询。目标月无覆盖时使用最近可查询月份。",
+    "tests": {
+      "frontend": 191,
+      "backend": 90,
+      "frontendBuild": "passed",
+      "backendBuild": "passed"
+    },
+    "liveUi": {
+      "businessDate": "2026-12-04",
+      "theme": "purple/light",
+      "viewport": "2560x1440",
+      "allSixCharts": "上月；2026-11-01至2026-11-30；已渲染且无查询错误",
+      "manualCustomerOrders": "本月切换至2026-12-01至2026-12-04；其他图表仍为上月；恢复上月后数据正常"
+    },
+    "upstreamCallsAdded": false,
+    "businessDataChanged": false,
+    "evidence": [
+      ".runtime/chart-default-month-frontend.log",
+      ".runtime/chart-default-month-backend.log",
+      ".runtime/chart-default-month-frontend-build.log",
+      ".runtime/chart-default-month-backend-build.log",
+      ".runtime/chart-default-month-ui.jpg"
+    ]
+  },
+  "halfYearIndependentAxis": {
+    "status": "implemented_and_verified",
+    "charts": [
+      "registrations",
+      "department_receipts",
+      "salesperson_receipts",
+      "order_volume",
+      "customer_orders",
+      "freight"
+    ],
+    "policy": {
+      "monthly": "只使用本月及上月峰值，共用纵轴最小值、最大值及间隔",
+      "halfYear": "始终独立，仅使用近半年峰值；不使用4倍阈值",
+      "scope": "沿用同账号、权限、筛选、维度及指标的本地参考聚合，零值、负值及整数数量刻度保留"
+    },
+    "verification": {
+      "frontendTestsPassed": 184,
+      "frontendBuild": "passed",
+      "regressionRed": "修改前8个相关案例失败，覆盖五类统计图表、运费及两组刻度策略；修改后全部通过",
+      "scenarios": [
+        "月度本月与上月相等",
+        "半年不足单月4倍也独立",
+        "半年变化不改变单月刻度",
+        "半年峰值较小也不借用单月峰值",
+        "往返切换还原月度刻度",
+        "负差额、零值、整数计数、权限及默认月份"
+      ]
+    },
+    "upstreamCallsAdded": false,
+    "backendContractChanged": false,
+    "businessDataChanged": false,
+    "evidence": [
+      ".runtime/chart-independent-axis-red.log",
+      ".runtime/chart-independent-axis-tests.log",
+      ".runtime/chart-independent-axis-build.log"
+    ]
+  },
+  "syncSafeLocalDisplay20261204": {
+    "status": "implemented_and_verified_locally",
+    "scope": [
+      "六类本地分析图表及趋势明细",
+      "首页统计卡片",
+      "五工作台六类清单视图",
+      "采购分组展开明细"
+    ],
+    "changes": [
+      "清单和图表采用REPEATABLE READ只读事务；同步写入不阻塞已提交快照查询，退出事务后复核当前权限及归属门禁",
+      "分页、完整投影和旧主表发布在同一事务内推进localReadRevision；无变化采集及调度进度不使展示缓存失效",
+      "授权版本与数据版本分离；仅同账号、权限、筛选条件可保留上次成功数据；真实空结果、权限失效或筛选改变不复用旧行",
+      "图表有限容量缓存、相同请求合并；临时错误保留成功数据并退避重试，首次失败也可恢复",
+      "六类清单和采购展开明细保留成功结果；同条件查询不重复导航；异常提示区分更新失败与业务零"
+    ],
+    "verification": {
+      "frontendTests": {
+        "files": 18,
+        "passed": 554
+      },
+      "backendTests": {
+        "suites": 8,
+        "passed": 225
+      },
+      "frontendBuild": "passed",
+      "backendBuild": "passed",
+      "databaseConcurrency": "独立PostgreSQL测试库验证写入事务正常提交、读事务两次读取同一版本、事务只读、退出后实时权限复核及错误后连接释放；未在业务表注入故障",
+      "http": {
+        "charts": 6,
+        "listViews": 6,
+        "requests": 24,
+        "allStatus": 200,
+        "dashboardAndQueueCountRequests": 9,
+        "dashboardAndQueueCountsStatus": 200,
+        "warmChartMs": [
+          10,
+          9,
+          10,
+          11,
+          9,
+          24
+        ],
+        "warmInboundMs": 18,
+        "coldAggregateMaxMs": 6073,
+        "note": "本机顺序采样，非生产性能承诺；首次汇总仍需计算。手工诊断参数两处400已按现有API契约修正重测，非应用接口缺陷。"
+      },
+      "ui": {
+        "theme": "purple/light",
+        "viewport": "2560x1440",
+        "result": "待审核同条件查询前后保留280条展示行；首页五张卡片有数、六个图表标题均存在、页面无加载错误，截图已保存。"
+      }
+    },
+    "ordinaryQueriesUseLocalTables": true,
+    "fopFallbackAdded": false,
+    "credentialsChanged": false,
+    "permissionRulesChanged": false,
+    "automaticSyncSettingsChanged": false,
+    "limits": [
+      "首次进入尚无成功缓存时需等待本地查询；真实无数据仍展示空结果",
+      "权限撤销、账号切换、归属待核验或业务阻断不回退旧数据",
+      "图表临时回退限24小时内同条件成功结果；保留原成功时间并提示更新状态",
+      "本机运行验证完成，未部署生产环境"
+    ],
+    "evidence": [
+      ".runtime/sync-read-backend-tests.log",
+      ".runtime/sync-read-primary-tests.log",
+      ".runtime/sync-read-frontend-tests.log",
+      ".runtime/sync-read-backend-build.log",
+      ".runtime/sync-read-frontend-build.log",
+      ".runtime/sync-read-stability/snapshot-live-http.json",
+      ".runtime/sync-read-stability/all-charts-lists-http.json",
+      ".runtime/sync-read-stability/ui.jpg"
+    ]
   }
 }

@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import { localQueryRetryDelay } from '@/api/fop-access'
+import { analyticsDateRange, initialAnalyticsRange, type AnalyticsDateShortcut } from '@/utils/analytics-date-default'
+import { comparisonAxis } from '@/utils/chart-axis'
 import { registrationAxis, registrationReferences, mergeRegistrationReferences } from '@/utils/registration-axis'
 import ChartUpdateStatus from '@/components/charts/ChartUpdateStatus.vue'
-import { peekAnalyticsQuery } from '@/utils/analytics-cache'
+import { peekAnalyticsQuery, analyticsIsStale } from '@/utils/analytics-cache'
 import { isWorkbenchScopeError } from '@/api/workbench-dashboard'
 import { useChartQuerySchedule } from '@/composables/useChartQuerySchedule'
 import { warehouseName } from '@/utils/warehouse'
@@ -24,11 +27,12 @@ import { formatChartCurrency, formatKnownCurrency } from '@/utils/currency'
 import { compareBusinessDepartments, salespersonGroupedChart, salespersonRows } from '@/utils/salesperson-revenue-chart'
 const props=defineProps<{chartId:LocalChartId;title:string;workbench?:boolean;revision?:number;availableWindow?:{from:string;to:string;asOf:string}}>()
 const { access }=useWorkbenchAccess()
-const today=localDate(new Date())
-const availableEnd=computed(()=>props.chartId==='registrations'&&props.availableWindow? [today,props.availableWindow.to].sort()[0]! : today)
+const today=ref(localDate(new Date()))
+const availableEnd=computed(()=>props.chartId==='registrations'&&props.availableWindow? [today.value,props.availableWindow.to].sort()[0]! : today.value)
 const availableStart=computed(()=>[BUSINESS_START_DATE,props.chartId==='registrations'?props.availableWindow?.from??'':''].sort().at(-1)!)
-const initialFrom=[`${availableEnd.value.slice(0,7)}-01`,availableStart.value??''].sort().at(-1)!
-const from=ref(initialFrom),to=ref(availableEnd.value),department=ref(!access.value?.isAdmin&&access.value?.businessRole==='salesperson'?access.value.businessDepartment?.id??'':''),warehouse=ref('')
+const defaultRange=()=>initialAnalyticsRange(today.value,{min:availableStart.value,max:availableEnd.value})
+const initialRange=defaultRange()
+const from=ref(initialRange.from),to=ref(initialRange.to),department=ref(!access.value?.isAdmin&&access.value?.businessRole==='salesperson'?access.value.businessDepartment?.id??'':''),warehouse=ref('')
 const comparison=ref<''|ComparisonMode>(''),comparisonAnchor=ref(availableEnd.value)
 const comparisonRange=computed(()=>comparison.value?comparisonDates(comparison.value,comparisonAnchor.value,availableEnd.value):undefined)
 const displayFrom=computed({get:()=>comparisonRange.value?.from??from.value,set:(value:string)=>{const end=displayTo.value;comparison.value='';from.value=value;to.value=end}})
@@ -37,17 +41,13 @@ function chooseComparison(){
  if(comparison.value){const dates=periodDates(comparison.value,comparisonAnchor.value,availableEnd.value);from.value=dates.from<availableStart.value?availableStart.value:dates.from;to.value=dates.to}
  filterQuery.schedule()
 }
-type DateShortcut='current'|'previous'|'last6months'
-const receiptShortcut=ref<DateShortcut>('current')
+type DateShortcut=AnalyticsDateShortcut
+const receiptShortcut=ref<DateShortcut|''>(initialRange.shortcut)
 function quickReceiptRange(shortcut:DateShortcut='current'){
- const current=availableEnd.value
- // Six months follows today's calendar; registration coverage may shorten either end.
- const [year,month]=(shortcut==='last6months'?today:current).split('-').map(Number)
- const start=new Date(Date.UTC(year!,month!-1-(shortcut==='previous'?1:shortcut==='last6months'?5:0),1)).toISOString().slice(0,10)
- const end=shortcut==='previous'?new Date(Date.UTC(year!,month!-1,0)).toISOString().slice(0,10):current
- return {from:start<availableStart.value?availableStart.value:start,to:end}
+ return analyticsDateRange(today.value,shortcut,{min:availableStart.value,max:availableEnd.value})
 }
 function chooseReceiptRange(shortcut:DateShortcut='current'){
+ today.value=localDate(new Date())
  const range=quickReceiptRange(shortcut)
  if(range.from>range.to)return
  receiptShortcut.value=shortcut
@@ -59,7 +59,7 @@ function chooseReceiptRange(shortcut:DateShortcut='current'){
 }
 function receiptRangeSelected(shortcut:DateShortcut='current'){
  const range=quickReceiptRange(shortcut)
- const selected=quickReceiptRange(receiptShortcut.value)
+ const selected=quickReceiptRange(receiptShortcut.value||'current')
  // At the business start, several shortcuts can share the same dates; highlight one.
  if(shortcut!==receiptShortcut.value&&range.from===selected.from&&range.to===selected.to)return false
  return !comparison.value&&from.value===range.from&&to.value===range.to
@@ -146,6 +146,8 @@ const baseOption=computed(()=>{
 })
 const option=computed(()=>{
  const chart=baseOption.value
+ const fixed=!result.value?.comparison?comparisonAxis(registration.value?registrationReference.value?.axisReference:result.value?.axisReference,appliedRange.value,dimension.value,monetary.value?'amount':registration.value?'registrations':metric.value==='quantity'?'quantity':'orders',monetary.value?'USD':undefined):undefined
+ if(fixed)return {...chart,...registration.value?{grid:{left:65,right:25,bottom:70,top:40,containLabel:false}}:{},yAxis:{...(chart.yAxis as Record<string,unknown>),...fixed}} as typeof chart
  if(!registration.value||!registrationReference.value)return chart
  return {...chart,grid:{left:65,right:25,bottom:70,top:40,containLabel:false},
   yAxis:{...(chart.yAxis as Record<string,unknown>),...registrationAxis(registrationReference.value,dimension.value)}} as typeof chart
@@ -179,6 +181,7 @@ function selectChart(event:ChartClick){if(event.dataIndex!==undefined)openTrend(
 watch([dimension,metric,department,warehouse,from,to,entity,comparison],()=>{selectedTrend.value=undefined;selectedContribution.value=undefined})
 const dateQuery=useDateRangeQuery(from,to,load,()=>({min:availableStart.value,max:availableEnd.value}))
 let appliedQuery:LocalAnalyticsQuery|undefined
+const appliedRange=ref<{from:string;to:string}>()
 const filterQuery=useChartQuerySchedule(()=>load(),()=>{generation++;busy.value=true})
 const chartRefresh=useAnalyticsRefresh(()=>load(false,true),()=>busy.value,true)
 function applyResult(value:LocalAnalyticsResult,submitted:LocalAnalyticsQuery){
@@ -186,6 +189,7 @@ function applyResult(value:LocalAnalyticsResult,submitted:LocalAnalyticsQuery){
  const selected=[value.selectedDepartmentId,submitted.departmentId,value.defaultDepartmentId].find(id=>id&&departmentChoices.value.some(d=>d.id===id))??departmentChoices.value[0]?.id??''
  department.value=selected
  appliedQuery={...submitted,departmentId:selected||undefined}
+ appliedRange.value={from:submitted.from,to:submitted.to}
  result.value={...value,rows:value.rows.map(r=>r.dimension==='warehouse'?{...r,label:warehouseName(r.label||r.id)}:r)}
  summaryOnly.value=value.summaryOnly
  if(!dimensions.value.some(d=>d.id===dimension.value))dimension.value=dimensions.value[0]!.id
@@ -210,14 +214,15 @@ async function load(force=false,automatic=false){
  const [value,referenceValues]=await Promise.all([dataRequest,Promise.all(references)])
  if(request!==generation)return
  if(registration.value)registrationReference.value=mergeRegistrationReferences(referenceValues)
- chartRefresh.updated(value);applyResult(value,submitted)}
- catch(e){if(request===generation){if(isWorkbenchScopeError(e)){result.value=undefined;registrationReference.value=undefined;filters.value={departments:[],warehouses:[],currencies:[]};department.value='';appliedQuery=undefined;}const failure=e as {code?:string;response?:{data?:{code?:string}}};const code=failure?.code??failure?.response?.data?.code;error.value=code==='comparison_window_not_captured'?'数据尚未覆盖所选对比周期，请选择较早周期。':registration.value&&code==='local_analytics_capture_unavailable'?'客户注册数据尚未完成本地采集，请稍后重试。':registration.value&&code==='registration_window_not_captured'?'所选创建日期尚未完整采集，请调整日期或补采。':'分析数据加载失败，请重试。'}}finally{if(request===generation)busy.value=false}
+ chartRefresh.updated(value);applyResult(value,submitted);if(analyticsIsStale(value))error.value='本地数据更新中，稍后自动重试。'}
+ catch(e){if(request===generation){const delay=localQueryRetryDelay(e);if(delay)chartRefresh.failed(delay);if(isWorkbenchScopeError(e)){result.value=undefined;registrationReference.value=undefined;filters.value={departments:[],warehouses:[],currencies:[]};department.value='';appliedQuery=undefined;appliedRange.value=undefined;}const failure=e as {code?:string;response?:{data?:{code?:string}}};const code=failure?.code??failure?.response?.data?.code;error.value=code==='comparison_window_not_captured'?'数据尚未覆盖所选对比周期，请选择较早周期。':registration.value&&code==='local_analytics_capture_unavailable'?'客户注册数据尚未完成本地采集，请稍后重试。':registration.value&&code==='registration_window_not_captured'?'所选创建日期尚未完整采集，请调整日期或补采。':'分析数据加载失败，请重试。'}}finally{if(request===generation)busy.value=false}
 }
 const stop=onSessionReset(()=>{
  generation++;selectedTrend.value=undefined;selectedContribution.value=undefined;department.value='';warehouse.value=''
- result.value=undefined;registrationReference.value=undefined;filters.value={departments:[],warehouses:[],currencies:[]};appliedQuery=undefined
- from.value=[`${availableEnd.value.slice(0,7)}-01`,availableStart.value].sort().at(-1)!;to.value=availableEnd.value
- entity.value='fulfillment';metric.value='orders';comparison.value='';comparisonAnchor.value=availableEnd.value;receiptShortcut.value='current';summaryOnly.value=false
+ result.value=undefined;registrationReference.value=undefined;filters.value={departments:[],warehouses:[],currencies:[]};appliedQuery=undefined;appliedRange.value=undefined
+ today.value=localDate(new Date());const initial=defaultRange()
+ from.value=initial.from;to.value=initial.to
+ entity.value='fulfillment';metric.value='orders';comparison.value='';comparisonAnchor.value=availableEnd.value;receiptShortcut.value=initial.shortcut;summaryOnly.value=false
  dimension.value=registration.value?'day':['salesperson_receipts','order_volume'].includes(props.chartId)?'person':departmentRevenue.value?'department':'customer'
  dateQuery.markApplied();filterQuery.cancel();error.value='';busy.value=false
 })
@@ -231,7 +236,7 @@ watch(department,value=>{if(result.value?.personalDepartmentId&&value!==result.v
  <p v-if="registration&&availableWindow" class="available-range">可查询至 {{ availableEnd }} · UTC+8</p>
  <form @submit.prevent="load(true)">
   <div class="receipt-month-shortcuts" role="group" :aria-label="registration?'注册日期快捷选择':'收款日期快捷选择'">
-   <button type="button" :aria-pressed="receiptRangeSelected()" @click="chooseReceiptRange()">本月</button>
+   <button type="button" :aria-pressed="receiptRangeSelected()" :disabled="quickReceiptRange().from>quickReceiptRange().to" @click="chooseReceiptRange()">本月</button>
    <button type="button" :aria-pressed="receiptRangeSelected('previous')" :disabled="quickReceiptRange('previous').from>quickReceiptRange('previous').to" @click="chooseReceiptRange('previous')">上月</button>
    <button type="button" :aria-pressed="receiptRangeSelected('last6months')" :disabled="quickReceiptRange('last6months').from>quickReceiptRange('last6months').to" @click="chooseReceiptRange('last6months')">近半年</button>
   </div>

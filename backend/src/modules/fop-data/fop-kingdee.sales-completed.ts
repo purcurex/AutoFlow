@@ -1,3 +1,4 @@
+import { isFulfillmentOrderType } from './order-document-type'
 import Decimal from 'decimal.js'
 import type { FopOrder, FopOrderPageQuery } from './fop-data.types'
 import { compareFulfillmentOrders } from './fop-order-sort'
@@ -24,7 +25,7 @@ export function completedSalesRows(rows: Row[], query: FopOrderPageQuery, wareho
   const inRange = consumerPaymentRange(query.completed ? query.timeRange ?? '1w' : query.timeRange)
   const orders: FopOrder[] = []
   for (const raw of rows) {
-    if (object(raw.hzkj_billtype).number !== 'hzkj_orders_BT' || !['A','B','C'].includes(text(raw.billstatus))) continue
+    if (!isFulfillmentOrderType(object(raw.hzkj_billtype).number) || !['A','B','C'].includes(text(raw.billstatus))) continue
     const cancelled = raw.hzkj_orderstatus === '0', approved = raw.billstatus === 'C', paid = raw.hzkj_receipt_status === '1'
     if (!allStates && (query.completed ? !approved : cancelled || (query.queue === 'unpaid' ? paid : !paid || !['A','B'].includes(text(raw.billstatus))))) continue
     const paidAt = normalizeBusinessTimestamp(raw.hzkj_receipt_date)

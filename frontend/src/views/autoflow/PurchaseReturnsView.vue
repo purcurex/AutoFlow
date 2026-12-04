@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useLocalQueryDisplay } from '@/composables/useLocalQueryDisplay'
+import LocalQueryNotice from '@/components/autoflow/LocalQueryNotice.vue'
 import WorkbenchPagination from '@/components/autoflow/WorkbenchPagination.vue'
 import { useProductExpansion } from '@/composables/useProductExpansion'
 import ProductExpansionButton from '@/components/autoflow/ProductExpansionButton.vue'
@@ -29,23 +31,26 @@ const contact = ref<{ orderId: string; orderNumber: string; returnId: string; pu
 function contactSupplier(order: PurchaseReturnOrder, returnId: string, purchaseOrderId: string) { contact.value = { orderId: order.id, orderNumber: order.orderNumber, returnId, purchaseOrderId } }
 const result = ref<PurchaseReturnPage>(), loading = ref(false), error = ref(''), exporting = ref(false), exportError = ref(''), copyStatus = ref(''), selected = ref<string[]>([]), search = ref(scalar('search'))
 const unavailable = computed(() => isUncollectedPage(result.value))
-const query = computed<PurchaseReturnQuery>(() => ({ paidAtOrder: scalar('paidAtOrder') === 'asc' ? 'asc' : 'desc', workbenchRole: route.params.role === 'warehouse' ? 'warehouse' : 'procurement', search: scalar('search') || undefined, departmentId: scalar('departmentId') || undefined, ownerId: scalar('ownerId') || undefined, warehouseCode: ['HZ', 'SZ'].includes(scalar('warehouseCode')) ? scalar('warehouseCode') as 'HZ' | 'SZ' : undefined, status: Object.hasOwn(purchaseReturnLabels, scalar('returnStatus')) ? scalar('returnStatus') as PurchaseReturnStatus : undefined, page: Math.max(1, Math.floor(Number(scalar('page')) || 1)), pageSize: [20, 50, 100, 200, 500, 1000].includes(Number(scalar('pageSize'))) ? Number(scalar('pageSize')) : 100 }))
+const query = computed<PurchaseReturnQuery>(() => ({ paidAtOrder: scalar('paidAtOrder') === 'asc' ? 'asc' : 'desc', workbenchRole: route.params.role === 'warehouse' ? 'warehouse' : 'procurement', search: scalar('search') || undefined, departmentId: scalar('departmentId') || undefined, ownerId: scalar('ownerId') || undefined, warehouseCode: ['HZ', 'SZ'].includes(scalar('warehouseCode')) ? scalar('warehouseCode') as 'HZ' | 'SZ' : undefined, status: Object.hasOwn(purchaseReturnLabels, scalar('returnStatus')) ? scalar('returnStatus') as PurchaseReturnStatus : undefined, page: Math.max(1, Math.floor(Number(scalar('page')) || 1)), pageSize: [20, 50, 100, 200, 500, 1000, 2000].includes(Number(scalar('pageSize'))) ? Number(scalar('pageSize')) : 1000 }))
 const { defaultDepartmentLabel, departmentOptions, defaultDepartmentValue } = useWorkbenchDepartment(computed(() => Object.fromEntries((result.value?.departments ?? []).map(row => [row.id, row.name]))))
 const pages = computed(() => Math.max(1, Math.ceil((result.value?.total ?? 0) / query.value.pageSize)))
 let ticket = 0, exportTicket = 0, disposed = false, controller: AbortController | undefined, exportController: AbortController | undefined
 async function navigate(changes: Record<string, string | number | undefined>) { await router.replace({ query: { ...route.query, ...changes } }) }
 function reloadReplica() { selected.value = []; void load(true) }
+const localDisplay=useLocalQueryDisplay(result,()=>query.value)
+const retryAfterMs=localDisplay.retryAfterMs
 async function load(refresh = false) {
   if (exporting.value) return
   contact.value = undefined
   controller?.abort(); controller = new AbortController()
   const id = ++ticket, session = captureSession(); loading.value = true; error.value = ''
+  localDisplay.begin()
   try {
     const page = await getPurchaseReturns({...query.value,...(refresh?{refresh:true}:{})}, controller.signal)
     if (disposed || id !== ticket || !isCurrentSession(session)) return
     if (query.value.page > Math.max(1, Math.ceil(page.total / query.value.pageSize))) { await navigate({ page: 1 }); return }
-    result.value = page; selected.value = selected.value.filter(id => page.items.some(row => row.id === id)); emit('filter-labels', page.departments)
-  } catch (cause) { if (!disposed && id === ticket && isCurrentSession(session)) { result.value = undefined; selected.value = []; error.value = fopAccessError(cause, zh.value) } }
+    localDisplay.success(); result.value = page; selected.value = selected.value.filter(id => page.items.some(row => row.id === id)); emit('filter-labels', page.departments)
+  } catch (cause) { if (!disposed && id === ticket && isCurrentSession(session)) { localDisplay.failure(cause); selected.value = []; error.value = fopAccessError(cause, zh.value) } }
   finally { if (!disposed && id === ticket) loading.value = false }
 }
 async function exportRows(mode: 'selected' | 'filtered') {
@@ -67,10 +72,10 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
 
 <template>
   <section class="purchase-returns">
-    <WorkbenchTaskHeading :data-availability="result?.dataAvailability" :replica="result?.replica" :sync-disabled="loading || exporting || !!contact" @replica-synced="reloadReplica" :title="text('采购退货清单', 'Purchase returns')" :description="text('按履约订单跟进采购退货，关联退货单及物流信息，相关操作在 FOP 完成。', 'Track purchase returns by fulfillment order; process returns in FOP.')"></WorkbenchTaskHeading>
+    <WorkbenchTaskHeading :retry-after-ms="retryAfterMs" :data-availability="result?.dataAvailability" :replica="result?.replica" :sync-disabled="loading || exporting || !!contact" @replica-synced="reloadReplica" :title="text('采购退货清单', 'Purchase returns')" :description="text('按履约订单跟进采购退货，关联退货单及物流信息，相关操作在 FOP 完成。', 'Track purchase returns by fulfillment order; process returns in FOP.')"></WorkbenchTaskHeading><LocalQueryNotice :visible="!!error && !!result" />
     <div class="return-panel">
       <form class="workbench-filter-toolbar" @submit.prevent="navigate({ search: search.trim() || undefined, page: 1 })">
-          <div class="workbench-inline-actions"><WorkbenchRefreshControl :busy="loading" :disabled="loading || exporting" :refreshed-at="result?.refreshedAt" @refresh="load(true)" /></div>
+          <div class="workbench-inline-actions"><WorkbenchRefreshControl :busy="loading" :disabled="loading || exporting || !!error" :refreshed-at="result?.refreshedAt" @refresh="load(true)" /></div>
         <div class="workbench-filter-main">
           <div class="workbench-filter-search"><label class="workbench-search-field"><Search :size="15" /><input v-model="search" :aria-label="text('搜索采购退货', 'Search purchase returns')" :placeholder="text('退货单 / 采购单 / 供应商 / 关联订单 / SKU', 'Return / purchase / supplier / order / SKU')" @input="!search && navigate({ search: undefined, page: 1 })"></label><button type="submit" class="workbench-button workbench-primary" :disabled="exporting">{{ text('查询', 'Search') }}</button></div>
 
@@ -78,12 +83,12 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
           <label>{{ text('业务部门', 'Department') }}<select class="workbench-filter-select" :value="query.departmentId || ''" :disabled="exporting" @change="navigate({ departmentId: ($event.target as HTMLSelectElement).value || undefined, ownerId: undefined, page: 1 })"><option :value="defaultDepartmentValue(result?.departments, query.departmentId)">{{ defaultDepartmentLabel }}</option><option v-for="department in departmentOptions(result?.departments)" :key="department.id" :value="department.id">{{ department.name }}</option></select></label>
           <label>{{ text('出库仓库', 'Outbound warehouse') }}<select class="workbench-filter-select" :value="query.warehouseCode || ''" :disabled="exporting" @change="navigate({ warehouseCode: ($event.target as HTMLSelectElement).value || undefined, page: 1 })"><option value="">{{ text('全部', 'All') }}</option><option value="HZ">{{ 'HangZhou' }}</option><option value="SZ">{{ 'ShenZhen' }}</option></select></label>
         <div class="workbench-filter-export"><WorkbenchExportButton :selected-count="selected.length" :total="result?.total ?? 0" :disabled="loading" :busy="exporting" @export="exportRows" /></div></div>
-        <div class="workbench-filter-secondary"><button type="button" class="workbench-button" :disabled="loading || exporting" @click="navigate({ paidAtOrder: query.paidAtOrder === 'desc' ? 'asc' : 'desc', page: 1 })">{{ query.paidAtOrder === 'desc' ? text('最新客户付款优先', 'Newest customer payment first') : text('最早客户付款优先', 'Oldest customer payment first') }}<component :is="query.paidAtOrder === 'desc' ? ArrowDown : ArrowUp" :size="13" /></button><span class="result-count">{{ !result || unavailable ? '—' : text(`共 ${result?.total ?? 0} 笔订单 · ${result?.totals.returnCount ?? 0} 张退货单`, `${result?.total ?? 0} orders · ${result?.totals.returnCount ?? 0} return bills`) }}</span></div>
+        <div class="workbench-filter-secondary"><button type="button" class="workbench-button" :disabled="loading || exporting || !!error" @click="navigate({ paidAtOrder: query.paidAtOrder === 'desc' ? 'asc' : 'desc', page: 1 })">{{ query.paidAtOrder === 'desc' ? text('最新客户付款优先', 'Newest customer payment first') : text('最早客户付款优先', 'Oldest customer payment first') }}<component :is="query.paidAtOrder === 'desc' ? ArrowDown : ArrowUp" :size="13" /></button><span class="result-count">{{ !result || unavailable ? '—' : text(`共 ${result?.total ?? 0} 笔订单 · ${result?.totals.returnCount ?? 0} 张退货单`, `${result?.total ?? 0} orders · ${result?.totals.returnCount ?? 0} return bills`) }}</span></div>
       </form>
       <WorkbenchListActions :selected-count="selected.length" @clear="selected = []"><ProductExpansionButton :expanded="allProductsExpanded" :disabled="loading || exporting || !hasExpandableProducts" @toggle="toggleAllProducts" /><template #pagination><WorkbenchPagination :page="query.page" :page-size="query.pageSize" :pages="pages" :disabled="loading || exporting || !result" @page="navigate({ page: $event })" @page-size="navigate({ pageSize: $event, page: 1 })" /></template></WorkbenchListActions>
       <p v-if="exportError" role="alert" class="return-message workbench-feedback">{{ exportError }}</p><p v-if="copyStatus" role="status" class="return-message workbench-feedback">{{ copyStatus }}</p>
-      <PurchaseReturnOrdersTable :expanded-product-ids="expandedProductIds" @product-expanded="setProductExpanded" v-model:selected="selected" :rows="error ? [] : result?.items ?? []" @contact="contactSupplier" :disabled="loading || exporting" :paid-at-order="query.paidAtOrder || 'desc'" @copy="copy" @sort="navigate({ paidAtOrder: query.paidAtOrder === 'desc' ? 'asc' : 'desc', page: 1 })">
-        <template #empty><WorkbenchTableState v-if="error || !result?.items.length" :columns="12" :loading="loading" :error="error" :message="unavailable ? '' : text('暂无符合条件的采购退货订单', 'No matching fulfillment orders with purchase returns')" /></template>
+      <PurchaseReturnOrdersTable :expanded-product-ids="expandedProductIds" @product-expanded="setProductExpanded" v-model:selected="selected" :rows="result?.items ?? []" @contact="contactSupplier" :disabled="loading || exporting || !!error" :paid-at-order="query.paidAtOrder || 'desc'" @copy="copy" @sort="navigate({ paidAtOrder: query.paidAtOrder === 'desc' ? 'asc' : 'desc', page: 1 })">
+        <template #empty><WorkbenchTableState v-if="!result?.items.length" :columns="12" :loading="loading" :error="error" :message="unavailable ? '' : text('暂无符合条件的采购退货订单', 'No matching fulfillment orders with purchase returns')" /></template>
       </PurchaseReturnOrdersTable>
       <footer v-if="result" class="return-footer"><span>{{ text(`退货 ${unavailable ? '—' : result.totals.quantity ?? '—'} 件 · 已退 ${unavailable ? '—' : result.totals.returnedQuantity ?? '—'} 件`, `${unavailable ? '—' : result.totals.quantity ?? '—'} return units · ${unavailable ? '—' : result.totals.returnedQuantity ?? '—'} sent`) }}</span><OrderAmountTotals :totals="result.totals" /></footer>
     </div>

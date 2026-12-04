@@ -6,7 +6,7 @@ export function usesReservedStock(line:Row):boolean {
  return line.procurementSource?.complete===true&&line.procurementSource.directQuantity==='0'
 }
 export function pendingPurchaseStage(parent:Row, demand:Row[], purchases:{raw:Row;display:Row}[], dispatches:Row[]|null|undefined):string|null {
- if(parent.billstatus!=='C'||parent.hzkj_orderstatus==='0'||!demand.some(l=>['unpurchased','purchasing'].includes(l.purchase)))return null
+ if(parent.billstatus!=='C'||!['2','3','4','5'].includes(parent.hzkj_orderstatus)||!demand.some(l=>['unpurchased','purchasing'].includes(l.purchase)))return null
  const active=physicalPurchaseGroups(parent,purchases).filter(p=>p.raw.hzkj_cancelstatus!=='B'&&purchasePayment(p.raw)!=='cancelled')
  if(!active.length)return 'purchase_order_pending'
  const verified=active.filter(p=>p.raw.hzkj_cancelstatus==='A'&&p.display.association?.state!=='conflict'&&(p.display.rows??[]).some((r:Row)=>r.orderId===parent.id&&r.associationState==='verified'))

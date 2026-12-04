@@ -23,10 +23,10 @@ const route = useRoute(), { locale } = useI18n()
 const zh = computed(() => String(locale.value).startsWith('zh'))
 const text = (cn: string, en: string) => zh.value ? cn : en
 const val = (key: string) => typeof route.query[key] === 'string' ? route.query[key] as string : ''
-const timeLabel = (allowAll: boolean) => { const range = allowAll ? workbenchTimeRange(route.query.timeRange, true) : workbenchTimeRange(route.query.timeRange); return range === 'all' ? text('全部', 'All') : range === '1w' ? text('近一周', 'Last week') : range === '3m' ? text('近三月', 'Last three months') : text('近一月', 'Last month') }
+const timeLabel = (allowAll: boolean) => { const range = allowAll ? workbenchTimeRange(route.query.timeRange ?? (props.queue === 'unpaid' ? 'all' : undefined), true) : workbenchTimeRange(route.query.timeRange); return range === 'all' ? text('全部', 'All') : range === '1w' ? text('近一周', 'Last week') : range === '3m' ? text('近三月', 'Last three months') : text('近一月', 'Last month') }
 const stock = computed(() => ['stock', 'stock_procurement'].includes(props.queue))
 const procurementSourceLabels = { full_payment: ['全款备货', 'Fully paid stock'], deposit: ['押金备货', 'Deposit stock'], direct: ['直接采购', 'Direct purchase'] } as const
-const showProcurementSource = computed(() => route.params.role === 'procurement' && ['procurement', 'procurement_shipping', 'completed'].includes(props.queue)
+const showProcurementSource = computed(() => route.params.role === 'procurement' && ['procurement_shipping', 'completed'].includes(props.queue)
   && (val('view') === 'fulfillment' || val('view') !== 'purchase' && access.value?.defaultProcurementView !== 'purchase'))
 // Charts apply their own filters. Describe their scope without presenting leftover
 // todo parameters as if they filtered the charts.

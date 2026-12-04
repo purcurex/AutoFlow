@@ -1,10 +1,12 @@
-import { orderDispatchTaskStatus, hasDispatchException } from './order-dispatch-status'
+import { orderFulfillmentStatus, orderFulfillmentStatuses, type OrderFulfillmentStatus } from './order-fulfillment-status'
+import { hasDispatchException } from './order-dispatch-status'
 import type { DispatchDocument, FopOrder, FulfillmentProgress, ProcurementProgress } from './fop-data.types'
 import { getProcurementStage, procurementStageLabels, procurementStageOptions, type ProcurementStage } from './procurement-stage'
 
-export const taskStatuses = [...new Set(['dispatch_incomplete', 'dispatch_complete', ...Object.keys(procurementStageLabels), 'dispatch_preparation', 'dispatch_pending', 'dispatch_tracking', 'dispatch_updating', 'dispatch_cancelled', 'dispatch_missing', 'dispatch_draft', 'dispatch_submitted', 'dispatch_approved', 'dispatch_synced', 'logistics_pending', 'outbound_pending', 'shipment_intercepted', 'shipment_released', 'procurement_exception', 'dispatch_exception', 'allocation_exception', 'logistics_exception', 'outbound_exception', 'delivery_exception'])] as TaskStatus[]
-export type TaskStatus = ProcurementStage | 'dispatch_incomplete' | 'dispatch_complete' | 'dispatch_preparation' | 'dispatch_pending' | 'dispatch_tracking' | 'dispatch_updating' | 'dispatch_cancelled' | 'dispatch_missing' | 'dispatch_draft' | 'dispatch_submitted' | 'dispatch_approved' | 'dispatch_synced' | 'logistics_pending' | 'outbound_pending' | 'shipment_intercepted' | 'shipment_released' | 'procurement_exception' | 'dispatch_exception' | 'allocation_exception' | 'logistics_exception' | 'outbound_exception' | 'delivery_exception'
+export const taskStatuses = [...new Set([...orderFulfillmentStatuses, 'dispatch_incomplete', 'dispatch_complete', ...Object.keys(procurementStageLabels), 'dispatch_preparation', 'dispatch_pending', 'dispatch_tracking', 'dispatch_updating', 'dispatch_cancelled', 'dispatch_missing', 'dispatch_draft', 'dispatch_submitted', 'dispatch_approved', 'dispatch_synced', 'logistics_pending', 'outbound_pending', 'shipment_intercepted', 'shipment_released', 'procurement_exception', 'dispatch_exception', 'allocation_exception', 'logistics_exception', 'outbound_exception', 'delivery_exception'])] as TaskStatus[]
+export type TaskStatus = OrderFulfillmentStatus | ProcurementStage | 'dispatch_incomplete' | 'dispatch_complete' | 'dispatch_preparation' | 'dispatch_pending' | 'dispatch_tracking' | 'dispatch_updating' | 'dispatch_cancelled' | 'dispatch_missing' | 'dispatch_draft' | 'dispatch_submitted' | 'dispatch_approved' | 'dispatch_synced' | 'logistics_pending' | 'outbound_pending' | 'shipment_intercepted' | 'shipment_released' | 'procurement_exception' | 'dispatch_exception' | 'allocation_exception' | 'logistics_exception' | 'outbound_exception' | 'delivery_exception'
 export const taskStatusLabels: Record<TaskStatus, readonly [string, string]> = { ...procurementStageLabels,
+  unfulfilled: ['待履约', 'Awaiting fulfillment'], partial_fulfilled: ['部分履约', 'Partially fulfilled'], fulfilled: ['已履约', 'Fulfilled'], fulfillment_cancelled: ['履约取消', 'Fulfillment cancelled'],
   dispatch_pending: ['已建单未取号', 'Created; awaiting tracking'], dispatch_tracking: ['已取号未同步', 'Tracking obtained'], dispatch_updating: ['更正中', 'Updating'], dispatch_cancelled: ['已取消', 'Cancelled'],
   dispatch_incomplete: ['未完成', 'Incomplete'], dispatch_complete: ['已完成', 'Complete'],
   dispatch_preparation: ['待制作发运单', 'Dispatch preparation pending'],
@@ -22,7 +24,7 @@ export function taskStatusLabel(status: TaskStatus, queue: string): readonly [st
 export function taskStatusOptions(queue: string): readonly TaskStatus[] {
   if (queue === 'procurement') return ['purchase_order_pending', 'dispatch_preparation', 'payment_pending']
   if (queue === 'procurement_shipping') return procurementStageOptions(queue)
-  if (queue === 'dispatch') return ['dispatch_missing', 'dispatch_pending', 'dispatch_tracking']
+  if (queue === 'dispatch') return ['unfulfilled','partial_fulfilled']
   if (queue === 'allocation' || queue === 'allocation_review') return ['dispatch_incomplete', 'dispatch_complete']
   if (queue === 'shipping') return ['outbound_pending', 'shipment_intercepted', 'shipment_released']
   if (queue === 'exceptions') return ['logistics_exception', 'dispatch_exception', 'allocation_exception', 'procurement_exception', 'outbound_exception', 'delivery_exception']
@@ -62,8 +64,7 @@ export function getProcurementTaskStatus(p: ProcurementProgress | undefined, shi
 export function getTaskStatus(order: Pick<FopOrder, 'reviewStatus' | 'businessStatus' | 'dispatchTaskStatus' | 'dispatchDocuments' | 'procurementProgress' | 'fulfillmentProgress' | 'exception'>, queue: string): TaskStatus {
   if (queue === 'procurement' || queue === 'procurement_shipping') return getProcurementTaskStatus(order.procurementProgress, order.fulfillmentProgress.supplierShipment)
   if (queue === 'allocation' || queue === 'allocation_review') return getDispatchCompletionStatus(order.dispatchDocuments)
-  if (queue === 'dispatch' && order.businessStatus) return orderDispatchTaskStatus(order)
-  if (queue === 'dispatch') return order.dispatchTaskStatus ?? getDispatchTaskStatus(order.dispatchDocuments, order.fulfillmentProgress.shopifySync)
+  if (queue === 'dispatch') return orderFulfillmentStatus(order)
   if (queue === 'shipping') return ['pending', 'partial'].includes(order.fulfillmentProgress.outbound) ? 'outbound_pending' : 'unknown'
   if (queue === 'exceptions' && order.businessStatus?.order === 'fulfillment_cancelled') return 'logistics_exception'
   if (queue === 'exceptions') return hasDispatchException(order) ? 'dispatch_exception' : order.exception?.type ?? 'unknown'

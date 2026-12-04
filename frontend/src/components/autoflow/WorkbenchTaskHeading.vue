@@ -2,10 +2,11 @@
 import { computed, inject, onBeforeUnmount } from 'vue'
 import { workbenchReplicaContext } from '@/composables/workbenchReplicaContext'
 import type { WorkbenchDataAvailability, WorkbenchReplicaSnapshot } from '@/api/workbench-replica'
-const props = defineProps<{ title: string; dataAvailability?: WorkbenchDataAvailability; description?: string; replica?: WorkbenchReplicaSnapshot; syncDisabled?: boolean }>()
+const props = defineProps<{ title: string; dataAvailability?: WorkbenchDataAvailability; description?: string; replica?: WorkbenchReplicaSnapshot; syncDisabled?: boolean; retryAfterMs?: number }>()
 const emit = defineEmits<{ 'replica-synced': [] }>()
 const unregister = inject(workbenchReplicaContext, undefined)?.register({
   replica: computed(() => props.replica), disabled: computed(() => !!props.syncDisabled),
+  retryAfterMs: computed(() => props.retryAfterMs),
   reload: () => emit('replica-synced'),
 })
 onBeforeUnmount(() => unregister?.())

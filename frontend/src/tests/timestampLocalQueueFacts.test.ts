@@ -55,3 +55,12 @@ describe('timestamp publisher facts retain the collected read-only list contract
     expect(matchesCompletedQueue(row({ nativeFactsCaptured: true, nativeShippingReady: true }), 'shipping')).toBe(false)
   })
 })
+
+it.each(['cancelled','unpaid','sku_unlinked','fulfillment_cancelled','unknown'])('rejects stale pending purchase flags for order status %s even with paid receipt', status=>{
+ const item=row({businessStatus:{order:status} as FopOrder['businessStatus'],procurementQueueFlags:{pending:true,shipping:false,completed:false}})
+ expect(matchesFopQueue(item,'procurement')).toBe(false)
+})
+it.each(['paid','processing','fulfilled','partial_fulfilled'])('retains pending purchase demand for order status %s', status=>{
+ const item=row({businessStatus:{order:status} as FopOrder['businessStatus'],procurementQueueFlags:{pending:true,shipping:false,completed:false}})
+ expect(matchesFopQueue(item,'procurement')).toBe(true)
+})
