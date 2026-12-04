@@ -9,9 +9,9 @@ test('classifies the observed gateway subscription rejection without returning p
  assert.equal(result.report.errorCategory,'api-not-subscribed');assert.equal(result.raw,null)
  assert.ok(!JSON.stringify(result.report).includes('private gateway text'))
 })
-test('uses documented modification bounds for four changed list contracts',()=>{
+test('keeps legacy dispatch bounds and applies 1546 creation and modification separation',()=>{
  for(const op of ['allocation','dispatch','delivery-notice']){
-  assert.deepEqual(buildRequest(op,{orgNumber:'hyperzone.test',...window}).body.data,{org_number:'hyperzone.test',start_modifytime:window.startModifytime,end_modifytime:window.endModifytime})
+  assert.deepEqual(buildRequest(op,{orgNumber:'hyperzone.test',...window}).body.data,{org_number:'hyperzone.test',...(op==='dispatch'?{start_modifytime:window.startModifytime}:op==='allocation'?{start_modifytime:'1970-01-01 00:00:00',modifytime:window.startModifytime}:{start_time:'1970-01-01 00:00:00',modifytime:window.startModifytime}),end_modifytime:window.endModifytime})
   assert.throws(()=>buildRequest(op,{orgNumber:'hyperzone.test'}),/modification_window_required/)
  }
  assert.throws(()=>buildRequest('stock',{orgNumber:'hyperzone.test',...window}),/invalid-request/)

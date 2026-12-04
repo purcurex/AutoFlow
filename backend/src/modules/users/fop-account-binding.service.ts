@@ -25,6 +25,8 @@ export class FopAccountBindingService {
     try { return await action() }
     catch (error) {
       if (error instanceof FopPermissionDeniedError) throw new ForbiddenException({ code: error.code, message: error.message })
+      if (error instanceof FopIntegrationUnavailableError && error.code === 'fop_employee_directory_not_synced') throw new ServiceUnavailableException({
+        code: error.code, message: '员工目录尚未同步到本地，请管理员执行数据同步后重试。' })
       if (error instanceof FopIntegrationUnavailableError) throw new ServiceUnavailableException({
         code: ['fop_feature_not_configured','fop_endpoint_not_published'].includes(error.code) ? 'fop_employee_directory_not_configured' : error.code,
         message: error.code === 'fop_queries_paused' ? 'FOP 测试环境数据访问已暂停，待集成方案调整后恢复。' : '金蝶人员目录接口尚未接通，请核对实际URL、API登记及应用授权' })

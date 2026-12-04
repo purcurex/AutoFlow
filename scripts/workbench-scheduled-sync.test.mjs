@@ -46,6 +46,7 @@ function fixture({ acquired = true, state, deploymentScope, checkpoint = { water
     events.push(sql)
     if (sql.includes('pg_try_advisory_lock')) return [{ acquired }]
     if (sql.startsWith('SELECT id,metadata')) return [{ id: 'batch', metadata: { timestampSchedule: state, deploymentScope } }]
+    if(sql.startsWith('UPDATE hz_fop_manual_sync_requests'))return []
     if (sql.startsWith('UPDATE')) { writes.push(JSON.parse(args[1])); return [[{ id: 'batch' }], 1] }
     if (sql.startsWith('SELECT watermark')) return [checkpoint]
     return []
@@ -215,7 +216,7 @@ test('retries a failed publication locally before starting another source cycle'
  const failed=await runScheduledCycle({...first.options,publish:async()=>{throw Error('timestamp_test_publication_failure')}})
  assert.equal(failed.status,'failed')
  assert.equal(failed.publicationPending,true)
- const recovery=fixture({state:{...failed,nextAttemptAt:now().toISOString()}})
+ const recovery=fixture({state:{...failed,lastAttemptAt:new Date(now().getTime()-11*60000).toISOString(),nextAttemptAt:now().toISOString()}})
  const resumed=await runScheduledCycle({...recovery.options,
   publish:async()=>({applied:2,remaining:0}),
   runSupplemental:async()=>assert.fail('local recovery should not call supplemental source interfaces'),
@@ -228,4 +229,41 @@ test('retries a failed publication locally before starting another source cycle'
  assert.equal(resumed.lastSuccessfulCycleAt,null)
  assert.ok(!recovery.events.includes('authenticate'))
  assert.ok(ENTITIES.every(entity=>!recovery.events.includes(entity)))
+})
+test('manual requests bypass the ordinary slot but preserve failure backoff',async()=>{
+ for(const failed of [false,true]){
+  const {options,events}=fixture({state:{lastStatus:failed?'failed':'succeeded',failureCount:failed?1:0,nextAttemptAt:'2026-11-18T04:00:00Z'}})
+  const make=options.db.createQueryRunner;options.db.createQueryRunner=()=>{const q=make(),query=q.query;q.query=async(sql,args)=>sql.startsWith('SELECT id,state,not_before FROM hz_fop_manual_sync_requests')?[{id:'manual',state:'pending'}]:sql.includes('hz_fop_manual_sync_requests')?[]:query(sql,args);return q}
+  const result=await runScheduledCycle(options)
+  assert.equal(result.status,failed?'not_due':'succeeded');assert.equal(events.includes('authenticate'),!failed)
+ }
+})
+test('manual receipt persists progress and ends failed when source preparation fails',async()=>{
+ const {options}=fixture({prepareError:'timestamp_source_unauthorized'}),updates=[]
+ const make=options.db.createQueryRunner;options.db.createQueryRunner=()=>{const q=make(),query=q.query;q.query=async(sql,args)=>{
+  if(sql.startsWith('SELECT id,state,not_before FROM hz_fop_manual_sync_requests'))return[{id:'manual',state:'pending'}]
+  if(sql.includes('hz_fop_manual_sync_requests')){updates.push([sql,args]);return[]}
+  return query(sql,args)
+ };return q}
+ assert.equal((await runScheduledCycle(options)).status,'failed')
+ assert.ok(updates.some(([sql,args])=>sql.includes('SET result=')&&JSON.parse(args[1]).errorCode==='timestamp_source_unauthorized'))
+ assert.ok(updates.some(([sql,args])=>sql.includes('finished_at=')&&args[1]==='failed'))
+})
+test('waits for the persisted merged deadline without authenticating',async()=>{
+ const f=fixture({state:{lastStatus:'succeeded',lastAttemptAt:'2026-11-18T01:55:00Z',nextAttemptAt:'2026-11-18T02:30:00Z'}})
+ const make=f.options.db.createQueryRunner;f.options.db.createQueryRunner=()=>{const q=make(),query=q.query;q.query=async(sql,args)=>sql.startsWith('SELECT id,state')?[{id:'merged',state:'pending',not_before:'2026-11-18T02:05:00Z'}]:sql.includes('hz_fop_manual_sync_requests')?[]:query(sql,args);return q}
+ const result=await runScheduledCycle(f.options);assert.equal(result.status,'not_due');assert.ok(!f.events.includes('authenticate'))
+})
+test('automatic work also observes ten minutes between starts',async()=>{
+ const f=fixture({state:{lastStatus:'succeeded',lastAttemptAt:'2026-11-18T01:55:00Z',nextAttemptAt:'2026-11-18T02:00:00Z'}})
+ const result=await runScheduledCycle(f.options);assert.equal(result.status,'not_due');assert.ok(!f.events.includes('authenticate'))
+})
+test('skips an expired automatic slot after downtime without calling FOP',async()=>{
+ const f=fixture({state:{lastStatus:'succeeded',lastAttemptAt:'2026-11-18T00:00:00Z',lastFinishedAt:'2026-11-18T00:05:00Z',nextAttemptAt:'2026-11-18T00:30:00Z'}})
+ const result=await runScheduledCycle(f.options);assert.equal(result.status,'not_due');assert.ok(!f.events.includes('authenticate'));assert.equal(result.nextAttemptAt,'2026-11-18T02:30:00.000Z')
+})
+test('the overrun timer counts from cycle start, including claim and setup time',async()=>{
+ const f=fixture();let clockReads=0,delay
+ await runScheduledCycle({...f.options,now:()=>new Date(now().getTime()+(clockReads++?120000:0)),scheduleOverrun:(_fn,ms)=>{delay=ms;return()=>{}}})
+ assert.equal(delay,480000)
 })

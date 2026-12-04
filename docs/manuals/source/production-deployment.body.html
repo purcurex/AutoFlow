@@ -1,4 +1,10 @@
 <style>.cover h1{text-wrap:balance}.sidebar h2{font-size:18px}</style>
+<h2 id="current-operation">当前切换前配置 · 2026-12-04</h2>
+<p>正常运行配置已恢复：FOP查询、自动与手工增量开启，审核、即时／备货库存查询、供应商联系入口开启；关系补采预算每轮500条。保留本地数据权限、源站与组织校验、共享API限流、单轮串行、10分钟合并及日夜调度、失败退避、事务水位和操作幂等。</p>
+<p>正式FOP租户／组织编码hyperzone、公司100000，统一集成账号执行采集。四项只读联调成功：即时库存、备货库存、供应商采购单、履约审核前置查询；即时库存本次样本为空，未提交真实审核。当前本地Web仍采用development，采集worker为production；正式Web待填写SMTP_HOST、SMTP_USER、SMTP_PASS，并完成目标服务器域名、HTTPS、备份恢复及业务验收。开关开启不代表未提供的接口或字段已补齐。</p>
+<pre><code># 配置、迁移和活动批次准备完成后检查；命令不会访问FOP
+node scripts/deployment/production-readiness.mjs --require-runtime</code></pre>
+<p>检查分别返回databaseReady、sourceConfigurationReady、activationReady及runtimeConfigurationReady；缺项仅列变量名，不输出凭据。JSON映射使用单引号包裹合法对象，如FOP_KINGDEE_ORGANIZATION_NUMBERS='{"100000":"hyperzone"}'；部门和仓库未确认映射保留{}，不用测试ID替代。</p>
 <h2 id="database-build">2026-11-25 数据库构建核验</h2>
 <p>最新验证覆盖78项迁移、110张表、413个索引、683个约束，重复执行为0项。以下旧演练记录保留其原始次数，以本次迁移清单为当前结构基准。未连接生产环境。</p>
 <p>源码迁移位于backend/src/database/migrations，生产执行scripts/deployment/migrate-compiled.mjs的show、run、show。先创建空数据库并配置backend/.env，升级保留typeorm_migrations记录。schema-reference.sql仅供结构核对，不作为初始化入口。</p>
@@ -56,12 +62,12 @@ node scripts/deployment/verify-runtime.mjs</code></pre>
 <p>账号密码统一为至少6位，包含英文字母和数字，UTF-8编码长度最多72字节。不要求大小写混合或特殊符号，允许使用特殊符号。规则适用于部署初始化、注册、员工开户和密码重置；已有账号的登录密码不因规则调整而变更。</p>
 <p>管理员命令创建本地管理员和组织根节点，密码仅散列入库，不创建任何FOP身份绑定。重复命令不重置已有密码；账号冲突会拒绝执行。verify-runtime在独立端口启动验证实例，强制暂停源端调用和自动同步，只检查数据库、打包前端与HTTP安全响应；验证后退出。</p>
 <h2 id="source">05 · 生产范围、首次采集与增量启用</h2>
-<p>收到正式固定值及凭据后填写backend/.env：NODE_ENV与WORKBENCH_TIMESTAMP_ENVIRONMENT均为production；两组认证配置一致，源站必须HTTPS且与允许源站完全一致。FOP_ORGANIZATION_NUMBERS按JSON对象填写，例如{"生产公司ID":"生产组织编码"}，不是组织编码数组。填写FOP_DATA_MODE=kingdee、目录及实际办理所需已发布API，空接口留空并记录影响，不填写猜测地址。</p>
-<pre><code># 此阶段仍保持暂停和全部自动开关false
+<p>收到正式固定值及凭据后填写backend/.env：NODE_ENV与WORKBENCH_TIMESTAMP_ENVIRONMENT均为production；两组认证配置一致，源站必须HTTPS且与允许源站完全一致。FOP_KINGDEE_ORGANIZATION_NUMBERS按JSON对象填写，例如{"生产公司ID":"生产组织编码"}，不是组织编码数组。填写FOP_DATA_MODE=kingdee、目录及实际办理所需已发布API，空接口留空并记录影响，不填写猜测地址。</p>
+<pre><code># 应用服务尚未启动；模板已采用正常功能开关，先验证配置并创建活动批次
 node scripts/deployment/production-readiness.mjs --require-source
 node scripts/deployment/initialize-production.mjs batch --execute</code></pre>
 <p>batch命令按正式生产范围创建一个空活动采集批次，仅记录准备时间；采集时间、水位、订单与权限验证结果在相应操作完成后写入。同范围重跑复用；不同公司、组织编码或账号归属冲突拒绝。首次采集前工作台显示待初始化，业务数量在采集完成后统计。</p>
-<pre><code># 完成配置、源端订阅与身份范围确认后，改为以下值
+<pre><code># 完成配置、源端订阅与身份范围确认后，核对以下正常运行值
 FOP_QUERIES_PAUSED=false
 WORKBENCH_COLLECTED_ENABLED=true
 WORKBENCH_AUTOMATIC_CALLS_ENABLED=true
@@ -69,11 +75,16 @@ WORKBENCH_SYNC_ENABLED=true
 WORKBENCH_TIMESTAMP_SYNC_ENABLED=true
 WORKBENCH_READ_MODE=local
 WORKBENCH_MOCK_ENABLED=false
+FOP_MANUAL_APPROVAL_ENABLED=true
+FOP_MANUAL_INVENTORY_ENABLED=true
+FOP_MANUAL_SUPPLIER_CONTACT_ENABLED=true
+WORKBENCH_RELATION_REFRESH_LIMIT=500
 # 先在应用服务未启动时显式执行一轮；生产值完整前不要执行
 node --max-old-space-size=8192 scripts/workbench-scheduled-sync.mjs --execute
 # 核查完成后再启动常驻服务
 npm start</code></pre>
-<p>首次无水位时执行四实体全量初始化；已有水位则增量，超过24小时执行全量核对。每日UTC+8共27时点，后台每15秒只查本地是否到期，请求起始间隔不低于500毫秒。正常查询、详情、统计和导出读本地；审核、办理和特定库存查询实时访问FOP。失败不推进水位，实体独立退避；429及长503按源端冷却停止本轮。重启不清水位、不复制另一环境的批次，不循环人工执行全量。</p>
+<p>首次无水位时执行四实体全量初始化；已有水位则增量，超过24小时执行全量核对。每日UTC+8共30时点：08:00至20:00每30分钟，20:00至次日08:00每2小时，后台每15秒只查本地是否到期，请求起始间隔不低于500毫秒。正常查询、详情、统计和导出读本地；审核、办理和特定库存查询实时访问FOP。失败不推进水位，实体独立退避；429及长503按源端冷却停止本轮。重启不清水位、不复制另一环境的批次，不循环人工执行全量。</p>
+<p>工作台所有有效账号的“刷新”均可提交公司范围增量采集需求，统一集成账号执行；同公司串行，最多一个运行和一个合并等待任务，启动间隔至少10分钟。距离下次自动时点不超过10分钟时并入自动轮次，其他请求到最小间隔后执行。等待时间固定，不因后续点击顺延。当前轮达到10分钟仍未完成时取消等待任务，之后点击不追加源端任务，当前轮持续执行；结束后接受新的有效请求并安排未来自动时点。超过计划执行时间10分钟的自动时点与等待任务不补跑，前端跟随统一任务显示“同步进行中”，完成后显示“采集完成”；尚未启动时显示“等待自动同步”，真实失败仍提示“采集未完成”。失败退避和增量水位保留。数据查看权限保持按账号筛选，前端显示简短进度并自动更新清单。</p>
 <p>检查每实体水位、运行记录、最后成功时间、错误码、待关联数量，以及实际业务样本。普通分页上限1000页/10万条，超限失败保留旧数据；生产数据超过上限时必须先完成分窗或稳定游标适配。四实体之外的数据必须另行完成生产首次采集和验证，不能从本地测试库搬运业务数据替代。</p>
 <h2 id="operations">06 · 常驻运行、备份与回退</h2>
 <p>Linux可使用deployment/hyperzone.service.example，修改安装路径、Node路径与系统服务账号后安装；Nginx模板须补正式域名和证书。工作目录必须为backend，.env权限600。uploads放持久目录，以链接接入各版资源目录。当前先部署单应用实例；数据库锁只避免同步重叠，不能代替完整的多实例容量与调度验证。</p>

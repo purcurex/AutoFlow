@@ -18326,7 +18326,7 @@
         },
         {
           "chart": "department_receipts",
-          "beforeMs": 907.0,
+          "beforeMs": 907,
           "afterMs": 539.1,
           "repeatMs": 10.1,
           "improvementPercent": 40.6,
@@ -18337,14 +18337,14 @@
           "chart": "salesperson_receipts",
           "beforeMs": 503.3,
           "afterMs": 158.8,
-          "repeatMs": 10.0,
+          "repeatMs": 10,
           "improvementPercent": 68.4,
           "identical": true,
           "points": 92
         },
         {
           "chart": "order_volume",
-          "beforeMs": 520.0,
+          "beforeMs": 520,
           "afterMs": 162.8,
           "repeatMs": 13.9,
           "improvementPercent": 68.7,
@@ -18982,5 +18982,2308 @@
     "accountPermissionSettingsChanged": false,
     "newFopApiCalls": false,
     "productionDeployed": false
+  },
+  "apiContract1546": {
+    "checkedDate": "2026-11-27",
+    "sourcePackage": "API服务(openapi_apilist)_1546.zip",
+    "changes": [
+      "queryOrderList: data.ids replaces data.id for ID filtering",
+      "queryAllocation: modification lower bound in modifytime; start_modifytime retains all historical creation dates",
+      "queryDeliveryNotice: required start_time retains all historical creation dates; modification lower bound in modifytime",
+      "allocation and delivery-notice exact ID filters serialized as arrays of decimal strings"
+    ],
+    "tests": {
+      "scriptPassed": 58,
+      "syncEnginePassed": 59,
+      "failed": 0
+    },
+    "liveProbes": {
+      "fulfillmentBatch": {
+        "requested": 100,
+        "returned": 100,
+        "missing": 0,
+        "unexpected": 0
+      },
+      "allocation": {
+        "success": true,
+        "candidateRows": 2413,
+        "modificationLowerFilterObserved": true
+      },
+      "deliveryNotice": {
+        "success": true,
+        "candidateRows": 0,
+        "requiredStartTimeAccepted": true
+      }
+    },
+    "sourceLimitations": [
+      "allocation and delivery-notice end_modifytime filters createtime, not modifytime",
+      "afterSale ID discovery returns metadata error; 14 existing fulfillment bodies are absent from full ID directory; bounded paging and deletion evidence remain unspecified."
+    ],
+    "fullSync": {
+      "status": "partial; no new source facts committed",
+      "startedAt": "2026-11-27T11:22:17.405Z",
+      "finishedAt": "2026-11-27T11:31:11.906Z",
+      "requests": 875,
+      "runs": [
+        {
+          "entity_code": "hzkj_orders",
+          "mode": "reconcile",
+          "state": "failed",
+          "page_count": 630,
+          "row_count": 62905,
+          "finished_at": "2026-11-27T11:27:42.339Z"
+        },
+        {
+          "entity_code": "hzkj_alloc_bill",
+          "mode": "reconcile",
+          "state": "failed",
+          "page_count": 239,
+          "row_count": 23848,
+          "finished_at": "2026-11-27T11:29:45.466Z"
+        },
+        {
+          "entity_code": "hzkj_deliver_bill",
+          "mode": "incremental",
+          "state": "projection_pending",
+          "page_count": 1,
+          "row_count": 0,
+          "finished_at": "2026-11-27T11:29:45.731Z"
+        },
+        {
+          "entity_code": "hzkj_deliver_order",
+          "mode": "incremental",
+          "state": "projection_pending",
+          "page_count": 1,
+          "row_count": 0,
+          "finished_at": "2026-11-27T11:30:27.868Z"
+        }
+      ],
+      "watermarks": [
+        {
+          "entity_code": "hzkj_orders",
+          "watermark": "2026-11-26T07:18:00.000000000Z"
+        },
+        {
+          "entity_code": "hzkj_deliver_bill",
+          "watermark": "2026-11-27T11:27:45.000000000Z"
+        },
+        {
+          "entity_code": "hzkj_deliver_order",
+          "watermark": "2026-11-27T11:28:27.000000000Z"
+        },
+        {
+          "entity_code": "hzkj_alloc_bill",
+          "watermark": "2026-11-25T22:26:35.000000000Z"
+        }
+      ],
+      "pendingProjection": [
+        {
+          "entity_code": "hzkj_alloc_bill",
+          "pending": 93
+        },
+        {
+          "entity_code": "hzkj_deliver_bill",
+          "pending": 47
+        },
+        {
+          "entity_code": "hzkj_deliver_order",
+          "pending": 250
+        },
+        {
+          "entity_code": "hzkj_purorderbill",
+          "pending": 213
+        }
+      ],
+      "olderSourceVersions": {
+        "hzkj_orders": 305,
+        "hzkj_alloc_bill": 9
+      },
+      "newSourceFacts": 0,
+      "subsequentResolution": "User-confirmed test restore rebaseline completed; see sourceRestoration20261127. Initial failed-run evidence retained."
+    },
+    "businessWritesToFop": false,
+    "automaticWorkerRestarted": true,
+    "health": {
+      "backend": "ok",
+      "database": "up"
+    },
+    "historicalRollbackReason": "Initial captures rolled back on 305/9 earlier timestamps; user subsequently confirmed source test DB restore and authorized current-API rebaseline. See sourceRestoration20261127."
+  },
+  "sourceRestoration20261127": {
+    "userConfirmedTestSourceRestore": true,
+    "backupVerified": true,
+    "finishedAt": "2026-11-27T11:50:54.842Z",
+    "runs": [
+      {
+        "entity": "hzkj_orders",
+        "runId": "ac0cb201-7a74-4a79-910f-feac08990d84",
+        "state": "applied",
+        "changed": 33152,
+        "pendingProjection": 0,
+        "publication": {
+          "available": true,
+          "applied": 33152,
+          "remaining": 601
+        }
+      },
+      {
+        "entity": "hzkj_alloc_bill",
+        "runId": "bab0d6ca-b8f6-4eae-a82f-1c200f55fae1",
+        "state": "projection_pending",
+        "changed": 11825,
+        "pendingProjection": 120,
+        "publication": {
+          "available": true,
+          "applied": 11784,
+          "remaining": 631
+        }
+      }
+    ],
+    "confirmedAbsentRemoved": [
+      {
+        "kind": "fulfillment",
+        "confirmed": 1827,
+        "orders": 0,
+        "entities": 0,
+        "graph": 0,
+        "live_timestamp": 0
+      },
+      {
+        "kind": "allocation",
+        "confirmed": 119,
+        "orders": 0,
+        "entities": 0,
+        "graph": 0,
+        "live_timestamp": 0
+      },
+      {
+        "kind": "dispatch",
+        "confirmed": 50,
+        "orders": 0,
+        "entities": 0,
+        "graph": 0,
+        "live_timestamp": 0
+      },
+      {
+        "kind": "purchase",
+        "confirmed": 3,
+        "orders": 0,
+        "entities": 0,
+        "graph": 0,
+        "live_timestamp": 0
+      },
+      {
+        "kind": "stock_orders",
+        "confirmed": 8,
+        "orders": 0,
+        "entities": 0,
+        "graph": 0,
+        "live_timestamp": 0
+      }
+    ],
+    "retainedDirectoryOmissions": 14,
+    "collectedOrders": 62919,
+    "collectedAllocations": 23848,
+    "currentVersionsVerified": [
+      {
+        "entity_code": "hzkj_alloc_bill",
+        "checked": 23848,
+        "mismatch": 0
+      },
+      {
+        "entity_code": "hzkj_orders",
+        "checked": 62919,
+        "mismatch": 0
+      }
+    ],
+    "remainingProjectionTasks": [
+      {
+        "entity_code": "hzkj_alloc_bill",
+        "state": "pending",
+        "reason": "timestamp_projection_relation_unresolved",
+        "n": 120
+      },
+      {
+        "entity_code": "hzkj_deliver_bill",
+        "state": "pending",
+        "reason": "timestamp_projection_relation_unresolved",
+        "n": 47
+      },
+      {
+        "entity_code": "hzkj_deliver_order",
+        "state": "pending",
+        "reason": "timestamp_projection_relation_unresolved",
+        "n": 253
+      },
+      {
+        "entity_code": "hzkj_purorderbill",
+        "state": "pending",
+        "reason": "timestamp_projection_relation_unresolved",
+        "n": 211
+      }
+    ],
+    "scope": "Current captured fulfillment/allocation facts rebaselined; confirmed extras removed for fulfillment/allocation/dispatch/purchase/stock. Other entity full refresh and directory coverage not certified.",
+    "fopBusinessWrites": false,
+    "normalStaleResponseProtectionEnabled": true
+  },
+  "apiContract34Review": {
+    "checkedDate": "2026-11-27",
+    "currentArchiveSha256": "07ef0c2f27792df37077a082ff55756035d3e2036d145e7b43c8998e860b01cd",
+    "currentArchiveCount": 29,
+    "retainedPriorCount": 5,
+    "effectiveUniqueCount": 34,
+    "retainedPriorApis": [
+      "queryWorkbenchOrganizations",
+      "bill-ids/query",
+      "queryOutboundList",
+      "queryInbound",
+      "AtuoQueryChangeRateTable"
+    ],
+    "basis": "User explicitly confirmed previous five contracts remain valid; latest definition wins for 15 overlapping APIs.",
+    "scope": "Contract and available local FOP source review. No new live API calls or database changes for this reassessment.",
+    "corrections": [
+      "34 valid APIs; no missing-service claim for retained 5.",
+      "Dispatch and both RMA body contracts present; New RMA already has id array and modification lower bound.",
+      "Fulfillment ID response already contains tenant/organization identity; two ID endpoints have different current required parameters.",
+      "Existing packaging writes and permissions are not increment-discovery APIs."
+    ],
+    "localFollowupsNotFopRequirements": [
+      "Current dispatch adapter still maps modification lower bound to start_modifytime; latest contract binds this to createtime. Requires local alignment and regression verification, not proof of completed deployment in this document-only reassessment.",
+      "Latest New RMA contract is assessed but adoption and full-company/time discovery are not marked implemented.",
+      "Discovery task progress and latest body-version acceptance must remain separate in future local engine adaptation."
+    ],
+    "assessment": "docs/requirements/api-contract-1546-assessment.json"
+  },
+  "productionApi21E2Review20261203": {
+    "archive": "API服务(openapi_apilist)_21E2 (FOP生产).zip",
+    "archiveApiCount": 26,
+    "documentedApis": [
+      {
+        "name": "workbench-inventory-balances/search",
+        "path": "/v2/hzkj/hzkj_commodity/workbench-inventory-balances/search",
+        "request": [
+          {
+            "paramname": "query",
+            "paramtype": "Query",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "keyword",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2626304078824634368
+          },
+          {
+            "paramname": "customerId",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2626304078824634368
+          },
+          {
+            "paramname": "warehouseId",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2626304078824634368
+          },
+          {
+            "paramname": "standardId",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2626304078824634368
+          },
+          {
+            "paramname": "cursor",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2626304078824634368
+          },
+          {
+            "paramname": "pageSize",
+            "paramtype": "Integer",
+            "body_level": "2",
+            "pid": 2626304078824634368
+          }
+        ]
+      },
+      {
+        "name": "bill-ids/query",
+        "path": "/v2/hzkj/ocbsoc/bill-ids/query",
+        "request": [
+          {
+            "paramname": "query",
+            "paramtype": "Query",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "orgNumber",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2621129961116850176
+          },
+          {
+            "paramname": "billType",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2621129961116850176
+          },
+          {
+            "paramname": "startCreatetime",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2621129961116850176
+          },
+          {
+            "paramname": "endCreatetime",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2621129961116850176
+          },
+          {
+            "paramname": "startModifytime",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2621129961116850176
+          },
+          {
+            "paramname": "endModifytime",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2621129961116850176
+          }
+        ]
+      },
+      {
+        "name": "queryWorkbenchReservedStock",
+        "path": "/v2/hzkj/hzkj_ordercenter/hzkj_stock_inventory_data/queryWorkbenchReservedStock",
+        "request": [
+          {
+            "paramname": "id",
+            "paramtype": "Array<Long>",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "createtime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "modifytime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "start_time",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "end_time",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          }
+        ]
+      },
+      {
+        "name": "queryPayment",
+        "path": "/v2/hzkj/hzkj_fund/hzkj_pay_cost_bill/queryPayment",
+        "request": [
+          {
+            "paramname": "id",
+            "paramtype": "Array<Long>",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "createtime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "modifytime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "start_time",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "end_time",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          }
+        ]
+      },
+      {
+        "name": "queryDeliveryNotice",
+        "path": "/v2/hzkj/hzkj_ordercenter/hzkj_deliver_order/queryDeliveryNotice",
+        "request": [
+          {
+            "paramname": "id",
+            "paramtype": "Array<Long>",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "modifytime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "end_modifytime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "createtime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "start_time",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          }
+        ]
+      },
+      {
+        "name": "openapi/bill-relations/query",
+        "path": "/v2/hzkj/ocbsoc/openapi/bill-relations/query",
+        "request": [
+          {
+            "paramname": "billType",
+            "paramtype": "String",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "billNo",
+            "paramtype": "String",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "level",
+            "paramtype": "String",
+            "body_level": "1",
+            "pid": null
+          }
+        ]
+      },
+      {
+        "name": "queryWorkbenchSkuMaterial",
+        "path": "/v2/hzkj/hzkj_commodity/hzkj_sku_record/queryWorkbenchSkuMaterial",
+        "request": [
+          {
+            "paramname": "id",
+            "paramtype": "Array<Long>",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "createtime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "modifytime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "start_time",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "end_time",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          }
+        ]
+      },
+      {
+        "name": "directory/page",
+        "path": "/v2/hzkj/ocbsoc/directory/page",
+        "request": [
+          {
+            "paramname": "query",
+            "paramtype": "DirectoryQuery",
+            "body_level": "1",
+            "pid": null
+          }
+        ]
+      },
+      {
+        "name": "queryOrderList",
+        "path": "/v2/hzkj/hzkj_ordercenter/hzkj_orders/queryOrderList",
+        "request": [
+          {
+            "paramname": "id",
+            "paramtype": "Array<Long>",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "createtime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "modifytime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "start_time",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "end_time",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          }
+        ]
+      },
+      {
+        "name": "analytics/permissions",
+        "path": "/v2/hzkj/hzkj_thirdparty/analytics/permissions",
+        "request": [
+          {
+            "paramname": "query",
+            "paramtype": "AnalyticsQuery",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "tenantId",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609614882533813248
+          },
+          {
+            "paramname": "userId",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609614882533813248
+          },
+          {
+            "paramname": "organizationIds",
+            "paramtype": "List<String>",
+            "body_level": "2",
+            "pid": 2609614882533813248
+          },
+          {
+            "paramname": "scopeRole",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609614882533813248
+          },
+          {
+            "paramname": "queue",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609614882533813248
+          },
+          {
+            "paramname": "afterOrderId",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609614882533813248
+          },
+          {
+            "paramname": "rawAllocationQuantities",
+            "paramtype": "Boolean",
+            "body_level": "2",
+            "pid": 2609614882533813248
+          },
+          {
+            "paramname": "rawWorkbenchFacts",
+            "paramtype": "Boolean",
+            "body_level": "2",
+            "pid": 2609614882533813248
+          },
+          {
+            "paramname": "completed",
+            "paramtype": "Boolean",
+            "body_level": "2",
+            "pid": 2609614882533813248
+          },
+          {
+            "paramname": "timeRange",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609614882533813248
+          },
+          {
+            "paramname": "departmentId",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609614882533813248
+          },
+          {
+            "paramname": "ownerId",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609614882533813248
+          },
+          {
+            "paramname": "warehouseIds",
+            "paramtype": "List<String>",
+            "body_level": "2",
+            "pid": 2609614882533813248
+          },
+          {
+            "paramname": "sortBy",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609614882533813248
+          },
+          {
+            "paramname": "sortOrder",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609614882533813248
+          },
+          {
+            "paramname": "taskStatus",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609614882533813248
+          },
+          {
+            "paramname": "orderIds",
+            "paramtype": "List<String>",
+            "body_level": "2",
+            "pid": 2609614882533813248
+          },
+          {
+            "paramname": "exportManifest",
+            "paramtype": "Boolean",
+            "body_level": "2",
+            "pid": 2609614882533813248
+          },
+          {
+            "paramname": "employeeId",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609614882533813248
+          },
+          {
+            "paramname": "departmentIds",
+            "paramtype": "List<String>",
+            "body_level": "2",
+            "pid": 2609614882533813248
+          },
+          {
+            "paramname": "search",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609614882533813248
+          },
+          {
+            "paramname": "orderNumber",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609614882533813248
+          },
+          {
+            "paramname": "page",
+            "paramtype": "Integer",
+            "body_level": "2",
+            "pid": 2609614882533813248
+          },
+          {
+            "paramname": "pageSize",
+            "paramtype": "Integer",
+            "body_level": "2",
+            "pid": 2609614882533813248
+          }
+        ]
+      },
+      {
+        "name": "employee-orders/page",
+        "path": "/v2/hzkj/ocbsoc/employee-orders/page",
+        "request": [
+          {
+            "paramname": "query",
+            "paramtype": "AnalyticsQuery",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "tenantId",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609628706095813632
+          },
+          {
+            "paramname": "userId",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609628706095813632
+          },
+          {
+            "paramname": "organizationIds",
+            "paramtype": "List<String>",
+            "body_level": "2",
+            "pid": 2609628706095813632
+          },
+          {
+            "paramname": "scopeRole",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609628706095813632
+          },
+          {
+            "paramname": "queue",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609628706095813632
+          },
+          {
+            "paramname": "afterOrderId",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609628706095813632
+          },
+          {
+            "paramname": "rawAllocationQuantities",
+            "paramtype": "Boolean",
+            "body_level": "2",
+            "pid": 2609628706095813632
+          },
+          {
+            "paramname": "rawWorkbenchFacts",
+            "paramtype": "Boolean",
+            "body_level": "2",
+            "pid": 2609628706095813632
+          },
+          {
+            "paramname": "completed",
+            "paramtype": "Boolean",
+            "body_level": "2",
+            "pid": 2609628706095813632
+          },
+          {
+            "paramname": "timeRange",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609628706095813632
+          },
+          {
+            "paramname": "departmentId",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609628706095813632
+          },
+          {
+            "paramname": "ownerId",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609628706095813632
+          },
+          {
+            "paramname": "warehouseIds",
+            "paramtype": "List<String>",
+            "body_level": "2",
+            "pid": 2609628706095813632
+          },
+          {
+            "paramname": "sortBy",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609628706095813632
+          },
+          {
+            "paramname": "sortOrder",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609628706095813632
+          },
+          {
+            "paramname": "taskStatus",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609628706095813632
+          },
+          {
+            "paramname": "orderIds",
+            "paramtype": "List<String>",
+            "body_level": "2",
+            "pid": 2609628706095813632
+          },
+          {
+            "paramname": "exportManifest",
+            "paramtype": "Boolean",
+            "body_level": "2",
+            "pid": 2609628706095813632
+          },
+          {
+            "paramname": "employeeId",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609628706095813632
+          },
+          {
+            "paramname": "departmentIds",
+            "paramtype": "List<String>",
+            "body_level": "2",
+            "pid": 2609628706095813632
+          },
+          {
+            "paramname": "search",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609628706095813632
+          },
+          {
+            "paramname": "orderNumber",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2609628706095813632
+          },
+          {
+            "paramname": "page",
+            "paramtype": "Integer",
+            "body_level": "2",
+            "pid": 2609628706095813632
+          },
+          {
+            "paramname": "pageSize",
+            "paramtype": "Integer",
+            "body_level": "2",
+            "pid": 2609628706095813632
+          }
+        ]
+      },
+      {
+        "name": "queryReceipt",
+        "path": "/v2/hzkj/hzkj_fund/hzkj_receive_bill/queryReceipt",
+        "request": [
+          {
+            "paramname": "id",
+            "paramtype": "Array<Long>",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "createtime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "modifytime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "start_time",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "end_time",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          }
+        ]
+      },
+      {
+        "name": "queryReceiptAdjustment",
+        "path": "/v2/hzkj/hzkj_fund/hzkj_adjust_bill/queryReceiptAdjustment",
+        "request": [
+          {
+            "paramname": "id",
+            "paramtype": "Array<Long>",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "createtime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "modifytime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "start_time",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "end_time",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          }
+        ]
+      },
+      {
+        "name": "fulfillment-orders/ids",
+        "path": "/v2/hzkj/hzkj_ordercenter/fulfillment-orders/ids",
+        "request": [
+          {
+            "paramname": "query",
+            "paramtype": "Query",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "orgNumber",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2616957890140922880
+          },
+          {
+            "paramname": "startModifytime",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2616957890140922880
+          },
+          {
+            "paramname": "endModifytime",
+            "paramtype": "String",
+            "body_level": "2",
+            "pid": 2616957890140922880
+          }
+        ]
+      },
+      {
+        "name": "queryDispatch",
+        "path": "/v2/hzkj/hzkj_logistics/hzkj_deliver_bill/queryDispatch",
+        "request": [
+          {
+            "paramname": "id",
+            "paramtype": "Array<Long>",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "start_modifytime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "end_modifytime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "createtime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "modifytime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          }
+        ]
+      },
+      {
+        "name": "queryWorkbenchEmployees",
+        "path": "/v2/hzkj/base/bos_user/queryWorkbenchEmployees",
+        "request": [
+          {
+            "paramname": "id",
+            "paramtype": "Long",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "departmentIds",
+            "paramtype": "Array<Long>",
+            "body_level": "1",
+            "pid": null
+          }
+        ]
+      },
+      {
+        "name": "queryWorkbenchOrganizations",
+        "path": "/v2/hzkj/base/bos_adminorg/queryWorkbenchOrganizations",
+        "request": [
+          {
+            "paramname": "id",
+            "paramtype": "Long",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "number",
+            "paramtype": "String",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "name",
+            "paramtype": "String",
+            "body_level": "1",
+            "pid": null
+          }
+        ]
+      },
+      {
+        "name": "queryReceiptNotice",
+        "path": "/v2/hzkj/hzkj_einkauf/hzkj_receiptnotice/queryReceiptNotice",
+        "request": [
+          {
+            "paramname": "id",
+            "paramtype": "Array<Long>",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "createtime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "modifytime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "start_time",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "end_time",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          }
+        ]
+      },
+      {
+        "name": "queryCustomerRegistrations",
+        "path": "/v2/hzkj/hzkj_member/hzkj_member_customer/queryCustomerRegistrations",
+        "request": [
+          {
+            "paramname": "id",
+            "paramtype": "Array<Long>",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "createtime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "modifytime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "start_time",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "end_time",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          }
+        ]
+      },
+      {
+        "name": "queryAllocation",
+        "path": "/v2/hzkj/hzkj_ordercenter/hzkj_alloc_bill/queryAllocation",
+        "request": [
+          {
+            "paramname": "id",
+            "paramtype": "Array<Long>",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "modifytime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "createtime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "start_modifytime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "end_modifytime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          }
+        ]
+      },
+      {
+        "name": "queryInbound",
+        "path": "/v2/hzkj/im/im_purinbill/queryInbound",
+        "request": [
+          {
+            "paramname": "id",
+            "paramtype": "Array<Long>",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "createtime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "modifytime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "start_time",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "end_time",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "biztype_name",
+            "paramtype": "String",
+            "body_level": "1",
+            "pid": null
+          }
+        ]
+      },
+      {
+        "name": "queryPurchaseRequisition",
+        "path": "/v2/hzkj/hzkj_einkauf/hzkj_purapplybill/queryPurchaseRequisition",
+        "request": [
+          {
+            "paramname": "id",
+            "paramtype": "Array<Long>",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "createtime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "modifytime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "start_time",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "end_time",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          }
+        ]
+      },
+      {
+        "name": "directory/accountStates",
+        "path": "/v2/hzkj/ocbsoc/directory/accountStates",
+        "request": [
+          {
+            "paramname": "query",
+            "paramtype": "DirectoryQuery",
+            "body_level": "1",
+            "pid": null
+          }
+        ]
+      },
+      {
+        "name": "queryAfterSaleOrders-new",
+        "path": "/v2/hzkj/hzkj_ordercenter/hzkj_after_sale_orders/queryAfterSaleOrders-new",
+        "request": [
+          {
+            "paramname": "id",
+            "paramtype": "Array<Long>",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "start_date",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "end_date",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "start_date_update",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "end_date_update",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          }
+        ]
+      },
+      {
+        "name": "queryPurchase",
+        "path": "/v2/hzkj/hzkj_einkauf/hzkj_purorderbill/queryPurchase",
+        "request": [
+          {
+            "paramname": "id",
+            "paramtype": "Array<Long>",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "createtime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "modifytime",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "start_time",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "end_time",
+            "paramtype": "DateTime",
+            "body_level": "1",
+            "pid": null
+          }
+        ]
+      },
+      {
+        "name": "AtuoQueryChangeRateTable",
+        "path": "/v2/hzkj/base/bd_exrate_tree/AtuoQueryChangeRateTable",
+        "request": [
+          {
+            "paramname": "id",
+            "paramtype": "Long",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "number",
+            "paramtype": "String",
+            "body_level": "1",
+            "pid": null
+          },
+          {
+            "paramname": "name",
+            "paramtype": "String",
+            "body_level": "1",
+            "pid": null
+          }
+        ]
+      }
+    ],
+    "confirmedChanges": [
+      "order-list data.id Array<Long>",
+      "platformOrder creation ID directory",
+      "unified relation path, billType/billNo request, billId/billNo root",
+      "current inventory workbench-inventory-balances/search"
+    ],
+    "retainedUndocumentedProductionApis": [
+      "queryStock",
+      "queryOutboundList"
+    ],
+    "productionWriteCalls": 0,
+    "tokenMigration": "1795651000000-FopOpenApiTokenCache",
+    "localTokenTableVerified": true,
+    "creationDirectoryProbe": {
+      "from": "2026-12-03 17:55:00+08:00",
+      "toExclusive": "2026-12-03 18:00:00+08:00",
+      "count": 10
+    },
+    "automaticIncremental": "created and modified ID directories union; checkpoint after verified publication",
+    "databaseBuild": {
+      "migrations": 81,
+      "rerunExecuted": 0,
+      "tables": 112
+    },
+    "pending": [
+      "Complete production documentation for stock/outbound",
+      "Confirm upstream modification-time coverage across all write paths",
+      "Supply destination server DB and SMTP environment values"
+    ],
+    "officialScheduledCycle": {
+      "status": "succeeded",
+      "version": 1,
+      "lastAttemptAt": "2026-12-03T11:20:14.082Z",
+      "scheduledFor": "2026-12-03T10:30:00.000Z",
+      "nextAttemptAt": "2026-12-03T12:30:00.000Z",
+      "failureCount": 0,
+      "entityRetry": {},
+      "lastSuccessfulCycleAt": "2026-12-03T11:26:18.870Z",
+      "lastStatus": "succeeded",
+      "entities": [
+        {
+          "entityCode": "hzkj_orders",
+          "mode": "incremental",
+          "status": "projection_pending",
+          "pages": 24,
+          "rows": 2376,
+          "changed": 2319,
+          "inserted": 2224,
+          "updated": 95,
+          "unchanged": 57,
+          "sameTimeChanged": 0,
+          "replayed": false,
+          "pendingProjection": 2319
+        },
+        {
+          "entityCode": "hzkj_alloc_bill",
+          "mode": "incremental",
+          "status": "projection_pending",
+          "pages": 5,
+          "rows": 478,
+          "changed": 352,
+          "inserted": 352,
+          "updated": 0,
+          "unchanged": 126,
+          "sameTimeChanged": 0,
+          "replayed": false,
+          "pendingProjection": 638
+        },
+        {
+          "entityCode": "hzkj_deliver_bill",
+          "mode": "incremental",
+          "status": "projection_pending",
+          "pages": 6,
+          "rows": 591,
+          "changed": 497,
+          "inserted": 488,
+          "updated": 9,
+          "unchanged": 94,
+          "sameTimeChanged": 0,
+          "replayed": false,
+          "pendingProjection": 677
+        },
+        {
+          "entityCode": "hzkj_deliver_order",
+          "mode": "incremental",
+          "status": "projection_pending",
+          "pages": 3,
+          "rows": 204,
+          "changed": 201,
+          "inserted": 201,
+          "updated": 0,
+          "unchanged": 3,
+          "sameTimeChanged": 0,
+          "replayed": false,
+          "pendingProjection": 679
+        },
+        {
+          "entityCode": "hzkj_purorderbill",
+          "mode": "incremental",
+          "status": "projection_pending",
+          "pages": 1,
+          "rows": 98,
+          "changed": 94,
+          "inserted": 83,
+          "updated": 11,
+          "unchanged": 4,
+          "sameTimeChanged": 0,
+          "replayed": false,
+          "pendingProjection": 382
+        }
+      ],
+      "network": {
+        "requests": 96,
+        "minStartIntervalMs": 500
+      },
+      "publicationPending": false,
+      "publication": {
+        "applied": 3935,
+        "remaining": 760,
+        "elapsedMs": 162721
+      },
+      "supplemental": {
+        "catalogues": [
+          {
+            "operation": "stock",
+            "imported": true,
+            "rows": 29,
+            "unresolved": 0,
+            "scheduledWindow": {
+              "selection": "modified",
+              "from": "2026-12-03 17:50:00",
+              "includeCreated": true,
+              "toExclusive": "2026-12-03 19:21:43",
+              "watermark": "2026-12-03T11:21:43.000Z"
+            },
+            "status": "succeeded",
+            "replayed": false,
+            "captureMs": 4027,
+            "importMs": 7333
+          },
+          {
+            "operation": "purchase-requisition",
+            "imported": true,
+            "rows": 63,
+            "unresolved": 0,
+            "scheduledWindow": {
+              "selection": "modified",
+              "from": "2026-12-03 17:50:00",
+              "includeCreated": true,
+              "toExclusive": "2026-12-03 19:21:43",
+              "watermark": "2026-12-03T11:21:43.000Z"
+            },
+            "status": "succeeded",
+            "replayed": false,
+            "captureMs": 1497,
+            "importMs": 16
+          },
+          {
+            "operation": "receipt-notice",
+            "imported": true,
+            "rows": 19,
+            "unresolved": 0,
+            "scheduledWindow": {
+              "selection": "modified",
+              "from": "2026-12-03 17:50:00",
+              "includeCreated": true,
+              "toExclusive": "2026-12-03 19:21:43",
+              "watermark": "2026-12-03T11:21:43.000Z"
+            },
+            "status": "succeeded",
+            "replayed": false,
+            "captureMs": 1471,
+            "importMs": 12980
+          },
+          {
+            "operation": "inbound",
+            "imported": true,
+            "rows": 5,
+            "unresolved": 0,
+            "scheduledWindow": {
+              "selection": "modified",
+              "from": "2026-12-03 17:50:00",
+              "includeCreated": true,
+              "toExclusive": "2026-12-03 19:21:43",
+              "watermark": "2026-12-03T11:21:43.000Z"
+            },
+            "status": "succeeded",
+            "replayed": false,
+            "captureMs": 1361,
+            "importMs": 5
+          },
+          {
+            "operation": "outbound-list",
+            "imported": true,
+            "rows": 0,
+            "unresolved": 0,
+            "scheduledWindow": {
+              "selection": "modified",
+              "from": "2026-12-03 17:50:00",
+              "includeCreated": true,
+              "toExclusive": "2026-12-03 19:21:43",
+              "watermark": "2026-12-03T11:21:43.000Z"
+            },
+            "status": "succeeded",
+            "replayed": false,
+            "captureMs": 831,
+            "importMs": 2
+          },
+          {
+            "operation": "receipt",
+            "imported": true,
+            "rows": 24,
+            "unresolved": 0,
+            "scheduledWindow": {
+              "selection": "modified",
+              "from": "2026-12-03 17:50:00",
+              "includeCreated": true,
+              "toExclusive": "2026-12-03 19:21:43",
+              "watermark": "2026-12-03T11:21:43.000Z"
+            },
+            "status": "succeeded",
+            "replayed": false,
+            "captureMs": 1656,
+            "importMs": 7666
+          },
+          {
+            "operation": "payment",
+            "imported": true,
+            "unchanged": true,
+            "rows": 0,
+            "scheduledWindow": {
+              "selection": "modified",
+              "from": "2026-12-03 17:50:00",
+              "includeCreated": true,
+              "toExclusive": "2026-12-03 19:21:43",
+              "watermark": "2026-12-03T11:21:43.000Z"
+            },
+            "status": "succeeded",
+            "replayed": false,
+            "captureMs": 705,
+            "importMs": 1
+          },
+          {
+            "operation": "rma",
+            "imported": true,
+            "rows": 1,
+            "unresolved": 0,
+            "scheduledWindow": {
+              "selection": "modified",
+              "from": "2026-12-03 17:50:00",
+              "includeCreated": true,
+              "toExclusive": "2026-12-03 19:21:43",
+              "watermark": "2026-12-03T11:21:43.000Z"
+            },
+            "status": "succeeded",
+            "replayed": false,
+            "captureMs": 1682,
+            "importMs": 9981
+          },
+          {
+            "operation": "customer-registrations",
+            "imported": true,
+            "rowCount": 9,
+            "unknownCreationTime": 0,
+            "automaticCallsEnabled": false,
+            "rows": 9,
+            "scheduledWindow": {
+              "selection": "modified",
+              "from": "2026-12-03 17:50:00",
+              "includeCreated": true,
+              "toExclusive": "2026-12-03 19:21:43",
+              "watermark": "2026-12-03T11:21:43.000Z"
+            },
+            "status": "succeeded",
+            "replayed": false,
+            "captureMs": 1245,
+            "importMs": 5
+          }
+        ],
+        "relations": {
+          "requested": 20,
+          "published": 19,
+          "incomplete": 1,
+          "failed": 1,
+          "superseded": 0,
+          "pending": 78401
+        }
+      },
+      "maintenance": {
+        "status": "succeeded",
+        "deletedPages": 100
+      },
+      "lastFinishedAt": "2026-12-03T11:26:18.870Z"
+    },
+    "automaticWorker": {
+      "ownedByBackend": true,
+      "backendHealthHttp": 200,
+      "localAutomaticReadEnabled": true,
+      "businessWritesEnabled": false,
+      "relationQueriesPerCycle": 20
+    },
+    "sourceIssues": [
+      {
+        "billNo": "TO260629001502",
+        "code": "BILL_UNAVAILABLE",
+        "meaning": "关联单据删除、跨组织或无权限，源端complete=false"
+      },
+      {
+        "billNo": "IO20260727000001",
+        "code": "USAGE_RECORD_INVALID",
+        "field": "hzkj_sales_order_sku",
+        "meaning": "耗用记录SKU缺失，源端complete=false"
+      }
+    ],
+    "backupRestoreVerification": {
+      "restored": true,
+      "counts": {
+        "typeorm_migrations": 81,
+        "hz_fop_openapi_tokens": 1,
+        "hz_fop_collected_orders": 76626,
+        "hz_fop_collected_entities": 135869,
+        "hz_fop_timestamp_state": 5,
+        "hz_fop_relation_refresh": 78763
+      },
+      "rerunMigrations": 0,
+      "backup": ".runtime/production-integration-review/production-local-backup.dump",
+      "bytes": 1968493560,
+      "serverEnvironmentNotTested": true
+    },
+    "tests": {
+      "backendPassed": 2751,
+      "backendSkipped": 252,
+      "frontendPassed": 1342,
+      "frontendSkipped": 2,
+      "syncAndApiScriptsPassed": 104,
+      "packageAndSchedulerPassed": 28
+    },
+    "httpVerification": [
+      {
+        "path": "/api/health",
+        "status": 200
+      },
+      {
+        "path": "/api/workbench/access",
+        "status": 200
+      },
+      {
+        "path": "/api/workbench/replica/status",
+        "status": 200
+      },
+      {
+        "path": "/api/autoflow/integrations/fop/fulfillment-orders?queue=review&page=1&pageSize=1",
+        "status": 200
+      },
+      {
+        "path": "/api/autoflow/integrations/fop/fulfillment-orders?queue=dispatch&page=1&pageSize=1",
+        "status": 200
+      },
+      {
+        "path": "/api/autoflow/integrations/fop/fulfillment-orders?queue=procurement&page=1&pageSize=1",
+        "status": 200
+      },
+      {
+        "path": "/api/autoflow/integrations/fop/fulfillment-orders?queue=allocation&page=1&pageSize=1",
+        "status": 200
+      },
+      {
+        "path": "/api/autoflow/integrations/fop/fulfillment-orders?queue=shipping&page=1&pageSize=1",
+        "status": 200
+      },
+      {
+        "path": "/api/workbench/analytics/dashboard?chartId=department_receipts&from=2026-11-26&to=2026-12-03",
+        "status": 200
+      },
+      {
+        "path": "/api/workbench/analytics/dashboard?chartId=registrations&from=2026-11-26&to=2026-12-02",
+        "status": 200
+      }
+    ],
+    "serverEnvironmentMissing": [
+      "SMTP_HOST",
+      "SMTP_USER",
+      "SMTP_PASS"
+    ],
+    "archiveSha256": "2f35e8087f911750338ea2a96220f9bbb34769d4b5f4bf506716ce4de6b47293"
+  },
+  "manualProductionSync20261203": {
+    "asOf": "2026-12-04T01:40:31.069Z",
+    "origin": "https://hyperzone.kdgalaxy.com",
+    "webRuntime": "development",
+    "workerRuntime": "production",
+    "workerEnvironmentKey": "WORKBENCH_TIMESTAMP_WORKER_ENVIRONMENT",
+    "firstCycle": {
+      "state": "succeeded",
+      "entities": [
+        {
+          "entityCode": "hzkj_orders",
+          "mode": "incremental",
+          "status": "projection_pending",
+          "pages": 44,
+          "rows": 3988,
+          "changed": 3065,
+          "inserted": 933,
+          "updated": 2132,
+          "unchanged": 923,
+          "sameTimeChanged": 3,
+          "replayed": false,
+          "pendingProjection": 3062
+        },
+        {
+          "entityCode": "hzkj_alloc_bill",
+          "mode": "incremental",
+          "status": "projection_pending",
+          "pages": 11,
+          "rows": 432,
+          "changed": 352,
+          "inserted": 81,
+          "updated": 271,
+          "unchanged": 80,
+          "sameTimeChanged": 0,
+          "replayed": false,
+          "pendingProjection": 495
+        },
+        {
+          "entityCode": "hzkj_deliver_bill",
+          "mode": "incremental",
+          "status": "projection_pending",
+          "pages": 37,
+          "rows": 3247,
+          "changed": 2610,
+          "inserted": 57,
+          "updated": 2553,
+          "unchanged": 637,
+          "sameTimeChanged": 0,
+          "replayed": false,
+          "pendingProjection": 2666
+        },
+        {
+          "entityCode": "hzkj_deliver_order",
+          "mode": "incremental",
+          "status": "projection_pending",
+          "pages": 8,
+          "rows": 14,
+          "changed": 8,
+          "inserted": 6,
+          "updated": 2,
+          "unchanged": 6,
+          "sameTimeChanged": 0,
+          "replayed": false,
+          "pendingProjection": 266
+        },
+        {
+          "entityCode": "hzkj_purorderbill",
+          "mode": "incremental",
+          "status": "projection_pending",
+          "pages": 8,
+          "rows": 117,
+          "changed": 98,
+          "inserted": 3,
+          "updated": 95,
+          "unchanged": 19,
+          "sameTimeChanged": 0,
+          "replayed": false,
+          "pendingProjection": 386
+        }
+      ],
+      "network": {
+        "requests": 222,
+        "minStartIntervalMs": 500
+      },
+      "publication": {
+        "applied": 6115,
+        "remaining": 760,
+        "elapsedMs": 197761
+      },
+      "relations": {
+        "requested": 20,
+        "published": 20,
+        "incomplete": 0,
+        "failed": 0,
+        "superseded": 0,
+        "pending": 79314
+      }
+    },
+    "manualJob": {
+      "state": "succeeded",
+      "entities": [
+        {
+          "mode": "incremental",
+          "rows": 963,
+          "pages": 10,
+          "status": "projection_pending",
+          "changed": 363,
+          "updated": 363,
+          "inserted": 0,
+          "replayed": false,
+          "unchanged": 600,
+          "entityCode": "hzkj_orders",
+          "sameTimeChanged": 0,
+          "pendingProjection": 363
+        },
+        {
+          "mode": "incremental",
+          "rows": 135,
+          "pages": 2,
+          "status": "projection_pending",
+          "changed": 19,
+          "updated": 12,
+          "inserted": 7,
+          "replayed": false,
+          "unchanged": 116,
+          "entityCode": "hzkj_alloc_bill",
+          "sameTimeChanged": 0,
+          "pendingProjection": 162
+        },
+        {
+          "mode": "incremental",
+          "rows": 39,
+          "pages": 1,
+          "status": "projection_pending",
+          "changed": 21,
+          "updated": 10,
+          "inserted": 11,
+          "replayed": false,
+          "unchanged": 18,
+          "entityCode": "hzkj_deliver_bill",
+          "sameTimeChanged": 0,
+          "pendingProjection": 80
+        },
+        {
+          "mode": "incremental",
+          "rows": 25,
+          "pages": 1,
+          "status": "projection_pending",
+          "changed": 19,
+          "updated": 0,
+          "inserted": 19,
+          "replayed": false,
+          "unchanged": 6,
+          "entityCode": "hzkj_deliver_order",
+          "sameTimeChanged": 0,
+          "pendingProjection": 277
+        },
+        {
+          "mode": "incremental",
+          "rows": 32,
+          "pages": 1,
+          "status": "projection_pending",
+          "changed": 1,
+          "updated": 0,
+          "inserted": 1,
+          "replayed": false,
+          "unchanged": 31,
+          "entityCode": "hzkj_purorderbill",
+          "sameTimeChanged": 0,
+          "pendingProjection": 301
+        }
+      ],
+      "network": {
+        "requests": 67,
+        "minStartIntervalMs": 500
+      },
+      "publication": {
+        "applied": 422,
+        "elapsedMs": 155535,
+        "remaining": 761
+      },
+      "relations": {
+        "failed": 0,
+        "pending": 79294,
+        "published": 20,
+        "requested": 20,
+        "incomplete": 0,
+        "superseded": 0
+      }
+    },
+    "http": {
+      "unauthenticated": 401,
+      "nonAdmin": 403,
+      "invalidId": 400,
+      "concurrentRequests": 3,
+      "distinctJobs": 1,
+      "fiveWorkbenchLocalLists": 200
+    },
+    "verification": {
+      "frontendTests": 50,
+      "backendTests": 26,
+      "schedulerTests": 25,
+      "emptyDatabaseMigrations": 82,
+      "migrationRerunExecuted": 0,
+      "tables": 113,
+      "browser": "Login required; no authenticated visual verification"
+    },
+    "boundaries": {
+      "refreshReadsLocalOnly": true,
+      "fopBusinessWrites": false,
+      "catalogueMaxWindowHours": 2,
+      "catalogueBacklogContinuesOnSchedule": true,
+      "pendingProjection": 761
+    }
+  },
+  "unifiedRefresh20261203": {
+    "status": "verified",
+    "behavior": "五个工作台统一使用刷新按钮。管理员显式点击提交或复用采集任务，同时重读本地清单；普通用户刷新本地清单。可见在线页面每5秒查询本地版本，版本变化自动重读，保留筛选和分页。",
+    "protections": [
+      "浏览页面与版本检查不触发FOP采集",
+      "隐藏或离线停止检查",
+      "检查请求串行，失败退避最长60秒",
+      "发布未完成、审核办理弹窗、导出、输入或勾选期间延后更新",
+      "当前账号与归属权限校验，退出后停止"
+    ],
+    "frontendTests": {
+      "suites": 12,
+      "passed": 362
+    },
+    "backendTests": {
+      "suites": 1,
+      "passed": 63
+    },
+    "builds": {
+      "frontend": "passed",
+      "backend": "passed"
+    },
+    "httpVerification": {
+      "health": "ok",
+      "unauthorized": 401,
+      "manualJobsBefore": 1,
+      "manualJobsAfter": 1,
+      "stableVersion": true,
+      "results": [
+        {
+          "status": 200,
+          "milliseconds": 9,
+          "cacheControl": "private, no-store",
+          "available": true,
+          "version": "1ef692d756f406ef153615e14d8d3a90f45a87bc47902ade5ff3536100077c94",
+          "revision": "ce79b730-2b01-4f12-8cce-8696c538285b:e418af51ae1a5898",
+          "pollAfterMs": 5000,
+          "publishing": true
+        },
+        {
+          "status": 200,
+          "milliseconds": 5,
+          "cacheControl": "private, no-store",
+          "available": true,
+          "version": "1ef692d756f406ef153615e14d8d3a90f45a87bc47902ade5ff3536100077c94",
+          "revision": "ce79b730-2b01-4f12-8cce-8696c538285b:e418af51ae1a5898",
+          "pollAfterMs": 5000,
+          "publishing": true
+        },
+        {
+          "status": 200,
+          "milliseconds": 4,
+          "cacheControl": "private, no-store",
+          "available": true,
+          "version": "1ef692d756f406ef153615e14d8d3a90f45a87bc47902ade5ff3536100077c94",
+          "revision": "ce79b730-2b01-4f12-8cce-8696c538285b:e418af51ae1a5898",
+          "pollAfterMs": 5000,
+          "publishing": true
+        }
+      ]
+    },
+    "boundary": "本地发布后页面通常5秒内更新；FOP事实到达仍取决于采集完成时间。当前发布中时保留已展示数据，发布完成后更新。",
+    "visualVerification": "本轮以组件回归、构建和运行中HTTP验证；未完成已登录浏览器视觉验收。"
+  },
+  "sharedProxyLocalDirectory20261204": {
+    "proxyEmployeeNumber": "ID-000005",
+    "proxyUsername": "limingsong",
+    "tenantId": "hyperzone",
+    "companyId": "100000",
+    "directoryRows": 46,
+    "organizationRows": 19,
+    "boundAccounts": 33,
+    "failedBindings": 0,
+    "accountRolesAndScopesUnchanged": true,
+    "skipped": [
+      "Carmen",
+      "Jinfa",
+      "ethan: duplicate identity reserved for administrator"
+    ],
+    "localAccessAccounts": 33,
+    "localAccessUpstreamRequests": 0,
+    "backendTargetedTests": 241,
+    "frontendTargetedTests": 12,
+    "scriptTests": 40,
+    "independentReview": "three findings fixed; focused rerun passed",
+    "migration": "1796350000000-SharedProxyDirectory",
+    "migrationRestoreVerified": "schema plus account/organization/binding data",
+    "emptyDatabaseMigrationsVerified": 83,
+    "businessWritesToFop": false,
+    "remainingGaps": "F08: complete customer/store/material/SKU mapping/warehouse/carrier/channel directory APIs and modification/deletion coverage",
+    "evidenceDirectory": ".runtime/shared-proxy-20261204"
+  },
+  "companyMergedRefresh20261204": {
+    "status": "implemented-and-runtime-applied",
+    "scope": "All authorized workbench users request company-wide incremental collection through the shared integration account; local row authorization unchanged.",
+    "schedule": {
+      "timezone": "Asia/Shanghai",
+      "day": "08:00-20:00 every 30 minutes",
+      "night": "20:00-08:00 every 2 hours",
+      "dailySlots": 30,
+      "minimumStartIntervalMinutes": 10,
+      "joinNextAutomaticWithinMinutes": 10,
+      "idleCoalesceSeconds": 3,
+      "runningLimit": 1,
+      "pendingLimit": 1
+    },
+    "frontend": "Fixed tab-row refresh position; compact queued/collecting/collection complete text; pending counts retained server-side.",
+    "tests": {
+      "frontendPassed": 1352,
+      "frontendSkipped": 2,
+      "backendPassed": 2777,
+      "backendSkipped": 252,
+      "schedulerPassed": 27
+    },
+    "databaseBuild": {
+      "migrations": 84,
+      "rerun": 0,
+      "invalidIndexes": 0
+    },
+    "concurrency": {
+      "concurrentUsers": 20,
+      "initialJobs": 1,
+      "repeatedKeySameJob": true,
+      "successorJobs": 1,
+      "concurrentCycle": "locked",
+      "tenMinuteGate": "not_due",
+      "sourceCalls": 0
+    },
+    "migration": {
+      "queueBackupRestored": true,
+      "rows": 2,
+      "restoredMigrationPassed": true,
+      "applied": [
+        "MergedCollectedSync1796430000000"
+      ],
+      "rerun": 0
+    },
+    "runtimeHttp": {
+      "health": "ok",
+      "ordinaryParticipants": 2,
+      "concurrentRequests": 6,
+      "sharedJobs": 1,
+      "jobId": "0876e297-0b0e-4aab-bf85-d6d4c549ebdc",
+      "state": "pending",
+      "scheduledAt": "2026-12-04T02:40:13.266Z",
+      "createdAt": "2026-12-04T02:36:22.460Z",
+      "lastStartedAt": "2026-12-04T02:30:13.266Z",
+      "companyCountsHidden": true,
+      "nonParticipant": 404,
+      "unauthenticated": 401
+    },
+    "browser": "Local workbench redirects to login; authenticated visual acceptance not completed.",
+    "sourceBusinessWrites": false,
+    "verificationDetails": [
+      "Full frontend and backend suites passed with documented conditional skips.",
+      "Late polling result cannot overwrite a newly queued successor task.",
+      "84 migrations validated from an empty database; business queue backup restored and migration applied with rerun 0."
+    ],
+    "liveTask": {
+      "state": "running",
+      "created_at": "2026-12-04T02:36:22.460Z",
+      "started_at": "2026-12-04T02:40:21.630Z",
+      "finished_at": null
+    }
+  },
+  "expiredSyncQueue20261204": {
+    "status": "implemented-and-runtime-applied",
+    "policy": {
+      "oneRunning": true,
+      "maximumPending": 1,
+      "overrunMinutes": 10,
+      "cancelPendingAtOverrun": true,
+      "newRequestsWhileOverrun": "cancelled receipt plus local refresh, no new source work",
+      "runningCycle": "preserved",
+      "expiredDueGraceMinutes": 10,
+      "expiredAutomaticSlots": "skipped, next future slot only",
+      "incrementalWatermarks": "preserved",
+      "recoveryBackoff": "preserved"
+    },
+    "migration": {
+      "queueBackupRestored": true,
+      "rows": 3,
+      "restoredMigrationPassed": true,
+      "applied": [
+        "ExpireCollectedSyncQueue1796431000000"
+      ],
+      "rerun": 0
+    },
+    "databaseVerification": {
+      "migrations": 85,
+      "rerun": 0,
+      "invalidIndexes": 0
+    },
+    "concurrency": {
+      "concurrentUsers": 20,
+      "initialJobs": 1,
+      "pendingBeforeTimeout": 1,
+      "pendingAfterTimeout": 0,
+      "overrunClicksCancelled": 20,
+      "runningTaskPreserved": true,
+      "expiredTaskNotReplayed": true,
+      "freshRequestAfterCompletion": "pending",
+      "sourceCalls": 0
+    },
+    "frontend": "Queue cancellation is terminal; shows a short cancellation notice, no automatic resubmission and no false completion.",
+    "httpHealth": "ok",
+    "tests": {
+      "frontendFullPassed": 1355,
+      "frontendSkipped": 2,
+      "backendTargetedPassed": 80,
+      "schedulerPassed": 29,
+      "backendFull": "passed",
+      "backendFullPassed": 2781,
+      "backendSkipped": 252
+    },
+    "compatibility": "Dashboard shell now carries the same committed replica revision as local-version; regression test passed.",
+    "upstreamCallsForOverrunVerification": 0,
+    "verificationNotes": [
+      "Initial full regression found a missing dashboard replica revision; fixed and final full regression passed.",
+      "Overrun deadline starts at cycle claim, including setup time.",
+      "Runtime queue migration applied with backup restore and zero migrations on rerun."
+    ]
+  },
+  "sharedSyncNotice20261204": {
+    "status": "implemented-and-runtime-applied",
+    "display": {
+      "running": "同步进行中",
+      "waiting": "等待自动同步",
+      "completed": "采集完成",
+      "failed": "采集未完成"
+    },
+    "receiptAuditState": "cancelled retained in database, presentation follows actual company schedule state via sharedState",
+    "pollingSeconds": {
+      "running": 5,
+      "waiting": 30
+    },
+    "sourceCallsFromProgressPolling": 0,
+    "tests": {
+      "frontendPassed": 41,
+      "backendPassed": 8,
+      "frontendBuild": "passed",
+      "backendBuild": "passed"
+    },
+    "databaseVerification": {
+      "concurrentUsers": 20,
+      "initialJobs": 1,
+      "pendingBeforeTimeout": 1,
+      "pendingAfterTimeout": 0,
+      "overrunClicksCancelled": 20,
+      "runningTaskPreserved": true,
+      "expiredTaskNotReplayed": true,
+      "freshRequestAfterCompletion": "pending",
+      "sourceCalls": 0,
+      "sharedProgress": "running then completed"
+    },
+    "health": "ok"
+  },
+  "productionRestrictionRelease20261204": {
+    "checkedAt": "2026-12-04",
+    "status": "configuration_applied",
+    "scope": "production FOP with local development web; production collector",
+    "enabled": [
+      "automatic_increment",
+      "manual_increment",
+      "manual_approval",
+      "manual_inventory",
+      "manual_supplier_contact"
+    ],
+    "relationRefreshLimit": 500,
+    "preserved": [
+      "local_permissions",
+      "source_identity",
+      "rate_limits",
+      "serial_queue",
+      "10_minute_merge",
+      "day_night_schedule",
+      "retry_backoff",
+      "transaction_watermarks",
+      "operation_idempotency"
+    ],
+    "sourceReadOnlyVerification": [
+      {
+        "name": "currentInventory",
+        "success": true,
+        "rows": 0,
+        "hasTargets": false,
+        "readOnly": true
+      },
+      {
+        "name": "reservedInventory",
+        "success": true,
+        "rows": 1,
+        "hasTargets": false,
+        "readOnly": true
+      },
+      {
+        "name": "supplierPurchase",
+        "success": true,
+        "rows": 1,
+        "hasTargets": false,
+        "readOnly": true
+      },
+      {
+        "name": "approvalReadContext",
+        "success": true,
+        "hasTargets": true,
+        "readOnly": true
+      }
+    ],
+    "businessWritesExecuted": 0,
+    "runtimeConfigurationPending": [
+      "SMTP_HOST",
+      "SMTP_USER",
+      "SMTP_PASS"
+    ],
+    "evidence": ".runtime/production-release-20261204",
+    "validation": {
+      "backendPassed": 2789,
+      "backendSkipped": 254,
+      "syncDeploymentPassed": 42,
+      "frontendBackendBuild": true,
+      "httpHealth": "ok",
+      "localQueryAuthenticated": true,
+      "unauthenticatedStatus": 401,
+      "extraSyncJobsFromQueries": 0,
+      "packageFilesVerified": 945
+    }
   }
 }

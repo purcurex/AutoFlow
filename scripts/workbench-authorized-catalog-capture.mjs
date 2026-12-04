@@ -33,7 +33,9 @@ export function validateCatalogueIdBatch(body,ids,pageSize,{companyId,orgNumber}
    const text=window.selection==='modified'?row.modifytime:row.createtime
    const created=typeof text==='string'?Date.parse(text.replace(' ','T')+(/Z$|[+-]\d\d:\d\d$/.test(text)?'':'+08:00')):NaN
    const from=window.from ? Date.parse(window.from.replace(' ','T')+'+08:00') : -Infinity,to=Date.parse(window.toExclusive.replace(' ','T')+'+08:00')
-   if(!Number.isFinite(created)||Number.isNaN(from)||!Number.isFinite(to)||created<from||window.selection!=='modified'&&created>=to)throw Error('catalog_creation_window_mismatch')
+   const createdTime=typeof row.createtime==='string'?Date.parse(row.createtime.replace(' ','T')+(/Z$|[+-]\d\d:\d\d$/.test(row.createtime)?'':'+08:00')):NaN
+   const newlyCreated=window.includeCreated&&Number.isFinite(createdTime)&&createdTime>=from&&createdTime<to
+   if(!newlyCreated&&(!Number.isFinite(created)||Number.isNaN(from)||!Number.isFinite(to)||created<from||window.selection!=='modified'&&created>=to))throw Error('catalog_creation_window_mismatch')
   }
  }
  return d.rows
@@ -62,7 +64,14 @@ async function captureById(query,operation,directory,scope,m,billType,window,onP
  const orgNumber=scope.orgNumber
  const result=await query({operation:'bill-ids',orgNumber,billType,...(window?.selection==='modified'?{startModifytime:window.from,endModifytime:window.toExclusive}:window?{...(window.from?{startCreatetime:window.from}:{}),endCreatetime:window.toExclusive}:{}),saveResponse:true})
  requireCatalogResponse(result,m,'id_directory',1)
- const ids=validateCatalogueDirectory(JSON.parse(result.raw),orgNumber,billType)
+ let ids=validateCatalogueDirectory(JSON.parse(result.raw),orgNumber,billType)
+ if(window?.includeCreated){
+  const created=await query({operation:'bill-ids',orgNumber,billType,startCreatetime:window.from,endCreatetime:window.toExclusive,saveResponse:true})
+  requireCatalogResponse(created,m,'id_directory',1)
+  const createdIds=validateCatalogueDirectory(JSON.parse(created.raw),orgNumber,billType)
+  m.createdIdDirectory=saveResponse(directory,'created-bill-ids.json',created.raw)
+  ids=[...new Set([...ids,...createdIds])].sort((a,b)=>BigInt(a)<BigInt(b)?-1:1)
+ }
  if(ids.length>m.pageSize*1000)throw Error('catalog_page_limit')
  m.idDirectory=saveResponse(directory,'bill-ids.json',result.raw)
  let writing
@@ -94,15 +103,16 @@ async function captureById(query,operation,directory,scope,m,billType,window,onP
   }
   onProgress?.({status:'capturing',rows:m.rows,total:ids.length,pages:m.pages.length})
  }
- for(let offset=0;offset<ids.length;offset+=m.pageSize)await details(ids.slice(offset,offset+m.pageSize),m.pageSize)
+ try{for(let offset=0;offset<ids.length;offset+=m.pageSize)await details(ids.slice(offset,offset+m.pageSize),m.pageSize)}finally{await drain()}
 
  m.complete=true
 }
 export function validateCatalogPage(body,{pageNo,pageSize,total,seen,companyId,orgNumber}){
  const d=body?.data
  if(body?.status!==true||String(body.errorCode)!=='0'||!d||d.pageNo!==pageNo||d.pageSize!==pageSize||!Number.isSafeInteger(d.totalCount)||d.totalCount<0||total!==undefined&&total!==d.totalCount||!Array.isArray(d.rows)||d.rows.length>pageSize||typeof d.lastPage!=='boolean')throw Error('catalog_page_invalid')
- // Responses must carry the requested exact organization number; row IDs are also checked.
- if(typeof d.filter!=='string'||!/^[\[\]()\p{L}\p{N}_\s.'=,<>:+-]+$/u.test(d.filter)||/\b(or|not)\b/i.test(d.filter)||!d.filter.includes(`org.number = '${orgNumber}'`))throw Error('catalog_scope_unverified')
+ // Accept the exact numeric company scope used by the unified API, or the legacy organization number.
+ const numericCompanyScope=typeof companyId==='string'&&/^[1-9]\d*$/.test(companyId)&&new RegExp(`^\\[?\\s*org\\s+in\\s*\\(\\s*${companyId}\\s*\\)\\s*(?:AND\\s+1\\s*=\\s*1)?\\s*\\]?$`,'i').test(d.filter)
+ if(typeof d.filter!=='string'||!/^[\[\]()\p{L}\p{N}_\s.'=,<>:+-]+$/u.test(d.filter)||/\b(or|not)\b/i.test(d.filter)||(!d.filter.includes(`org.number = '${orgNumber}'`)&&!numericCompanyScope))throw Error('catalog_scope_unverified')
  for(const row of d.rows){if(typeof row.id!=='string'||! /^[1-9]\d{0,30}$/.test(row.id)||seen.has(row.id))throw Error('catalog_duplicate_id');for(const key of ['org_id','createorg_id'])if(row[key]!=null&&row[key]!==companyId)throw Error('catalog_company_mismatch');seen.add(row.id)}
  if(seen.size>d.totalCount||d.lastPage&&seen.size!==d.totalCount||!d.lastPage&&(!d.rows.length||seen.size>=d.totalCount))throw Error('catalog_incomplete_pages')
  return d.totalCount

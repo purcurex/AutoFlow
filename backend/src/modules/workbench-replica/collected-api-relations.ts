@@ -4,7 +4,9 @@ const id=(v:unknown)=>typeof v==='string'&&/^[1-9]\d{0,30}$/.test(v)
 /** A BILL relation establishes document ancestry only, never SKU/quantity allocation. */
 export function normalizeApiRelations(raw:Row,root:{id:string;number:string;kind:string},capturedAt:string){
  const entity=root.kind==='stock'?'hzkj_stock_order_new':'hzkj_orders'
- if(raw?.level!=='BILL'||raw.orderId!==root.id||raw.orderNo!==root.number||!Array.isArray(raw.bills)||!Array.isArray(raw.links)||raw.bills.length>2000||raw.links.length>5000)throw Error('relation_root_or_shape_invalid')
+ const rootId=raw?.billId??raw?.orderId,rootNo=raw?.billNo??raw?.orderNo
+ if(raw?.orderId!==undefined&&raw.orderId!==rootId||raw?.orderNo!==undefined&&raw.orderNo!==rootNo||raw?.entity!==undefined&&raw.entity!==entity||raw?.billType!==undefined&&raw.billType!==(root.kind==='stock'?'stock':'platformOrder'))throw Error('relation_root_or_shape_invalid')
+ if(raw?.level!=='BILL'||rootId!==root.id||rootNo!==root.number||!Array.isArray(raw.bills)||!Array.isArray(raw.links)||raw.bills.length>2000||raw.links.length>5000)throw Error('relation_root_or_shape_invalid')
  const nodes=new Map<string,Row>()
  for(const b of raw.bills){
   if(!id(b.billId)||typeof b.entity!=='string'||!(/^(?:hzkj|im)_[a-z0-9_]+$/.test(b.entity))||typeof b.billNo!=='string'||!b.billNo.trim())throw Error('relation_document_invalid')

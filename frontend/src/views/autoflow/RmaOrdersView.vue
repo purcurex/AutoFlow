@@ -31,7 +31,7 @@ const { defaultDepartmentLabel, departmentOptions, defaultDepartmentValue } = us
 const pages = computed(() => Math.max(1, Math.ceil((result.value?.total ?? 0) / query.value.pageSize)))
 let ticket = 0, exportTicket = 0, disposed = false, controller: AbortController | undefined, exportController: AbortController | undefined
 async function navigate(changes: Record<string, string | number | undefined>) { await router.replace({ query: { ...route.query, ...changes } }) }
-function reloadReplica() { ++exportTicket; exportController?.abort(); exporting.value = false; selected.value = []; exportError.value = ''; copyStatus.value = ''; void load() }
+function reloadReplica() { selected.value = []; void load(true) }
 async function load(refresh = false) {
   if (exporting.value) return
   if (['interception', 'cancellation', 'interception_release'].includes(scalar('rmaType'))) { await navigate({ rmaType: undefined, page: 1 }); if (disposed) return }

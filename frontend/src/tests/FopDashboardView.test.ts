@@ -1,3 +1,5 @@
+import { getWorkbenchQueryVersion, requestCollectedSync } from '@/api/workbench-replica'
+vi.mock('@/api/workbench-replica',()=>({getWorkbenchQueryVersion:vi.fn().mockResolvedValue({available:false,pollAfterMs:5000}),getCollectedSyncStatus:vi.fn().mockResolvedValue({allowed:false,enabled:false,job:null}),requestCollectedSync:vi.fn(),getCollectedSyncJob:vi.fn()}))
 import { clearDashboardSnapshots } from '@/utils/dashboard-snapshot'
 import { clearDashboardExceptionCache } from '@/utils/dashboard-exception-cache'
 import { getFopOrders } from '@/api/fop-orders'
@@ -29,9 +31,9 @@ const sample: FopDashboardData = {
 }
 const linkedQueue = (link: VueWrapper) => (link.props() as { to: { query: { queue: string } } }).to.query.queue
 function dashboardFixture(data: FopDashboardData): FopDashboardData { return { ...data, departmentReceipts: { ...data.receipts, departments: data.receipts.departments.map(item => ({ ...item, salespeople: [] })) } } }
-function mountView() {
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { template: '<div />' } }, { path: '/workbench/:role/receipts', name: 'RoleWorkbenchReceipts', component: { template: '<div />' } }] })
-  return mount(FopDashboardView, { global: { plugins: [router, createI18n({ legacy: false, locale: 'zh-CN', messages: {} })], stubs: { RouterLink: RouterLinkStub } } })
+function mountView(stubLinks = true) {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { template: '<div />' } }, { path: '/workbench/:role', name: 'RoleWorkbench', component: { template: '<div />' } }, { path: '/workbench/:role/receipts', name: 'RoleWorkbenchReceipts', component: { template: '<div />' } }] })
+  return mount(FopDashboardView, { global: { plugins: [router, createI18n({ legacy: false, locale: 'zh-CN', messages: {} })], stubs: stubLinks ? { RouterLink: RouterLinkStub } : {} } })
 }
 describe('FOP Dashboard interactions', () => {
   it('renders the last snapshot immediately while refresh is pending',async()=>{
@@ -51,7 +53,26 @@ describe('FOP Dashboard interactions', () => {
   })
 
   afterEach(() => vi.useRealTimers())
-  beforeEach(() => { clearDashboardSnapshots(); vi.mocked(getFopDashboardCharts).mockReset().mockResolvedValue(dashboardFixture(structuredClone(sample))); clearDashboardExceptionCache(); vi.mocked(getFopOrders).mockReset().mockResolvedValue({total:1,items:[{id:"authorized",orderNumber:"AUTHORIZED-ORDER",exception:{type:"allocation_exception",reason:"需要跟进配货"}}]} as never); vi.mocked(getFopDataAccess).mockClear(); vi.mocked(getFopDashboard).mockReset().mockResolvedValue(dashboardFixture(structuredClone(sample))) })
+  beforeEach(() => { vi.mocked(getWorkbenchQueryVersion).mockReset().mockResolvedValue({available:false,pollAfterMs:5000}); vi.mocked(requestCollectedSync).mockClear(); clearDashboardSnapshots(); vi.mocked(getFopDashboardCharts).mockReset().mockResolvedValue(dashboardFixture(structuredClone(sample))); clearDashboardExceptionCache(); vi.mocked(getFopOrders).mockReset().mockResolvedValue({total:1,items:[{id:"authorized",orderNumber:"AUTHORIZED-ORDER",exception:{type:"allocation_exception",reason:"需要跟进配货"}}]} as never); vi.mocked(getFopDataAccess).mockClear(); vi.mocked(getFopDashboard).mockReset().mockResolvedValue(dashboardFixture(structuredClone(sample))) })
+  it('refreshes pending card totals and exceptions when a local publication changes, without starting FOP collection',async()=>{
+    vi.useFakeTimers(); vi.spyOn(document,'visibilityState','get').mockReturnValue('visible')
+    const replica={readMode:'local' as const,dataMode:'collected' as const,datasetId:'b',revision:'r1',sourceSyncedAt:null}
+    vi.mocked(getFopDashboard).mockResolvedValue({...dashboardFixture(sample),localAnalytics:true,replica} as any)
+    vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({available:true,version:'v1',revision:'r1',publishing:false,pollAfterMs:5000})
+    const wrapper=mountView();await flushPromises()
+    expect(wrapper.findAll('.summary-card')[0]!.find('strong').text()).toBe('1')
+    vi.mocked(getFopDashboard).mockResolvedValue({...dashboardFixture(sample),localAnalytics:true,replica:{...replica,revision:'r2'},queues:{...sample.queues,review:0,dispatch:4}} as any)
+    vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({available:true,version:'v2',revision:'r2',publishing:true,pollAfterMs:5000})
+    await vi.advanceTimersByTimeAsync(5000);expect(getFopDashboard).toHaveBeenCalledTimes(1)
+    vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({available:true,version:'v2',revision:'r2',publishing:false,pollAfterMs:5000})
+    await vi.advanceTimersByTimeAsync(5000);await flushPromises()
+    expect(getFopDashboard).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(getFopDashboard).mock.lastCall?.[3]).toEqual({force:true})
+    expect(wrapper.findAll('.summary-card')[0]!.find('strong').text()).toBe('0')
+    expect(getFopOrders).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(10000);expect(getFopDashboard).toHaveBeenCalledTimes(2)
+    expect(requestCollectedSync).not.toHaveBeenCalled();wrapper.unmount();vi.restoreAllMocks()
+  })
   it('loads exceptions without waiting for dashboard aggregates', async () => {
     vi.mocked(getFopDashboard).mockImplementationOnce(() => new Promise(() => {}))
     const wrapper = mountView(); await flushPromises()
@@ -131,11 +152,40 @@ describe('FOP Dashboard interactions', () => {
     const wrapper = mountView(); await flushPromises()
     const purchase = wrapper.findAll('.summary-card')[2]!
     expect(purchase.find('strong').text()).toBe('19')
-    const links = purchase.findAllComponents(RouterLinkStub)
+    expect(purchase.findComponent(RouterLinkStub).props('to')).toMatchObject({ params: { role: 'procurement' }, query: { queue: 'procurement' } })
+    const links = purchase.find('.card-queues').findAllComponents(RouterLinkStub)
     expect(links.map(linkedQueue)).toEqual(['procurement', 'procurement_shipping'])
     expect(links.map((link: VueWrapper) => link.text())).toEqual(['待采购 12', '已采购待发货 7'])
     const taskLinks = wrapper.find('.task-panel').findAllComponents(RouterLinkStub)
     expect(taskLinks.map(linkedQueue)).toEqual(['allocation', 'allocation_review'])
+    expect(wrapper.find('a a').exists()).toBe(false)
+    wrapper.unmount()
+  })
+  it.each([0, 7])('navigates combined card headings and counts to default queues, including zero counts (%s)', async count => {
+    vi.mocked(getFopDashboard).mockResolvedValue({ ...dashboardFixture(sample),
+      queues: { ...sample.queues, procurement: count, allocation: count },
+      queueBreakdown: {
+        procurement: [{ queue: 'procurement', count, state: 'ready' }, { queue: 'procurement_shipping', count: 0, state: 'ready' }],
+        allocation: [{ queue: 'allocation', count, state: 'ready' }, { queue: 'allocation_review', count: 0, state: 'ready' }],
+      },
+    })
+    const wrapper = mountView(false); await flushPromises()
+    const router = wrapper.vm.$router
+    for (const [role, queue] of [['procurement', 'procurement'], ['allocation', 'allocation_review']]) {
+      for (const selector of ['.card-top', 'strong']) {
+        await router.push('/')
+        await wrapper.get(`.summary-card.${role} ${selector}`).trigger('click')
+        await flushPromises()
+        expect(router.currentRoute.value).toMatchObject({ name: 'RoleWorkbench', params: { role }, query: { queue } })
+      }
+    }
+    for (const [role, queues] of [['procurement', ['procurement', 'procurement_shipping']], ['allocation', ['allocation', 'allocation_review']]] as const) {
+      const links = wrapper.findAll(`.summary-card.${role} .card-queues a`)
+      for (const [index, queue] of queues.entries()) {
+        await links[index]!.trigger('click'); await flushPromises()
+        expect(router.currentRoute.value).toMatchObject({ name: 'RoleWorkbench', params: { role }, query: { queue } })
+      }
+    }
     expect(wrapper.find('a a').exists()).toBe(false)
     wrapper.unmount()
   })

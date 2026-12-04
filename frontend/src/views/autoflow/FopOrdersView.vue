@@ -242,7 +242,7 @@ const columnCount = computed(() => 8 - (pendingOutbound.value ? 2 : 0)
   + (queue.value === 'procurement_shipping' ? 1 : 0))
 let requestId = 0
 
-function reloadReplica() { inventoryOrderIds.value = undefined; recipientOrderId.value = undefined; followUpOrder.value = undefined; clearApproval(); approvalNeedsRefresh = false; cancelExport(); selectedOrders.value = []; void load(true) }
+function reloadReplica() { clearApproval(); selectedOrders.value = []; void load(false, false, true) }
 async function load(reset = false, afterApproval = false, refresh = false) {
   currentTime.value = Date.now()
   if (approvalOrderIds.value && !afterApproval) return
@@ -487,7 +487,7 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
 
 <template>
   <div class="fulfillment-page" :aria-busy="busy">
-      <WorkbenchTaskHeading :data-availability="data?.dataAvailability" :replica="data?.replica" :sync-disabled="busy || !!exporting || !!approvalOrderIds" @replica-synced="reloadReplica" class="list-heading" :title="completed ? completedNames[role][zh ? 0 : 1] : (queue ? labels[queue] : text('履约订单', 'Fulfillment orders')) + (queue && !['exceptions', 'allocation_review', 'procurement_shipping'].includes(queue) ? text('清单', ' orders') : '')" :description="completed ? role === 'sales' ? text('单据状态为已审核的履约订单，默认按客户付款时间查询近一月。', 'Approved fulfillment orders, defaulting to the last month by customer payment time.') : undefined : queue ? descriptions[queue] : undefined"></WorkbenchTaskHeading>
+      <WorkbenchTaskHeading :data-availability="data?.dataAvailability" :replica="data?.replica" :sync-disabled="busy || !!exporting || !!approvalOrderIds || !!inventoryOrderIds || !!recipientOrderId || !!followUpOrder || !!sourceSelection" @replica-synced="reloadReplica" class="list-heading" :title="completed ? completedNames[role][zh ? 0 : 1] : (queue ? labels[queue] : text('履约订单', 'Fulfillment orders')) + (queue && !['exceptions', 'allocation_review', 'procurement_shipping'].includes(queue) ? text('清单', ' orders') : '')" :description="completed ? role === 'sales' ? text('单据状态为已审核的履约订单，默认按客户付款时间查询近一月。', 'Approved fulfillment orders, defaulting to the last month by customer payment time.') : undefined : queue ? descriptions[queue] : undefined"></WorkbenchTaskHeading>
       <p v-if="queue === 'shipping' && warehouseStage === 'pending_review'" class="read-only-note">{{ text('已齐套未审核已归入配货工作台。', 'Allocation approval is tracked in the Allocation Workbench.') }} <button class="clear-selection" @click="navigate({ warehouseStage: undefined, page: 1 })">{{ text('查看待出库清单', 'View pending outbound') }}</button></p>
       <p v-if="copyMessage" class="copy-feedback" role="status">{{ copyMessage }}</p>
       <section class="list-panel">

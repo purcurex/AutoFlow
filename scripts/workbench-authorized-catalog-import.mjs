@@ -19,7 +19,12 @@ function loadIdCatalogue(directory,scope,m){
   if(createHash('sha256').update(raw).digest('hex')!==entry.sha256)throw Error('catalog_hash_mismatch')
   return JSON.parse(raw)
  }
- const ids=validateCatalogueDirectory(readChecked(m.idDirectory),scope.orgNumber,billType)
+ let ids=validateCatalogueDirectory(readChecked(m.idDirectory),scope.orgNumber,billType)
+ if(m.scheduledWindow?.includeCreated){
+  if(m.createdIdDirectory?.file!=='created-bill-ids.json')throw Error('catalog_id_manifest_invalid')
+  const created=validateCatalogueDirectory(readChecked(m.createdIdDirectory),scope.orgNumber,billType)
+  ids=[...new Set([...ids,...created])].sort((a,b)=>BigInt(a)<BigInt(b)?-1:1)
+ }
  if(m.rows!==ids.length||!m.scheduledWindow&&m.pages.length!==Math.ceil(ids.length/m.pageSize)||m.pages.length>ids.length)throw Error('catalog_count_mismatch')
  const rows=[]
  let offset=0
@@ -62,7 +67,7 @@ export async function importCatalogues({config:c,db,directory,only=catalogOperat
    const bs=await q.query("SELECT * FROM hz_fop_collected_batches WHERE state='active' AND tenant_id=$1 AND company_id=$2 FOR UPDATE",[scope.tenantId,scope.companyId]);if(bs.length!==1)throw Error('active_batch_scope_changed');const b=bs[0],{m,rows}=capture
    const orderSql='SELECT source_id,order_number,owner_employee_id,customer_id,display,raw FROM hz_fop_collected_orders WHERE batch_id=$1'
    const purchaseIds=page&&op==='receipt-notice'?rows.flatMap(row=>(row.entryentity??[]).flatMap(line=>(line.entryentity_lk??[]).map(ref=>String(ref.entryentity_lk_sbillid)))):[]
-   const entities=!page&&['stock','receipt-notice'].includes(op)
+   const entities=!page&&['stock','receipt','receipt-notice'].includes(op)
     ?await q.query('SELECT * FROM hz_fop_collected_entities WHERE batch_id=$1',[b.id])
     :op==='stock'?await q.query("SELECT * FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type='stock_orders' AND source_id=ANY($2::text[])",[b.id,rows.map(row=>row.id)])
     :purchaseIds.length?await q.query("SELECT * FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type='purchase' AND source_id=ANY($2::text[])",[b.id,purchaseIds]):[]
@@ -170,6 +175,11 @@ export async function importCatalogues({config:c,db,directory,only=catalogOperat
     return {operation:op,imported:true,rows:saved,unresolved}
    }
    if(['stock','receipt'].includes(op))await q.query("UPDATE hz_fop_collected_batches SET metadata=jsonb_set(metadata,'{analyticsCaptures}',coalesce(metadata->'analyticsCaptures','{}')||$2::jsonb) WHERE id=$1",[b.id,JSON.stringify({[op]:{companyId:b.company_id,capturedAt:m.capturedAt,rowCount:m.scheduledWindow?(b.metadata?.analyticsCaptures?.[op]?.rowCount??saved):saved,coverage:m.scheduledWindow?(b.metadata?.analyticsCaptures?.[op]?.coverage??'scheduled_window'):m.creationWindow?'creation_window':'full_company_scan',complete:m.scheduledWindow?b.metadata?.analyticsCaptures?.[op]?.complete===true:!m.creationWindow,consistentSnapshot:false}})]);
+   if(['stock','receipt'].includes(op)){
+    await runtime('workbench-replica/stock-payment-fallback').refreshStockPaymentFallback(q,b.id,b.company_id)
+    if(op==='receipt')await runtime('workbench-replica/stock-payment-fallback').refreshFulfillmentPaymentFallback(q,b.id,b.company_id)
+   }
+   if(op==='receipt')await r('../scripts/workbench-stock-native.cjs').refreshStockNative(q,b.id,{projector:runtime('fop-data/collected-stock-native').projectCollectedStockNative})
    if(op==='stock'){
     await r('../scripts/workbench-stock-native.cjs').refreshStockNative(q,b.id,{projector:runtime('fop-data/collected-stock-native').projectCollectedStockNative})
     if(!m.creationWindow){

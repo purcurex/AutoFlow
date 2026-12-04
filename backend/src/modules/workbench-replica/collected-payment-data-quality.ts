@@ -1,5 +1,6 @@
+import { zeroAmountSampleOrderSql } from '../fop-data/order-document-type'
 /** Missing dates need an explicit source null and a verified same-company capture. */
-export const collectedPaymentDataExceptionSql = `(raw_payment_status='1' AND paid_at IS NULL
+export const collectedPaymentDataExceptionSql = `(NOT ${zeroAmountSampleOrderSql()} AND raw_payment_status='1' AND paid_at IS NULL
  AND raw->>'id'=source_id AND raw->>'hzkj_receipt_status'='1'
  AND jsonb_exists(raw,'hzkj_receipt_date') AND NULLIF(trim(raw->>'hzkj_receipt_date'),'') IS NULL
  AND ((display->'paymentDataCheck'->>'source'='fop_targeted_query'

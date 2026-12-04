@@ -59,6 +59,8 @@ export function buildReplicaOrganization(user: User, workspaceOwner: string, nod
   const userCounts=new Map<string,number>()
   for(const member of members)if(member.fopUserId)userCounts.set(member.fopUserId,(userCounts.get(member.fopUserId)??0)+1)
   for(const member of members)if(member.fopUserId&&userCounts.get(member.fopUserId)!==1)delete member.fopUserId
+  if (user.role !== 'admin' && (scope.role === 'department_manager' || user.fopBindingDetails?.verificationKind === 'directory')
+    && (own.length !== 1 || !members.some(member => member.localEmployeeId === own[0].id))) deny('Current employee directory mapping is unavailable')
   let departments=nodes.filter(node=>node.kind==='department'), visible=members, departmentId:string|null=null, employeeId:string|null=null
   if(scope.role==='department_manager') {
     departmentId=scope.departmentId

@@ -16,5 +16,6 @@
   "workbench-customer-registrations-import.cjs",
   "workbench-customer-registrations-capture.mjs",
   "fop-interface-policy.cjs",
-  "fop-budgeted-fetch.mjs"
+  "fop-budgeted-fetch.mjs",
+  "workbench-directory-sync.mjs"
 ]

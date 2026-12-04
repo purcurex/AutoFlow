@@ -21,6 +21,7 @@ export interface FopBindingEmployeePage {
 
 /** 只保存经平台认证和目录复核的映射，不保存员工密码或任何访问令牌。 */
 export interface FopEmployeeBindingDetails {
+  verificationKind?: 'directory' | 'personal_identity'
   /** 旧绑定可能未记录工号，重新绑定时必须经目录核验。 */
   employeeNumber?: string | null
   username: string

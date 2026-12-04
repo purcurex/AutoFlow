@@ -34,7 +34,7 @@ const { defaultDepartmentLabel, departmentOptions, defaultDepartmentValue } = us
 const pages = computed(() => Math.max(1, Math.ceil((result.value?.total ?? 0) / query.value.pageSize)))
 let ticket = 0, exportTicket = 0, disposed = false, controller: AbortController | undefined, exportController: AbortController | undefined
 async function navigate(changes: Record<string, string | number | undefined>) { await router.replace({ query: { ...route.query, ...changes } }) }
-function reloadReplica() { ++exportTicket; exportController?.abort(); exporting.value = false; selected.value = []; exportError.value = ''; copyStatus.value = ''; void load() }
+function reloadReplica() { selected.value = []; void load(true) }
 async function load(refresh = false) {
   if (exporting.value) return
   contact.value = undefined
@@ -67,7 +67,7 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
 
 <template>
   <section class="purchase-returns">
-    <WorkbenchTaskHeading :data-availability="result?.dataAvailability" :replica="result?.replica" :sync-disabled="loading || exporting" @replica-synced="reloadReplica" :title="text('采购退货清单', 'Purchase returns')" :description="text('按履约订单跟进采购退货，关联退货单及物流信息，相关操作在 FOP 完成。', 'Track purchase returns by fulfillment order; process returns in FOP.')"></WorkbenchTaskHeading>
+    <WorkbenchTaskHeading :data-availability="result?.dataAvailability" :replica="result?.replica" :sync-disabled="loading || exporting || !!contact" @replica-synced="reloadReplica" :title="text('采购退货清单', 'Purchase returns')" :description="text('按履约订单跟进采购退货，关联退货单及物流信息，相关操作在 FOP 完成。', 'Track purchase returns by fulfillment order; process returns in FOP.')"></WorkbenchTaskHeading>
     <div class="return-panel">
       <form class="workbench-filter-toolbar" @submit.prevent="navigate({ search: search.trim() || undefined, page: 1 })">
           <div class="workbench-inline-actions"><WorkbenchRefreshControl :busy="loading" :disabled="loading || exporting" :refreshed-at="result?.refreshedAt" @refresh="load(true)" /></div>

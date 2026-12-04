@@ -83,6 +83,7 @@ const AMOUNTS: Record<CollectedAnalyticsEntityType, FieldMap> = {
 }
 const DATES: Record<CollectedAnalyticsEntityType, FieldMap> = {
   fulfillment: { businessAt: 'hzkj_bizdate', paidAt: 'hzkj_receipt_date', sourcePaidAt: 'hzkj_datetimefield', syncedAt: 'hzkj_syncdate' },
+  // Stock revenue periods use the stock order's payment time, never creation/audit time.
   stock: { businessAt: 'hzkj_bizdate', paidAt: 'hzkj_receipt_date' },
   purchase: { businessAt: 'hzkj_biztime', paidAt: 'hzkj_pay_time', closedAt: 'hzkj_closedate', cancelledAt: 'hzkj_canceldate', changedAt: 'hzkj_changedate' },
   dispatch: { freightConfirmedAt: 'hzkj_actual_freight_time', pushedAt: 'hzkj_push_time', trackingLatestAt: 'hzkj_track_latest_time', trackingSyncedAt: 'hzkj_track_sync_time' },

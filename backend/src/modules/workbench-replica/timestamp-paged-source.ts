@@ -18,7 +18,7 @@ const billTypes: Record<string,string> = {
 const legacyEntities = ['hzkj_orders','hzkj_alloc_bill','hzkj_deliver_bill','hzkj_deliver_order']
 export interface TimestampPagedProfile {
  version:2; protocol:'ordinary_modified_pages'; tenantId:string;companyId:string;entityCode:string;orgNumber:string
- useBillIds?:boolean; packageVersion:'2026-11-16'; readOnly:true; acknowledgeEventualConsistency:boolean
+ useBillIds?:boolean; includeCreated?:boolean; packageVersion:'2026-11-16'; readOnly:true; acknowledgeEventualConsistency:boolean
 }
 type QueryTransport=(parameters:Record<string,unknown>)=>Promise<{report:{success:boolean;errorCategory?:string};rows:unknown[];raw:string|null}>
 /** Parse the observed native AND grammar, never predicates embedded in quoted values.
@@ -78,6 +78,7 @@ export function assertCompanyConjunction(filter:unknown,companyId:string,orgNumb
 /** Uses the existing bounded/paused OpenAPI transport. Tenant is configuration context, not a fabricated server proof. */
 export class TimestampPagedSource implements TimestampNumberedSource {
  private get billType(){return this.profile.useBillIds===false?undefined:billTypes[this.profile.entityCode]}
+ get selectsCreationAndModification(){return this.profile.includeCreated===true&&this.selectsById}
  get selectsById(){return this.ordering==='id'}
  get ordering():'modified'|'id'{return this.profile.entityCode==='hzkj_orders'||this.billType?'id':'modified'}
  private directory:{key:string;ids:string[]}|null=null
@@ -102,7 +103,7 @@ export class TimestampPagedSource implements TimestampNumberedSource {
   const definition=TIMESTAMP_PAGED_OPERATIONS[this.profile.entityCode as keyof typeof TIMESTAMP_PAGED_OPERATIONS]
   // DTS DateTime examples use UTC+8 wall-clock seconds; the persisted W uses the exact same instant.
   const wall=(v:string)=>{const t=sourceTime(v);if(t%1000000000n!==0n)throw Error('timestamp_window_precision');return new Date(Number(t/1000000n)+8*3600000).toISOString().slice(0,19).replace('T',' ')}
-  const billType=this.billType
+  const billType=this.billType??(q.byCreation&&this.profile.includeCreated&&scope.entityCode==='hzkj_orders'?'platformOrder':undefined)
   if(billType||this.profile.entityCode==='hzkj_orders'&&!q.byCreation){
    const key=JSON.stringify([scope,q.from,q.to,q.pageSize])
    if(q.pageNo===1){
@@ -117,7 +118,21 @@ export class TimestampPagedSource implements TimestampNumberedSource {
     if(d.ids.length>100000)throw Error('timestamp_directory_response_too_large')
     const ids=d.ids.map(sourceId)
     if(ids.some((id:string,i:number)=>i>0&&BigInt(id)<=BigInt(ids[i-1])))throw Error('timestamp_directory_invalid')
-    this.directory={key,ids}
+    if(!q.byCreation&&this.selectsCreationAndModification){
+     const creationType=billType??'platformOrder'
+     const created=await this.query({operation:'bill-ids',billType:creationType,orgNumber:this.profile.orgNumber,startCreatetime:wall(q.from),endCreatetime:wall(q.to),saveResponse:true})
+     this.assertReady(scope)
+     if(created.report.errorCategory==='response-too-large')throw Error('timestamp_directory_response_too_large')
+     if(!created.report.success||!created.raw)throw Error('timestamp_source_rejected')
+     const c=JSON.parse(created.raw).data
+     if(c?.orgNumber!==this.profile.orgNumber||c.billType!==creationType||!Array.isArray(c.ids)||String(c.total)!==String(c.ids.length))throw Error('timestamp_directory_scope_invalid')
+     const createdIds=c.ids.map(sourceId)
+     if(createdIds.some((id:string,i:number)=>i>0&&BigInt(id)<=BigInt(createdIds[i-1])))throw Error('timestamp_directory_invalid')
+     ids.push(...createdIds)
+    }
+    const union=[...new Set<string>(ids)].sort((a,b)=>BigInt(a)<BigInt(b)?-1:1)
+    if(union.length>100000)throw Error('timestamp_directory_response_too_large')
+    this.directory={key,ids:union}
    }
    if(!this.directory||this.directory.key!==key)throw Error('timestamp_directory_required')
    const ids=this.directory.ids.slice((q.pageNo-1)*q.pageSize,q.pageNo*q.pageSize),totalCount=this.directory.ids.length
@@ -126,7 +141,7 @@ export class TimestampPagedSource implements TimestampNumberedSource {
    const remainingIds=ids.filter(id=>!q.deferredPurchaseIds?.has(id))
    const fetchDetails=async(batch:string[],pageSize:number):Promise<TimestampDocument[]>=>{
     const result=await this.query({operation:definition.operation,orgNumber:this.profile.orgNumber,ids:batch,pageNo:1,pageSize,saveResponse:true,
-     ...(!q.byCreation&&['shipment','allocation','deliveryNotice'].includes(billType??'')?{startModifytime:wall(q.from),endModifytime:wall(q.to)}:{}),
+     ...(!q.byCreation&&['shipment','allocation','deliveryNotice'].includes(billType??'')?{startModifytime:this.selectsCreationAndModification?'1970-01-01 00:00:00':wall(q.from),endModifytime:wall(q.to)}:{}),
      ...(['order-list','purchase','stock','purchase-requisition','delivery-notice'].includes(definition.operation)?{startTime:'1970-01-01 00:00:00',endTime:wall(q.to)}:{})})
     this.assertReady(scope)
     if(result.report.errorCategory==='response-too-large'){
@@ -150,7 +165,8 @@ export class TimestampPagedSource implements TimestampNumberedSource {
      const row={id,companyId:scope.companyId,createdAt:this.time(raw.createtime),modifiedAt:this.time(raw.modifytime),raw}
      validateTimestampDocument(row,scope)
      const selectedTime=q.byCreation?row.createdAt:row.modifiedAt
-     if(!selectedTime||sourceTime(selectedTime)<sourceTime(q.from)||q.byCreation&&sourceTime(selectedTime)>=sourceTime(q.to))throw Error('timestamp_row_outside_window')
+     const newlyCreated=!q.byCreation&&this.selectsCreationAndModification&&row.createdAt&&sourceTime(row.createdAt)>=sourceTime(q.from)&&sourceTime(row.createdAt)<sourceTime(q.to)
+     if(!newlyCreated&&(!selectedTime||sourceTime(selectedTime)<sourceTime(q.from)||q.byCreation&&sourceTime(selectedTime)>=sourceTime(q.to)))throw Error('timestamp_row_outside_window')
      return row
     })
    }

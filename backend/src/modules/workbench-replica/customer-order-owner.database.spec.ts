@@ -27,8 +27,25 @@ integration('customer chart owners in isolated PostgreSQL TEMP tables', () => {
       CREATE TEMP TABLE hz_fop_collected_customer_registrations(batch_id text,company_id text,source_id text,source_entity text,source_owner_user_id text,PRIMARY KEY(batch_id,source_id));
       INSERT INTO hz_fop_collected_customer_registrations VALUES('b','100000','c1','hzkj_member_customer','u2'),('b','200000','c2','hzkj_member_customer','u2'),('other','100000','c3','hzkj_member_customer','u2')`)
     for (const [id, customer] of [['1', 'c1'], ['2', 'c1'], ['3', 'c2'], ['4', 'c3'], ['5', 'missing']]) {
-      await client.query(`INSERT INTO hz_fop_collected_analytics_facts VALUES('b','100000','fulfillment',$1,$1,'2026-11-05','alice','{"hzkj_total_amount":"10.25"}',$2,3,'C','USD')`, [id, JSON.stringify({ customer: { id: customer, name: 'Customer' }, scope: { verified: true, companyId: '100000' }, sourceOwnershipVerified: true })])
+      await client.query(`INSERT INTO hz_fop_collected_analytics_facts VALUES('b','100000','fulfillment',$1,$1,'2026-11-05','alice','{"hzkj_total_amount":"10.25","hzkj_receipt_status":"1"}',$2,3,'C','USD')`, [id, JSON.stringify({ customer: { id: customer, name: 'Customer' }, scope: { verified: true, companyId: '100000' }, sourceOwnershipVerified: true })])
     }
+  })
+  it.each(['department_receipts','salesperson_receipts','customer_orders'])('adds only paid unrefunded full-stock orders for %s without multiplying by consumption',async chartId=>{
+    await client.query('SAVEPOINT revenue_case')
+    try {
+      for(const [id,type,status,amount,refund] of [['stock-paid','1','2','100.25','none'],['deposit','2','2','200','none'],['stock-unpaid','1','1','300','none'],['stock-partial-refund','1','2','400','partial_refunded'],['stock-refunded','1','2','500','refunded'],['stock-empty-refund','1','2','600',''],['stock-missing-refund','1','2','700',undefined]]){
+        await client.query(`INSERT INTO hz_fop_collected_analytics_facts VALUES('b','100000','stock',$1,$1,'2026-11-05','alice',$2,$3,2,'C',NULL)`,[id,JSON.stringify({hzkj_stock_type:type,hzkj_refund_status:refund,hzkj_orderstatus:status,hzkj_order_amount:amount,hzkj_sale_order_use:[{id:1},{id:2}]}),JSON.stringify({customer:{id:'c1',name:'Customer'},scope:{verified:true,companyId:'100000'},sourceOwnershipVerified:true})])
+      }
+      await client.query("INSERT INTO hz_fop_collected_analytics_facts SELECT batch_id,company_id,entity_type,'unpaid','unpaid',paid_at,owner_employee_id,jsonb_set(raw,'{hzkj_receipt_status}','\"0\"'),facts,quantity,raw_status,currency_code FROM hz_fop_collected_analytics_facts WHERE source_id='1'")
+      const result=await run({chartId})
+      expect(Number(result.amountsByCurrency[0].amount)).toBe(151.5)
+      const month=result.rows.find((r:any)=>r.dimension==='month')
+      expect(Number(month.fulfillmentAmount)).toBe(51.25)
+      expect(Number(month.fullStockAmount)).toBe(100.25)
+      expect(result.orderCount).toBe(6)
+      const denied=await run({chartId,employeeIds:['bob']})
+      expect(denied.orderCount).toBe(0)
+    }finally{await client.query('ROLLBACK TO SAVEPOINT revenue_case')}
   })
   afterAll(async () => { if (client) { await client.query('ROLLBACK'); await client.end() } })
   it('aggregates customer amounts once while keeping counts, ownership and trend values consistent', async () => {
@@ -42,7 +59,7 @@ integration('customer chart owners in isolated PostgreSQL TEMP tables', () => {
   it('keeps missing customer amounts unknown while preserving the supporting order count', async () => {
     await client.query('SAVEPOINT missing_customer_amount')
     try {
-      await client.query("UPDATE hz_fop_collected_analytics_facts SET raw='{}' WHERE source_id='1'")
+      await client.query("UPDATE hz_fop_collected_analytics_facts SET raw=raw-'hzkj_total_amount' WHERE source_id='1'")
       const result=await run()
       expect(result.missingAmountCount).toBe(1)
       expect(result.rows.find((r:any)=>r.dimension==='customer'&&r.id==='c1')).toMatchObject({amount:null,orderCount:2})
@@ -53,7 +70,7 @@ integration('customer chart owners in isolated PostgreSQL TEMP tables', () => {
     try {
       for (let i=1;i<=12;i++) {
         await client.query("INSERT INTO hz_fop_collected_customer_registrations VALUES('b','100000',$1,'hzkj_member_customer','u2')",['rank'+i])
-        await client.query(`INSERT INTO hz_fop_collected_analytics_facts VALUES('b','100000','fulfillment',$1,$1,'2026-11-05','alice',$2,$3,1,'C','USD')`,['rank'+i,JSON.stringify({hzkj_total_amount:String(i*100)}),JSON.stringify({customer:{id:'rank'+i,name:'Same name'},scope:{verified:true,companyId:'100000'},sourceOwnershipVerified:true,warehouse:{number:'HZ'}})])
+        await client.query(`INSERT INTO hz_fop_collected_analytics_facts VALUES('b','100000','fulfillment',$1,$1,'2026-11-05','alice',$2,$3,1,'C','USD')`,['rank'+i,JSON.stringify({hzkj_total_amount:String(i*100),hzkj_receipt_status:"1"}),JSON.stringify({customer:{id:'rank'+i,name:'Same name'},scope:{verified:true,companyId:'100000'},sourceOwnershipVerified:true,warehouse:{number:'HZ'}})])
       }
       await client.query("UPDATE hz_fop_collected_analytics_facts SET facts=jsonb_set(facts,'{customer,name}',to_jsonb('Renamed customer'::text)) WHERE source_id='1'")
       const person=await run({contribution:{dimension:'person',id:'bob'}})
@@ -65,7 +82,7 @@ integration('customer chart owners in isolated PostgreSQL TEMP tables', () => {
       expect((await run({contribution:{dimension:'person',id:'alice'}})).rows).toEqual([])
       expect((await run({warehouseCode:'other',contribution:{dimension:'person',id:'bob'}})).rows).toEqual([])
       expect((await run({employeeIds:['alice'],contribution:{dimension:'person',id:'bob'}})).rows).toEqual([])
-      await client.query("UPDATE hz_fop_collected_analytics_facts SET raw='{}' WHERE source_id='rank12'")
+      await client.query("UPDATE hz_fop_collected_analytics_facts SET raw=raw-'hzkj_total_amount' WHERE source_id='rank12'")
       const unknown=await run({contribution:{dimension:'person',id:'bob'}})
       expect(unknown.rows.map((r:any)=>r.id)).toEqual(['rank11','rank10','rank9','rank8','rank7'])
       expect(unknown.missingAmountCount).toBe(1)
@@ -86,7 +103,7 @@ integration('customer chart owners in isolated PostgreSQL TEMP tables', () => {
     await client.query('SAVEPOINT contribution_window')
     try {
       await client.query("UPDATE hz_fop_collected_analytics_facts SET facts=facts||'{\"warehouse\":{\"number\":\"HZ\"}}'::jsonb WHERE source_id IN ('1','2')")
-      await client.query("UPDATE hz_fop_collected_analytics_facts SET raw='{}' WHERE source_id='1'")
+      await client.query("UPDATE hz_fop_collected_analytics_facts SET raw=raw-'hzkj_total_amount' WHERE source_id='1'")
       await client.query(`INSERT INTO hz_fop_collected_analytics_facts VALUES('b','100000','receipt','r1','r1','2026-10-01','alice',$1,'{}',0,'C','USD')`,[JSON.stringify({hzkj_receive_type:'A',entryentity:[{id:'l1',hzkj_src_order:'1',hzkj_entry_src_type:'A',hzkj_samount:'9.75'}]})])
       const options={warehouseCode:'HZ',contribution:{dimension:'person' as const,id:'bob'}}
       const exact=await run(options)

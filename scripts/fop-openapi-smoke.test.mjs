@@ -21,7 +21,7 @@ test('acquires enhanced token then queries exact order with header credentials a
     if (calls.length === 1) {
       assert.ok(url.endsWith('/kapi/oauth2/getToken'))
       assert.equal(body.client_secret, config.FOP_OPENAPI_CLIENT_SECRET)
-      assert.equal(body.accountId, 'test-account'); assert.ok(body.nonce); assert.ok(body.timestamp.endsWith('Z'))
+      assert.equal(body.accountId, 'test-account'); assert.ok(body.nonce); assert.match(body.timestamp, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
       return json({ status: true, errorCode: '0', data: { access_token: 'test-only-token' } })
     }
     assert.equal(init.headers.access_token, 'test-only-token')
@@ -45,7 +45,7 @@ test('HTTP 200 token/business error envelopes still fail without leaking message
 })
 test('refuses unconfirmed hosts, missing assignments and unknown query schemas before network access', async () => {
   const network = async () => { throw new Error('must not make a network call') }
-  await assert.rejects(runCheck({ ...config, FOP_OPENAPI_BASE_URL: 'https://other.example' }, {}, network), /test origin/)
+  await assert.rejects(runCheck({ ...config, FOP_OPENAPI_BASE_URL: 'https://other.example' }, {}, network), /timestamp_source_origin_invalid/)
   await assert.rejects(runCheck({ ...config, FOP_TEST_CUSTOMER_ID: '' }, {}, network), /FOP_TEST_CUSTOMER_ID/)
   await assert.rejects(runCheck(config, { operation: 'departments' }, network), /schemas were not supplied/)
   await assert.rejects(runCheck(config, { operation: 'approve' }, network), /read-only/)
@@ -85,4 +85,10 @@ test('network errors cannot echo request credentials to CLI output', async () =>
   await assert.rejects(runCheck(paused, {}, fetcher), /fop_queries_paused/)
   await assert.rejects(runCheck(paused, { probe: true }, fetcher), /fop_queries_paused/)
   assert.equal(calls, 0)
+})
+
+test('shared proxy refuses a personal OpenAPI username before authentication', async () => {
+ let called=false
+ await assert.rejects(getToken({...config,FOP_KINGDEE_SHARED_PROXY:'true',FOP_KINGDEE_USERNAME:'limingsong'},async()=>{called=true}),/shared_proxy_identity_mismatch/)
+ assert.equal(called,false)
 })

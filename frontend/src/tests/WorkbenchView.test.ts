@@ -1,4 +1,4 @@
-vi.mock('@/api/workbench-replica', () => ({ getWorkbenchReplicaStatus: vi.fn().mockResolvedValue({ readMode: 'live' }), requestWorkbenchReplicaSync: vi.fn(), getWorkbenchReplicaJob: vi.fn() }))
+vi.mock('@/api/workbench-replica', () => ({ getWorkbenchQueryVersion: vi.fn().mockResolvedValue({available:false,pollAfterMs:5000}), getCollectedSyncStatus: vi.fn().mockResolvedValue({allowed:true,enabled:true,job:null}), getWorkbenchReplicaStatus: vi.fn().mockResolvedValue({ readMode: 'live' }), requestWorkbenchReplicaSync: vi.fn(), getWorkbenchReplicaJob: vi.fn() }))
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { createI18n } from 'vue-i18n'

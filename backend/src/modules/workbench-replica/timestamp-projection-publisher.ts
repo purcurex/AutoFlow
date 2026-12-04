@@ -1,3 +1,4 @@
+import { refreshFulfillmentPaymentFallback } from './stock-payment-fallback'
 import { withVirtualProductFacts } from '../fop-data/physical-business-lines'
 import { physicalBusinessProjection } from '../fop-data/physical-business-projection'
 import { projectPurchaseOrderRows, purchaseGroupFacts, purchaseSalesReference } from '../fop-data/collected-purchase-association'
@@ -221,6 +222,36 @@ export async function publishFulfillmentPage(q:QueryRunner,scope:TimestampScope,
  return rows.length
 }
 
+/** Already-published orphans retain pending tasks but need no full-graph replay.
+ * Applied parent tasks certify that their dependent ownership was rebuilt atomically.
+ */
+async function releasePublishedOwnershipFence(q:QueryRunner,batchId:string){
+  const [{verified}]=await q.query(`SELECT EXISTS(SELECT 1 FROM hz_fop_timestamp_projection_tasks WHERE batch_id=$1 AND entity_code='hzkj_orders' AND state='applied') AND NOT EXISTS(SELECT 1 FROM hz_fop_timestamp_projection_tasks p LEFT JOIN hz_fop_collected_orders o ON o.batch_id=p.batch_id AND o.source_id=p.source_id WHERE p.batch_id=$1 AND p.entity_code='hzkj_orders' AND (p.state<>'applied' OR o.raw->'timestampProjection'->>'runId' IS DISTINCT FROM p.run_id::text)) AS verified`,[batchId])
+  const [{unsafe}]=await q.query(`SELECT EXISTS(
+   SELECT 1 FROM hz_fop_timestamp_projection_tasks p
+   LEFT JOIN hz_fop_collected_entities e ON e.batch_id=p.batch_id AND e.source_id=p.source_id
+    AND e.entity_type=CASE p.entity_code WHEN 'hzkj_alloc_bill' THEN 'allocation'
+     WHEN 'hzkj_deliver_bill' THEN 'dispatch' WHEN 'hzkj_deliver_order' THEN 'delivery_notice'
+     WHEN 'hzkj_purorderbill' THEN 'purchase' END
+   LEFT JOIN hz_fop_collected_analytics_facts a ON a.batch_id=e.batch_id AND a.source_id=e.source_id AND a.entity_type=e.entity_type
+   WHERE p.batch_id=$1 AND p.state='pending' AND (
+    p.reason IS DISTINCT FROM 'timestamp_projection_relation_unresolved'
+    OR e.raw->'timestampProjection'->>'runId' IS DISTINCT FROM p.run_id::text
+    OR e.owner_employee_id IS NOT NULL
+    OR NOT coalesce(e.display->'association'->>'state'='unresolved'
+     OR e.entity_type='purchase' AND e.display->'association'->>'state'='partial',false)
+    OR e.entity_type='purchase' AND EXISTS(
+     SELECT 1 FROM jsonb_array_elements(coalesce(e.display->'rows','[]'::jsonb)) r
+     LEFT JOIN hz_fop_collected_orders o ON o.batch_id=e.batch_id AND o.source_id=r->>'orderId'
+     WHERE r->>'ownerEmployeeId' IS NOT NULL AND
+      (o.source_id IS NULL OR o.owner_employee_id IS DISTINCT FROM r->>'ownerEmployeeId'))
+    OR a.owner_employee_id IS NOT NULL OR a.facts->>'effective'='true'
+   )) AS unsafe`,[batchId])
+  if(!verified||unsafe)return false
+  await q.query("UPDATE hz_fop_collected_batches SET metadata=metadata-'timestampOwnershipPending' WHERE id=$1 AND metadata ? 'timestampOwnershipPending'",[batchId])
+  return true
+}
+
 /** Per-record publication, not full-family import. All calls run inside the capture commit transaction. */
 export async function publishTimestampProjections(q:QueryRunner,scope:TimestampScope,progress?:PublicationProgress){
  const required=['hz_fop_collected_analytics_facts','hz_fop_collected_chains','hz_fop_source_documents','hz_fop_document_relations']
@@ -229,6 +260,10 @@ export async function publishTimestampProjections(q:QueryRunner,scope:TimestampS
  const tasks:Row[]=await q.query("SELECT p.entity_code,p.source_id,p.run_id,p.removed,p.current_raw,d.captured_at FROM hz_fop_timestamp_projection_tasks p JOIN hz_fop_timestamp_documents d USING(batch_id,entity_code,source_id) WHERE p.batch_id=$1 AND p.state='pending' ORDER BY CASE p.entity_code WHEN 'hzkj_orders' THEN 0 WHEN 'hzkj_alloc_bill' THEN 1 WHEN 'hzkj_deliver_bill' THEN 2 ELSE 3 END,p.source_id",[scope.batchId])
  // Empty captures with no pending work do not scan/rebuild the entire collected graph.
  if(!tasks.length&&!batch.metadata?.timestampOwnershipPending)return {available:true,applied:0,blocked:[],rebuildChain:false,remaining:0,publishedEntities:[]}
+ if(await releasePublishedOwnershipFence(q,scope.batchId))return {available:true,applied:0,
+  blocked:tasks.map(t=>({entityCode:t.entity_code,sourceId:t.source_id,reason:'timestamp_projection_relation_unresolved'})),
+  rebuildChain:false,remaining:tasks.length,publishedEntities:[]}
+
  if(tasks.length<=200&&!batch.metadata?.timestampOwnershipPending){
   const blocked=await blockedOnly(q,scope,tasks)
   if(blocked){
@@ -424,6 +459,7 @@ export async function publishTimestampProjections(q:QueryRunner,scope:TimestampS
   changedFacts.push({...publishedColumns(a),batch_id:scope.batchId})
  }
  await batchUpsert(q,'hz_fop_collected_analytics_facts',['batch_id','entity_type','source_id'],changedFacts,progress)
+ if(touchedOrders.size)await refreshFulfillmentPaymentFallback(q,scope.batchId,scope.companyId)
  // Keep unresolved raw references durable. Any later commit retries them even on an empty/unchanged page.
  const applied:Record<string,string[]>={}
  for(const task of accepted){
@@ -444,10 +480,8 @@ export async function publishTimestampProjections(q:QueryRunner,scope:TimestampS
   await q.query("UPDATE hz_fop_timestamp_projection_tasks SET state='pending',reason='timestamp_projection_relation_unresolved',updated_at=now() WHERE batch_id=$1 AND entity_code=$2 AND source_id=$3 AND state='applied'",[scope.batchId,entityCode,e.source_id])
  }
  const [{remaining}]=await q.query("SELECT count(*)::int remaining FROM hz_fop_timestamp_projection_tasks WHERE batch_id=$1 AND state='pending'",[scope.batchId])
- // Clearing a previously set ownership fence requires a successfully rebuilt parent and all pending dependencies resolved.
- if(remaining===0&&(headerIds.size||batch.metadata?.timestampOwnershipPending===true)){
-  const [{verified}]=await q.query(`SELECT EXISTS(SELECT 1 FROM hz_fop_timestamp_projection_tasks WHERE batch_id=$1 AND entity_code='hzkj_orders' AND state='applied') AND NOT EXISTS(SELECT 1 FROM hz_fop_timestamp_projection_tasks p LEFT JOIN hz_fop_collected_orders o ON o.batch_id=p.batch_id AND o.source_id=p.source_id WHERE p.batch_id=$1 AND p.entity_code='hzkj_orders' AND (p.state<>'applied' OR o.raw->'timestampProjection'->>'runId' IS DISTINCT FROM p.run_id::text)) AS verified`,[scope.batchId])
-  if(verified)await q.query("UPDATE hz_fop_collected_batches SET metadata=metadata-'timestampOwnershipPending' WHERE id=$1",[scope.batchId])
- }
+ // Incomplete/stale payloads retain the fence; current quarantined links stay pending.
+ if(headerIds.size||batch.metadata?.timestampOwnershipPending===true)await releasePublishedOwnershipFence(q,scope.batchId)
+
  return {available:true,applied:accepted.length-blocked.filter(b=>b.reason==='timestamp_projection_relation_unresolved').length,blocked,rebuildChain:accepted.length>0||touchedOrders.size>0||touchedEntities.size>0,affectedOrders:touchedOrders.size,dependentEntities:touchedEntities.size,derivedViews:{procurement:'fulfillment_source_status_and_verified_purchase_actions',outbound:'unknown_when_source_outbound_fields_omitted',missingFieldsRemainUnknown:true},remaining,publishedEntities:[...new Set([...accepted.map(t=>t.entity_code as string),...[...touchedEntities].map(k=>entityCodes.get(entities.get(k)!.entity_type)).filter((v):v is string=>!!v)])]}
 }

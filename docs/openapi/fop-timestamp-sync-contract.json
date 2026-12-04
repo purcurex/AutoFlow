@@ -22,7 +22,16 @@
       "publishedWatermark": "metadata.timestampSync[entityCode].publishedWatermark advances in the local publication transaction after that entity has no pending projection tasks",
       "retry": "an interrupted scheduled publication is resumed from local projection tasks at the next eligible attempt before any new source calls",
       "oversizedPurchaseDetail": "If a single purchase ID exceeds the 4 MiB detail response limit, record the ID under timestampDeferredPurchaseIds for that batch, retain any existing local copy and continue. The scheduler also accepts a comma-separated WORKBENCH_DEFERRED_PURCHASE_IDS list for known ID exclusions. Later captures skip detail requests for deferred IDs, record incomplete coverage and preserve the previous published watermark.",
-      "progress": ["fetchMs", "stageMs", "mergeMs", "publishMs", "commitMs", "projection_finished", "relations_finished", "publication_committed"]
+      "progress": [
+        "fetchMs",
+        "stageMs",
+        "mergeMs",
+        "publishMs",
+        "commitMs",
+        "projection_finished",
+        "relations_finished",
+        "publication_committed"
+      ]
     },
     "manualCli": "npm run workbench:timestamp-sync",
     "automaticScheduler": true,
@@ -42,7 +51,7 @@
         "queryDeliveryNotice"
       ],
       "liveSampleVerified": true,
-      "liveFullSyncVerified": true,
+      "liveFullSyncVerified": false,
       "publication": "transactional_four_entity_local_projection_with_per_record_pending",
       "clock": "local_utc_minus_safety_lag_not_source_clock",
       "timezone": "Asia/Shanghai",
@@ -50,12 +59,12 @@
       "initialization": "full_modifytime_range_then_incremental",
       "reconciliation": "full_modifytime_range_required_within_24h_no_deletion_inference",
       "identity": "configuration_and_authenticated_connection_context",
-      "liveFullSyncVerificationScope": "four-entity full source capture and local transaction commit; unresolved relationships remain pending projection"
+      "liveFullSyncVerificationScope": "1546 fulfillment/allocation captures initially rejected earlier timestamps; user confirmed restored test DB, authorized rebaseline now completed. See sourceRestoration20261127. Remaining association tasks and unverified directory coverage are separately recorded; not a full-entity sync certification."
     },
     "automaticSchedule": {
       "implementation": "scripts/workbench-scheduled-sync.mjs",
       "timezone": "Asia/Shanghai",
-      "dailySlots": 27,
+      "dailySlots": 30,
       "localDueCheckSeconds": 15,
       "minimumRequestIntervalMs": 500,
       "failureBackoffMinutes": [
@@ -105,7 +114,24 @@
         "preconfiguredBearerForbidden": true,
         "liveProductionValidated": false
       },
-      "readinessEvidence": "requirements/api-integration-verification-20261116.json#syncProductionReadiness20261118"
+      "readinessEvidence": "requirements/api-integration-verification-20261116.json#syncProductionReadiness20261118",
+      "businessHours": "08:00 inclusive to 20:00 exclusive, Asia/Shanghai",
+      "businessIntervalMinutes": 30,
+      "nightIntervalMinutes": 120,
+      "manualMerge": {
+        "scope": "company-wide increments for every authorized workbench user",
+        "minimumStartIntervalMinutes": 10,
+        "joinUpcomingAutomaticWithinMinutes": 10,
+        "initialCoalesceSeconds": 3,
+        "maxRunningPerCompany": 1,
+        "maxPendingPerCompany": 1,
+        "lateRequests": "Before a running cycle reaches 10 minutes, merge into the single pending successor without postponing its deadline; after 10 minutes cancel pending work and return cancelled receipts for further clicks.",
+        "failureBackoffPreserved": true,
+        "overrunMinutes": 10,
+        "overrunPolicy": "Cancel pending work at 10 minutes; preserve the running cycle. Subsequent clicks return cancelled receipts without enqueuing.",
+        "expiredDueGraceMinutes": 10,
+        "missedAutomaticSlots": "Skip expired slots and schedule future slots after completion. Preserve incremental checkpoints and failure recovery."
+      }
     }
   },
   "reuse": [
@@ -239,5 +265,81 @@
     "contract": "fop-replica-service-contract.json",
     "requiredForFirstPhase": false,
     "timestampMayImpersonateTransactionCursorOrVersion": false
+  },
+  "deployedContract1546": {
+    "sourcePackage": "API服务(openapi_apilist)_1546.zip",
+    "sourceSha256": "07ef0c2f27792df37077a082ff55756035d3e2036d145e7b43c8998e860b01cd",
+    "checkedDate": "2026-11-27",
+    "orderList": {
+      "batchIdsParameter": "data.ids",
+      "type": "Array<Long> serialized as decimal strings",
+      "discovery": "fulfillment-orders/ids",
+      "probeRequested": 100,
+      "probeMatched": 100,
+      "unexpected": 0
+    },
+    "allocation": {
+      "modificationLower": "data.modifytime",
+      "creationLower": "data.start_modifytime=1970-01-01 00:00:00",
+      "creationUpper": "data.end_modifytime",
+      "sourceModificationUpperVerified": false
+    },
+    "deliveryNotice": {
+      "modificationLower": "data.modifytime",
+      "requiredCreationLower": "data.start_time=1970-01-01 00:00:00",
+      "creationUpper": "data.end_modifytime",
+      "sourceModificationUpperVerified": false
+    },
+    "protection": "Never map modification lower bound to creation lower bound; reject out-of-window rows, incomplete ID batches and older source versions; do not advance watermark on failure.",
+    "fopPending": [
+      "Reuse valid 34-API inventory; no replacement needed merely because five older contracts are omitted from latest ZIP.",
+      "Correct time semantics for allocation, dispatch and delivery notice or use reliable ID discovery and ID-only body reads.",
+      "Complete New RMA company scope, inactive coverage, original-order linkage and currency; repair historical afterSale ID-discovery failure and verify deployment.",
+      "Expand ID discovery entity coverage, bounded pagination, create/modify write-path coverage and full-directory/body consistency.",
+      "Resolve scalar-id/IN schemas for customer/product/SKU; document complete body and per-ID missing reasons, deletion/relationship changes.",
+      "Complete packaging JSON schemas, conditional parameters and write semantics; keep writes and permissions outside increment discovery."
+    ],
+    "verification": "docs/requirements/api-integration-verification-20261116.json#apiContract34Review",
+    "sourceRestoration": {
+      "cause": "User confirmed FOP test database restored; earlier timestamps and removed manual records are expected.",
+      "authorization": "Rebaseline current API facts and remove confirmed local extras; normal stale-response protection remains enabled.",
+      "status": "completed",
+      "assessment": "docs/requirements/api-contract-1546-assessment.json",
+      "evidence": "sourceRestoration20261127"
+    },
+    "effectiveContractInventory": {
+      "currentArchiveCount": 29,
+      "retainedPriorCount": 5,
+      "effectiveUniqueCount": 34,
+      "retainedPriorApis": [
+        "queryWorkbenchOrganizations",
+        "bill-ids/query",
+        "queryOutboundList",
+        "queryInbound",
+        "AtuoQueryChangeRateTable"
+      ],
+      "verification": "apiContract34Review"
+    },
+    "dispatch": {
+      "declaredIdParameter": "data.id: Array<Long>",
+      "requiredCreationLower": "data.start_modifytime",
+      "creationUpper": "data.end_modifytime",
+      "modificationLower": "data.modifytime",
+      "localAdapterAligned": false,
+      "scope": "Documented gap; runtime unchanged in this assessment."
+    },
+    "newRma": {
+      "api": "queryAfterSaleOrdersNew",
+      "idArray": true,
+      "modificationLower": true,
+      "required": [
+        "hzkj_sales_type",
+        "start_date"
+      ],
+      "fixedFilter": "enable=1",
+      "companyParameterDeclared": false,
+      "sourceOrderHeaderIdDeclared": false,
+      "unrestrictedSyncVerified": false
+    }
   }
 }

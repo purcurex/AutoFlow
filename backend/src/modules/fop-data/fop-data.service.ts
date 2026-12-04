@@ -253,7 +253,8 @@ export class FopDataService {
     const chartUser = user.businessRole === 'department_manager' && user.dataDisplayScope !== 'department'
       ? { ...user, businessEmployeeId: business.employeeId } : user
     const verified = !!administrator || !this.provider.supportsEmployeeBinding || !!details
-    const localOrganization = workbench && this.provider.usesLocalWorkbenchOrganization && business.role !== 'none' && verified && (administrator || user.fopTenantId && user.fopUserId)
+    if (this.provider.usesSharedProxy && !administrator && details) await this.providerCall(() => this.provider.validateLocalBinding(details))
+    const localOrganization = (workbench || this.provider.usesSharedProxy) && this.provider.usesLocalWorkbenchOrganization && business.role !== 'none' && verified && (administrator || user.fopTenantId && user.fopUserId)
       ? await this.users.localWorkbenchOrganization(analyticsUser, administrator?.[FOP_ADMIN_CONTEXT]
         ? { tenantId: administrator.tenantId, organizationId: administrator[FOP_ADMIN_CONTEXT]!.organizationId } : undefined) : undefined
     if (localOrganization) {
@@ -264,6 +265,10 @@ export class FopDataService {
       }
       business.localOrganization = localEmployeeFilter(localOrganization, {})
     }
+    // Shared transport never grants local access: a non-admin still needs its own
+    // verified binding and local organization scope before obtaining a service identity.
+    const integration = this.provider.usesSharedProxy && (administrator || (verified && user.fopTenantId && user.fopUserId && localOrganization))
+      ? await this.providerCall(() => this.provider.integrationIdentity()) : null
     return {
       organizationMode: workbench === 'analytics' ? 'analytics' : localOrganization && workbench ? workbench : undefined,
       localOrganization,
@@ -272,7 +277,7 @@ export class FopDataService {
       bindingVersion: this.provider.supportsEmployeeBinding ? JSON.stringify(details ?? null) : undefined,
       charts: resolveChartAccess(chartUser),
       summaryPolicies: Object.fromEntries(CHART_IDS.map(chartId => [chartId, resolveChartSummaryPolicy(chartUser, chartId)])) as Record<ChartId, ChartSummaryPolicy>,
-      binding: administrator ?? this.provider.demoIdentity?.(userId) ?? (verified && user.fopTenantId && user.fopUserId ? { tenantId: user.fopTenantId, userId: user.fopUserId } : null),
+      binding: this.provider.usesSharedProxy ? integration : administrator ?? this.provider.demoIdentity?.(userId) ?? (verified && user.fopTenantId && user.fopUserId ? { tenantId: user.fopTenantId, userId: user.fopUserId } : null),
       roles: effectiveWorkbenchRoles(user),
     }
   }
@@ -388,6 +393,10 @@ export class FopDataService {
   }
 
   async getChartAccess(userId: string) {
+    if (this.provider.usesSharedProxy) {
+      const { user, business } = await this.localAccess(userId)
+      return { source: this.provider.source, businessScope: business, charts: resolveChartAccess(user) }
+    }
     const initial = await this.scope(userId)
     if (initial.business.role === 'none') return { source: this.provider.source ?? 'fop', businessScope: initial.business, charts: initial.charts }
     const permission = await this.permissions(userId, initial)
@@ -473,7 +482,7 @@ export class FopDataService {
           fop_source_rate_limited: 'FOP 接口调用额度已达限制，冷却结束后可重试。',
           fop_source_billing_blocked: 'FOP 接口调用权益已耗尽，请管理员处理后恢复调用。',
           fop_rate_budget_unavailable: '接口限流协调暂不可用，请稍后重试。',
-          fop_queries_paused: 'FOP 测试环境数据访问已暂停，待集成方案调整后恢复。',
+          fop_queries_paused: 'FOP 数据访问已暂停，请联系管理员恢复。',
           fop_approval_not_configured: 'FOP 专用审核 API 尚未配置。',
           fop_current_inventory_not_configured: 'FOP 即时库存 API 尚未配置。',
           fop_reserved_inventory_not_configured: 'FOP 客户备货库存 API 尚未配置。',
@@ -616,6 +625,11 @@ export class FopDataService {
   }
 
   async getDataAccess(userId: string) {
+    if (this.provider.usesSharedProxy) {
+      const { user, business } = await this.localAccess(userId)
+      return { binding: user.fopTenantId && user.fopUserId ? { tenantId: user.fopTenantId, userId: user.fopUserId } : null,
+        businessScope: business, status: business.role === 'none' ? 'denied' : 'ready', source: this.provider.source, mode: 'live' }
+    }
     const initial = await this.scope(userId, true)
     if (initial.business.role === 'none') return { binding: initial.binding, businessScope: publicBusinessScope(initial.business), status: 'denied' }
     if (!initial.binding) return { binding: null, status: 'unbound' }
@@ -633,6 +647,19 @@ export class FopDataService {
         status: error instanceof ForbiddenException ? 'denied' : code === 'fop_not_configured' ? 'not_configured' : 'unavailable',
       }
     }
+  }
+
+  /** Capability discovery reads local authorization only; opening a page never authenticates every user to FOP. */
+  private async localAccess(userId: string) {
+    const user = await this.users.findById(userId)
+    if (!user || user.accountDisabled) throw new UnauthorizedException('Account is unavailable')
+    const business = effectiveBusinessScope(user)
+    if (business.role !== 'none' && user.role !== 'admin') {
+      if (!user.fopBindingDetails || !user.fopTenantId || !user.fopUserId) throw new ForbiddenException({ code: 'fop_binding_required' })
+      await this.providerCall(() => this.provider.validateLocalBinding(user.fopBindingDetails!))
+      await this.users.localWorkbenchOrganization(user)
+    }
+    return { user, business }
   }
 
   /** 请求范围覆盖图表及环比基期，详情继续用相同范围计算TopN，避免点开后人群变化。 */

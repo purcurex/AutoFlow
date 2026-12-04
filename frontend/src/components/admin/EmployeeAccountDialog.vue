@@ -120,7 +120,7 @@ onBeforeUnmount(() => { active = false; clearPasswords(); off(); disposeDropdown
             <div class="employee-fields"><label><span class="field-label">{{ text('初始密码', 'Initial password') }}</span><input v-model="draft.password" type="password" class="input" :aria-label="text('初始密码', 'Initial password')" minlength="6" maxlength="72" autocomplete="new-password" required /></label><label><span class="field-label">{{ text('确认初始密码', 'Confirm initial password') }}</span><input v-model="draft.confirmPassword" type="password" class="input" :aria-label="text('确认初始密码', 'Confirm initial password')" minlength="6" maxlength="72" autocomplete="new-password" required /></label></div>
             <label class="employee-check mt-5"><input v-model="bindFop" type="checkbox" :aria-label="text('同时绑定金蝶员工', 'Link Kingdee employee now')" />{{ text('同时绑定金蝶员工', 'Link Kingdee employee now') }}<span class="text-xs text-slate-400">{{ text('可稍后设置', 'Optional') }}</span></label>
             <KingdeeEmployeePicker v-if="bindFop" v-model="kingdeeEmployee" class="mt-4" :disabled="saving" @busy="bindingBusy = $event" />
-            <p class="employee-note">{{ text('选择金蝶已有员工，保存时验证身份及账号状态。账号权限仍需单独分配。', 'Choose an existing Kingdee employee. Identity and account status are verified before saving. Assign account access separately.') }}</p>
+            <p class="employee-note">{{ text('从本地同步目录选择金蝶员工，按工号绑定。接口统一使用 ID-000005，账号权限单独分配。', 'Select a Kingdee employee from the synchronized local directory. APIs use shared proxy ID-000005; assign account access separately.') }}</p>
           </template>
         </fieldset>
       </div>

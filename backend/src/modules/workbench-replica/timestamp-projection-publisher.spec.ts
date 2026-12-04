@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { chainSourceSignature } from './collected-chain-storage'
 import { flushTimestampProjections, TimestampPostgresStore } from './timestamp-postgres'
 import { publishTimestampProjections } from './timestamp-projection-publisher'
+import { collectedWhere } from './collected-workbench-query'
 import { TimestampPagedSync } from './timestamp-paged-sync'
 import { AddWorkbenchSchemeA1794393001000 } from '../../database/migrations/1794393001000-AddWorkbenchSchemeA'
 import { TimestampQueryReplica1794770000000 } from '../../database/migrations/1794770000000-TimestampQueryReplica'
@@ -132,13 +133,13 @@ integration('ordinary timestamp atomic local publication',()=>{
   const virtual={id:'12',seq:2,hzkj_local_sku_number:'HZ000020-001',hzkj_qty:'10',hzkj_entrypurc_status:'3',hzkj_purcqty:'10',hzkj_instock_qty:'10'}
   const header={...order('1'),hzkj_orderstatus:'2',hzkj_receipt_status:'1',hzkj_delivery_status:'1',hzkj_orders_billentry:[physical,virtual]}
   await capture('hzkj_orders',[header]);const before=(await rows('hz_fop_collected_orders'))[0].display
-  expect(before.businessStatus).toMatchObject({purchase:'unpurchased',outbound:'unknown'})
+  expect(before.businessStatus).toMatchObject({purchase:'unknown',outbound:'pending'})
   expect(before.items.find((l:any)=>l.id==='12').isVirtual).toBe(true)
   await capture('hzkj_orders',[{...header,hzkj_orders_billentry:[physical,{...virtual,hzkj_entrypurc_status:'4',hzkj_instock_qty:'0'}]}])
   const after=(await rows('hz_fop_collected_orders'))[0].display
   expect(after.businessStatus.purchase).toBe(before.businessStatus.purchase)
   expect(after.procurementQueueFlags).toEqual(before.procurementQueueFlags)
-  expect(after.fulfillmentProgress.outbound).toBe('unknown')
+  expect(after.fulfillmentProgress.outbound).toBe('pending')
  })
  it('publishes line outbound facts atomically and rejects a later omission without losing them',async()=>{
   const physical={id:'11',seq:1,hzkj_local_sku_number:'REAL',hzkj_qty:'2',hzkj_outbound_status:'0',hzkj_outbound_qty:0}
@@ -151,7 +152,7 @@ integration('ordinary timestamp atomic local publication',()=>{
   const missing:any={...physical};delete missing.hzkj_outbound_qty
   expect((await capture('hzkj_orders',[{...header,hzkj_orders_billentry:[missing,virtual]}])).publicationPending).toBe(true)
   expect((await rows('hz_fop_collected_orders'))[0]).toEqual(before)
-  await capture('hzkj_orders',[{...header,hzkj_orders_billentry:[{...physical,hzkj_outbound_status:'1',hzkj_outbound_qty:2},virtual]}])
+  await capture('hzkj_orders',[{...header,hzkj_delivery_status:'2',hzkj_orders_billentry:[{...physical,hzkj_outbound_status:'1',hzkj_outbound_qty:2},virtual]}])
   expect((await rows('hz_fop_collected_orders'))[0].display.businessStatus.outbound).toBe('completed')
  })
  // These fixtures exercise the local publication contract, not purchase API range support.
@@ -457,6 +458,46 @@ integration('ordinary timestamp atomic local publication',()=>{
   const raw={id:'91',billno:'R91',organizationId:'100000',entryentity:[{id:'92',hzkj_entry_src_type:'A',hzkj_src_order:'SO1'},{id:'93',hzkj_entry_src_type:'C',hzkj_src_order:'ST90'}]}
   await db.query("INSERT INTO hz_fop_collected_analytics_facts(batch_id,entity_type,source_id,company_id,document_number,facts,raw,captured_at) VALUES($1,'receipt','91','100000','R91',$2,$3,now())",[scope.batchId,JSON.stringify({businessEligible:true,association:{sourceOrderIds:['1','90']}}),JSON.stringify(raw)])
   await capture('hzkj_orders',[order('1','8')]);const fact=(await rows('hz_fop_collected_analytics_facts')).find((r:any)=>r.source_id==='91');expect(fact.owner_employee_id).toBeNull();expect(fact.facts.sourceOwnershipVerified).toBe(false)
+ })
+
+ it('moves local list rows and shared dashboard totals after approval and fulfillment updates',async()=>{
+  const header={...order('1'),billstatus:'B',hzkj_orderstatus:'2',hzkj_receipt_status:'1',hzkj_receipt_date:new Date().toISOString(),hzkj_fulfillment_status:'unfulfilled'}
+  const queue=async(name:string,completed=false)=>{
+   const q=collectedWhere(scope.batchId,['7'],{queue:name,completed,timeRange:'all'})
+   const list=await db.query('SELECT source_id FROM hz_fop_collected_orders WHERE '+q.where,q.params)
+   const [count]=await db.query('SELECT count(*)::int total FROM hz_fop_collected_orders WHERE '+q.where,q.params)
+   expect(count.total).toBe(list.length);return count.total
+  }
+  await capture('hzkj_orders',[header])
+  expect(await queue('review')).toBe(1);expect(await queue('dispatch')).toBe(0)
+  await capture('hzkj_orders',[{...header,billstatus:'C'}])
+  expect(await queue('review')).toBe(0);expect(await queue('dispatch')).toBe(1)
+  await capture('hzkj_orders',[{...header,billstatus:'C',hzkj_orderstatus:'4',hzkj_fulfillment_status:'fulfilled'}])
+  expect(await queue('dispatch')).toBe(0);expect(await queue('dispatch',true)).toBe(1)
+ })
+
+ it('releases verified parent updates while current unresolved dependencies remain quarantined',async()=>{
+  await capture('hzkj_orders',[order('1')])
+  await capture('hzkj_deliver_bill',[dispatch('4'),dispatch('5','999')])
+  await capture('hzkj_purorderbill',[purchase('999')])
+  await capture('hzkj_orders',[order('1','9')])
+  const [batch]=await db.query('SELECT metadata FROM hz_fop_collected_batches WHERE id=$1',[scope.batchId])
+  expect(batch.metadata.timestampOwnershipPending).toBeUndefined()
+  const entities=await rows('hz_fop_collected_entities')
+  expect(entities.find((r:any)=>r.source_id==='4').owner_employee_id).toBe('9')
+  expect(entities.find((r:any)=>r.source_id==='5')).toMatchObject({owner_employee_id:null,display:{association:{state:'unresolved'}}})
+  const fact=(await rows('hz_fop_collected_analytics_facts')).find((r:any)=>r.source_id==='5')
+  expect(fact).toMatchObject({owner_employee_id:null,facts:{effective:false,sourceOwnershipVerified:false}})
+  expect((await rows('hz_fop_timestamp_projection_tasks')).find((r:any)=>r.source_id==='5')).toMatchObject({state:'pending',reason:'timestamp_projection_relation_unresolved'})
+  await db.query("UPDATE hz_fop_collected_batches SET metadata=jsonb_set(metadata,'{timestampOwnershipPending}','true') WHERE id=$1",[scope.batchId])
+  await db.transaction(async manager=>{
+   const q=manager.queryRunner!,spy=jest.spyOn(q,'query')
+   try{
+    expect(await publishTimestampProjections(q,scope)).toMatchObject({applied:0,remaining:2,rebuildChain:false})
+    expect(spy.mock.calls.some(([sql])=>String(sql).startsWith('DECLARE hz_projection_rows'))).toBe(false)
+   }finally{spy.mockRestore()}
+  })
+  expect((await db.query('SELECT metadata FROM hz_fop_collected_batches WHERE id=$1',[scope.batchId]))[0].metadata.timestampOwnershipPending).toBeUndefined()
  })
 
  it('clears an ownership fence only after a previously blocked dependency and its verified parent are both published',async()=>{

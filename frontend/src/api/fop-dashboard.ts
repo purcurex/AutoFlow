@@ -4,12 +4,14 @@ import { assertCurrentSession, captureSession } from '@/utils/session'
 import type { FopExceptionType } from './fop-orders'
 import type { FopOrderQueue } from './fop-orders'
 import type { EffectiveChartAccess } from './fop-chart-access'
+import type { WorkbenchReplicaSnapshot } from './workbench-replica'
 /** Authenticated backend contract. No client-side mock fallback or scope selection. */
 export interface FopDashboardQuery { from: string; to: string; year: number }
 export interface ReceiptSeries { id: string; name?: string; amounts: number[]; previousAmount?: number | null; breakdown?: { fulfillment: number[]; fullPaymentStock: number[] }; previousBreakdown?: { fulfillment: number; fullPaymentStock: number } }
 export type DashboardQueue = 'review' | 'dispatch' | 'procurement' | 'allocation' | 'shipping'
 export type DashboardQueueState = 'ready' | 'forbidden' | 'not_configured' | 'unavailable'
 export interface FopDashboardData {
+  replica?: WorkbenchReplicaSnapshot
   chartAccess: EffectiveChartAccess[]
   departmentReceipts: FopDashboardData['receipts']
   source: 'mock' | 'fop'

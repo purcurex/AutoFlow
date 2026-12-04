@@ -11,7 +11,7 @@ import { provideWorkbenchReplica } from '@/composables/workbenchReplicaContext'
 import { previewOrderApproval } from '@/api/fop-approvals'
 import api from '@/api/index'
 import { getWorkbenchAccess } from '@/api/workbench-access'
-import { getWorkbenchReplicaJob, getWorkbenchReplicaStatus, requestWorkbenchReplicaSync } from '@/api/workbench-replica'
+import { getWorkbenchQueryVersion, getCollectedSyncStatus, requestCollectedSync, getCollectedSyncJob, getWorkbenchReplicaJob, getWorkbenchReplicaStatus, requestWorkbenchReplicaSync } from '@/api/workbench-replica'
 import { clearWorkbenchAccess, refreshWorkbenchAccess } from '@/composables/useWorkbenchAccess'
 import { mockFopOrders } from '@/api/fop-order-fixtures'
 import { matchesFopQueue } from '@/api/fop-orders'
@@ -22,11 +22,15 @@ vi.mock('@/views/autoflow/DashboardView.vue', () => ({ default: { template: '<di
 vi.mock('@/api/fop-approvals', () => ({ previewOrderApproval: vi.fn(), submitOrderApproval: vi.fn() }))
 vi.mock('@/api/workbench-access', () => ({ getWorkbenchAccess: vi.fn() }))
 vi.mock('@/api/index', () => ({ default: { get: vi.fn() } }))
-vi.mock('@/api/workbench-replica', () => ({ getWorkbenchReplicaStatus: vi.fn(), requestWorkbenchReplicaSync: vi.fn(), getWorkbenchReplicaJob: vi.fn(), configureWorkbenchReplica: vi.fn(), initializeWorkbenchReplica: vi.fn() }))
+vi.mock('@/api/workbench-replica', () => ({ getWorkbenchQueryVersion: vi.fn(), requestCollectedSync: vi.fn(), getCollectedSyncJob: vi.fn(), getCollectedSyncStatus: vi.fn().mockResolvedValue({allowed:true,enabled:true,job:null}), getWorkbenchReplicaStatus: vi.fn(), requestWorkbenchReplicaSync: vi.fn(), getWorkbenchReplicaJob: vi.fn(), configureWorkbenchReplica: vi.fn(), initializeWorkbenchReplica: vi.fn() }))
 const ready = { readMode: 'local', initialized: true, state: 'ready', syncConfigured: true, paused: false, sourceSyncedAt: null, nextScheduledAt: null, datasetId: 'd1', revision: '1' } as const
 let wrapper: VueWrapper | undefined
 beforeEach(async () => {
   vi.resetAllMocks()
+  vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({available:false,pollAfterMs:5000})
+  vi.mocked(getCollectedSyncStatus).mockResolvedValue({allowed:true,enabled:true,job:null})
+  vi.mocked(requestCollectedSync).mockResolvedValue({id:'manual',state:'running',entities:[]})
+  vi.mocked(getCollectedSyncJob).mockResolvedValue({id:'manual',state:'running',entities:[]})
   vi.mocked(getWorkbenchAccess).mockResolvedValue({ roles: ['sales','dispatch','procurement','allocation','warehouse'], isAdmin: true })
   await refreshWorkbenchAccess()
   vi.mocked(getWorkbenchReplicaStatus).mockResolvedValue(ready)
@@ -44,7 +48,7 @@ async function setup() {
   await vi.dynamicImportSettled(); await flushPromises()
   return router
 }
-// The compact workbench no longer mounts source synchronization controls.
+// Collected-mode manual collection and legacy strict-replica controls remain independent.
 // Keep their explicit-job/context lifecycle covered independently of that shell.
 async function setupReplicaControls() {
   vi.mocked(getWorkbenchReplicaStatus).mockResolvedValue({ ...ready, automaticCallsEnabled: false })
@@ -59,7 +63,7 @@ async function setupReplicaControls() {
   await flushPromises()
   return router
 }
-it('keeps one local refresh beside the queue tabs without starting source synchronization', async () => {
+it('keeps one refresh beside the queue tabs and collects only on explicit administrator clicks', async () => {
   const router = await setup()
   for (const path of ['/workbench/sales?queue=review','/workbench/sales?queue=exceptions','/workbench/dispatch','/workbench/procurement?view=fulfillment','/workbench/allocation','/workbench/warehouse']) {
     await router.push(path); await flushPromises()
@@ -67,9 +71,11 @@ it('keeps one local refresh beside the queue tabs without starting source synchr
     expect(wrapper!.find('.workbench-queue-refresh button.refresh-orders').exists()).toBe(true)
     expect(wrapper!.find('[data-testid="sync-workbench"]').exists()).toBe(false)
   }
+  expect(requestCollectedSync).not.toHaveBeenCalled()
   const reads = vi.mocked(api.get).mock.calls.length
   await wrapper!.get('button.refresh-orders').trigger('click'); await flushPromises()
   expect(api.get).toHaveBeenCalledTimes(reads + 1)
+  expect(requestCollectedSync).toHaveBeenCalledTimes(1)
   expect(requestWorkbenchReplicaSync).not.toHaveBeenCalled()
   expect(getWorkbenchReplicaJob).not.toHaveBeenCalled()
 })

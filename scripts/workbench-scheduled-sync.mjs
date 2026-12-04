@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { runScheduledDirectory } from './workbench-directory-sync.mjs'
 import { budgetedFetch } from './fop-budgeted-fetch.mjs'
 import { runAutomaticCatalogues } from './workbench-automatic-catalog.mjs'
 import { catalogOperations } from './workbench-authorized-catalog-capture.mjs'
@@ -83,7 +84,7 @@ export function scheduledNext(now, failureCount, nextReplicaSync) {
 const safeCode = error => /^(timestamp_|fop_queries_paused)[a-z_]*$/.test(error?.message ?? '') ? error.message : 'timestamp_scheduled_failed'
 export function scheduledProfile(entityCode, config = {}) {
   return { version: 2, protocol: 'ordinary_modified_pages', ...syncScope(config), entityCode,
-    packageVersion: '2026-11-16', readOnly: true, acknowledgeEventualConsistency: true }
+    includeCreated: true, packageVersion: '2026-11-16', readOnly: true, acknowledgeEventualConsistency: true }
 }
 export function scheduledPreflight(config) {
   let profile
@@ -92,7 +93,7 @@ export function scheduledPreflight(config) {
   if (!scheduledEnabled(config)) report.blockedReasons.push('timestamp_automatic_disabled')
   if (!config.FOP_REPLICA_TENANT_ID || !config.FOP_REPLICA_COMPANY_ID) report.blockedReasons.push('timestamp_schedule_scope_invalid')
   report.executable = report.blockedReasons.length === 0
-  return { ...report, automaticCallsEnabled: scheduledEnabled(config), schedule: 'UTC+8; 27 daily slots; missed slots coalesced', entities: ENTITIES }
+  return { ...report, automaticCallsEnabled: scheduledEnabled(config), schedule: 'UTC+8; 08:00-20:00 every 30 minutes, otherwise every 2 hours; 30 daily slots; manual starts at least 10 minutes apart', entities: ENTITIES }
 }
 const QUERY_ENTITIES = { 'fulfillment-ids': 'hzkj_orders', 'order-list': 'hzkj_orders', allocation: 'hzkj_alloc_bill', dispatch: 'hzkj_deliver_bill', 'delivery-notice': 'hzkj_deliver_order' }
 const DIRECTORY_ENTITIES = { shipment:'hzkj_deliver_bill', allocation:'hzkj_alloc_bill', purchase:'hzkj_purorderbill',
@@ -136,9 +137,9 @@ export async function scheduledPageQuery({ parameters, query, enabled, refreshCr
   }
 }
 /** The durable claim is written before prepare() can authenticate. Global session lock spans all entities. */
-export async function runScheduledCycle({ config, db, prepare, runEntity, nextReplicaSync, dueReplicaSync, now = () => new Date(), enabled = () => scheduledEnabled(config), getRequestStats = () => ({ requests: 0, minStartIntervalMs: null }), getEntityDiagnostics = () => [], getSourceBlock = () => null, maintain, runSupplemental, publish }) {
+export async function runScheduledCycle({ config, db, prepare, runEntity, nextReplicaSync, dueReplicaSync, now = () => new Date(), enabled = () => scheduledEnabled(config), getRequestStats = () => ({ requests: 0, minStartIntervalMs: null }), getEntityDiagnostics = () => [], getSourceBlock = () => null, maintain, runSupplemental, publish, scheduleOverrun = (fn,ms) => { const timer=setTimeout(fn,ms);timer.unref?.();return()=>clearTimeout(timer) } }) {
   if (!enabled()) return { status: 'paused', upstreamCalled: false }
-  const q = db.createQueryRunner(); let locked = false
+  const q = db.createQueryRunner(); let locked = false, claimLock, stopOverrun; let cleanupPromise=Promise.resolve()
   const scope=syncScope(config),lockKey=`timestamp-scheduled:${scope.tenantId}:${scope.companyId}`
   await q.connect()
   try {
@@ -148,16 +149,38 @@ export async function runScheduledCycle({ config, db, prepare, runEntity, nextRe
     const batches = await q.query("SELECT id,metadata FROM hz_fop_collected_batches WHERE tenant_id=$1 AND company_id=$2 AND state='active'", [scope.tenantId, scope.companyId])
     if (batches.length !== 1) throw Error('timestamp_schedule_batch_ambiguous')
     const batch = batches[0], previous = batch.metadata?.timestampSchedule ?? {}, started = now()
+    // Serialize the short claim with incoming clicks, not with the entire network cycle.
+    claimLock=`manual-sync:${batch.id}`
+    await q.query('SELECT pg_advisory_lock(hashtextextended($1,0))',[claimLock])
     if(config.NODE_ENV==='production'||config.WORKBENCH_TIMESTAMP_ENVIRONMENT==='production'){
       const persisted=batch.metadata?.deploymentScope
       if(persisted?.environment!=='production'||persisted.orgNumber!==scope.orgNumber||persisted.baseUrl!==confirmedFopOrigin(config))throw Error('timestamp_production_batch_scope_mismatch')
     }
-    if (!scheduledDue(previous, started)) return { status: 'not_due', nextAttemptAt: previous.nextAttemptAt, upstreamCalled: false }
+    const queuePolicy=syncRuntimeRequire(config)('workbench-replica/manual-sync-policy')
+    await queuePolicy.expireManualQueue(q,batch.id,started,queuePolicy.syncOverrun(previous,started)?previous.lastAttemptAt:undefined)
+    const [candidate] = await q.query("SELECT id,state,not_before FROM hz_fop_manual_sync_requests WHERE batch_id=$1 AND state IN ('pending','running') ORDER BY CASE WHEN state='running' THEN 0 ELSE 1 END,created_at LIMIT 1", [batch.id])
+    const retrying=['failed','running'].includes(previous.lastStatus)
+    let nextAutomatic=!retrying&&previous.lastFinishedAt?nextReplicaSync(new Date(Math.max(Date.parse(previous.lastFinishedAt),Date.parse(previous.automaticSkippedAt)||0))).toISOString():previous.nextAttemptAt
+    if(queuePolicy.automaticSlotExpired({...previous,nextAttemptAt:nextAutomatic},started)){
+      nextAutomatic=nextReplicaSync(started).toISOString()
+      Object.assign(previous,{nextAttemptAt:nextAutomatic,automaticSkippedAt:started.toISOString()})
+      await q.query("UPDATE hz_fop_collected_batches SET metadata=jsonb_set(metadata,'{timestampSchedule}',$2::jsonb) WHERE id=$1",[batch.id,JSON.stringify(previous)])
+    }
+    const automaticDue=scheduledDue({...previous,nextAttemptAt:nextAutomatic},started)
+    const manualReady=candidate&&(!candidate.not_before||new Date(candidate.not_before)<=started)
+    const minimumStart=Date.parse(previous.lastAttemptAt)+10*MINUTE
+    const retryAt=retrying?Date.parse(previous.nextAttemptAt):0
+    const eligibleAt=Math.max(Number.isFinite(minimumStart)?minimumStart:0,Number.isFinite(retryAt)?retryAt:0)
+    if(started.getTime()<eligibleAt||(!manualReady&&!automaticDue))return {status:'not_due',nextAttemptAt:new Date(Math.max(eligibleAt,Math.min(manualReady?started.getTime():candidate?.not_before?new Date(candidate.not_before).getTime():Infinity,nextAutomatic?Date.parse(nextAutomatic):started.getTime()))).toISOString(),upstreamCalled:false}
+    // Automatic slots may claim pending requests; one running job always completes first.
+    const manualJob=candidate
     if (!enabled()) return { status: 'paused', upstreamCalled: false }
+    if (manualJob) await q.query("UPDATE hz_fop_manual_sync_requests SET state='running',started_at=now() WHERE id=$1", [manualJob.id])
     const write = async state => {
       const result = await q.query("UPDATE hz_fop_collected_batches SET metadata=jsonb_set(coalesce(metadata,'{}'::jsonb),'{timestampSchedule}',$2::jsonb) WHERE id=$1 AND state='active' RETURNING id", [batch.id, JSON.stringify(state)])
       const rows = Array.isArray(result[0]) ? result[0] : result
       if (rows.length !== 1) throw Error('timestamp_batch_scope_changed')
+      if (manualJob) await q.query('UPDATE hz_fop_manual_sync_requests SET result=$2::jsonb WHERE id=$1', [manualJob.id, JSON.stringify(state)])
     }
     const entityRetry={...previous.entityRetry}
     const resumePublication=Boolean(publish&&previous.publicationPending===true)
@@ -171,6 +194,16 @@ export async function runScheduledCycle({ config, db, prepare, runEntity, nextRe
       nextAttemptAt: scheduledNext(started, failureCount, nextReplicaSync), failureCount, entityRetry, lastSuccessfulCycleAt:previous.lastSuccessfulCycleAt??(previous.lastStatus==='succeeded'&&!previous.publicationResumed?previous.lastFinishedAt:null), lastStatus: 'running', entities: [], network: { requests: 0, minStartIntervalMs: null } }
     if(resumePublication)state.publicationPending=true
     await write(state)
+    await q.query('SELECT pg_advisory_unlock(hashtextextended($1,0))',[claimLock]);claimLock=undefined
+    stopOverrun=scheduleOverrun(()=>{
+      cleanupPromise=cleanupPromise.then(async()=>{
+        const key=`manual-sync:${batch.id}`
+        await q.query('SELECT pg_advisory_lock(hashtextextended($1,0))',[key])
+        try{await queuePolicy.expireManualQueue(q,batch.id,now(),started.toISOString())}
+        finally{await q.query('SELECT pg_advisory_unlock(hashtextextended($1,0))',[key])}
+      }).catch(()=>{state.queueCleanupFailed=true})
+      return cleanupPromise
+    },Math.max(0,queuePolicy.SYNC_QUEUE_MAX_AGE_MS-(now().getTime()-started.getTime())))
     let prepared, errorCode,globalFailure=false,cooldownUntil=0
     const publishLocally=async()=>{
       state.publication=await publish({batchId:batch.id,...scope,entityCode:ENTITIES[0]})
@@ -217,14 +250,20 @@ export async function runScheduledCycle({ config, db, prepare, runEntity, nextRe
       }
     } catch (error) { errorCode = getSourceBlock()?.code??safeCode(error);cooldownUntil=getSourceBlock()?.until??0;globalFailure=true }
     if(maintain){try{state.maintenance={status:'succeeded',...await maintain(q,batch.id)}}catch{state.maintenance={status:'failed',errorCode:'timestamp_retention_failed'}}}
+    stopOverrun?.();await cleanupPromise
     const finished = now()
+    claimLock=`manual-sync:${batch.id}`
+    await q.query('SELECT pg_advisory_lock(hashtextextended($1,0))',[claimLock])
+    await queuePolicy.expireManualQueue(q,batch.id,finished,finished-started>=queuePolicy.SYNC_QUEUE_MAX_AGE_MS?started.toISOString():undefined)
     const nextAttemptAt=new Date(Math.max(cooldownUntil,Date.parse(scheduledNext(finished,globalFailure?failureCount:0,nextReplicaSync)))).toISOString()
     Object.assign(state, { lastFinishedAt: finished.toISOString(), network: getRequestStats(), lastStatus: errorCode ? 'failed' : 'succeeded', failureCount: errorCode ? failureCount : 0,
       nextAttemptAt, ...(!errorCode&&!resumePublication?{lastSuccessfulCycleAt:finished.toISOString()}:{}), ...(errorCode ? { errorCode } : {}) })
     await write(state)
+    if (manualJob) await q.query("UPDATE hz_fop_manual_sync_requests SET state=$2,finished_at=CASE WHEN $2='running' THEN NULL ELSE now() END WHERE id=$1", [manualJob.id, resumePublication && !errorCode ? 'running' : state.lastStatus])
     return { status: state.lastStatus, ...state, ...(resumePublication?{upstreamCalled:false}:{}) }
   } finally {
-    try { if (locked) await q.query('SELECT pg_advisory_unlock(hashtextextended($1,0))', [lockKey]) } finally { await q.release() }
+    stopOverrun?.();await cleanupPromise
+    try { if(claimLock)await q.query('SELECT pg_advisory_unlock(hashtextextended($1,0))',[claimLock]); if (locked) await q.query('SELECT pg_advisory_unlock(hashtextextended($1,0))', [lockKey]) } finally { await q.release() }
   }
 }
 async function main() {
@@ -234,7 +273,7 @@ async function main() {
     const config=readScheduledConfig(),report=scheduledPreflight(config)
     if(config.NODE_ENV==='production')try{
       const load=syncRuntimeRequire(config)
-      for(const name of ['workbench-replica/replica-schedule','workbench-replica/timestamp-postgres','workbench-replica/timestamp-paged-sync','workbench-replica/timestamp-paged-source','workbench-replica/timestamp-maintenance','fop-data/fop-kingdee.provider'])load(name)
+      for(const name of ['workbench-replica/replica-schedule','workbench-replica/manual-sync-policy','workbench-replica/timestamp-postgres','workbench-replica/timestamp-paged-sync','workbench-replica/timestamp-paged-source','workbench-replica/timestamp-maintenance','fop-data/fop-kingdee.provider'])load(name)
     }catch{report.executable=false;report.blockedReasons.push('timestamp_compiled_runtime_required')}
     console.log(JSON.stringify(report)); return
   }
@@ -290,7 +329,7 @@ async function main() {
         }
         const report = await runScheduledCycle({ config, db, enabled, nextReplicaSync, dueReplicaSync, maintain:pruneTimestampPages,getSourceBlock:()=>sourceBlock,getRequestStats: () => ({ requests, minStartIntervalMs }), getEntityDiagnostics: entity => diagnostics.get(entity) ?? [],
           prepare: async () => {
-            const provider = new KingdeeFopDataProvider({ get: key => config[key] }, guardedFetch)
+            const provider = new KingdeeFopDataProvider({ get: key => config[key] }, guardedFetch, undefined, rejected => cachedToken({...config,FOP_OPENAPI_ACCESS_TOKEN:undefined},guardedFetch,rejected))
             return prepareTimestampPagedExecution(config, scheduledProfile(ENTITIES[0],config), {
               getConnection: () => provider.getConnectionContext(), acquireToken: c => cachedToken(c, guardedFetch), query: (c, p) => scheduledPageQuery({ parameters: p, enabled, record, refreshCredentials, query: () => runQuery(c, p, guardedFetch) }),
             })
@@ -301,7 +340,16 @@ async function main() {
             if(!result.available)throw Error('timestamp_publication_unavailable')
             return {applied:result.applied,remaining:result.remaining,elapsedMs:Date.now()-started}
           },
-          runSupplemental: ({batchId,prepared})=>runAutomaticCatalogues({config,db,batchId,prepared,enabled,getSourceBlock:()=>sourceBlock,operations:automaticCatalogOperations}),
+          runSupplemental: async ({batchId,prepared})=>{
+            let directory
+            if(config.FOP_KINGDEE_SHARED_PROXY==='true') {
+              const provider=new KingdeeFopDataProvider({get:key=>config[key]},guardedFetch,undefined,rejected=>cachedToken({...config,FOP_OPENAPI_ACCESS_TOKEN:undefined},guardedFetch,rejected))
+              directory=await runScheduledDirectory({config,db,batchId,provider,getSourceBlock:()=>sourceBlock})
+            }
+            const result=await runAutomaticCatalogues({config,db,batchId,prepared,enabled,getSourceBlock:()=>sourceBlock,operations:automaticCatalogOperations})
+            if(directory)result.catalogues.push(directory)
+            return result
+          },
           runEntity: async (scope, mode, prepared, started) => {
             const source = new TimestampPagedSource(scheduledProfile(scope.entityCode,config), () => !enabled(), prepared.query, prepared.identityBasis)
             const logProgress = (status, progress) => console.log(JSON.stringify({ status, entityCode: scope.entityCode, ...progress }))

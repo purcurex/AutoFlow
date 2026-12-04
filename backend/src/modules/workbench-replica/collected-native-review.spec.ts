@@ -7,6 +7,7 @@ function select(queue:string,rows:Record<string,any>[],completed=false,taskStatu
  const script=`import sqlite3,json,sys,re
 payload=json.loads(sys.argv[1]);db=sqlite3.connect(':memory:')
 db.create_function('chr',1,chr)
+db.create_function('regexp',2,lambda pattern,value:None if value is None else int(re.search(pattern,str(value)) is not None))
 db.create_function('jsonb_exists',2,lambda obj,key:key in json.loads(obj or '{}'))
 class BoolAnd:
  def __init__(self): self.values=[]
@@ -27,6 +28,7 @@ for row in payload['rows']:
   db.execute('INSERT INTO hz_fop_collected_entities VALUES(?,?,?,?,?)',('b','allocation','allocation-'+row['id'],json.dumps(dict(row['allocation'],sourceOrderId=row['id'])), '{}'))
 # Translate PostgreSQL JSON key existence without changing its missing/null semantics.
 where=re.sub(r"(\\w+(?:->'[^']+')*) [?] ('[^']+')",r'jsonb_exists(\\1,\\2)',payload['where'])
+where=where.replace(' ~ ',' REGEXP ').replace('::numeric','+0')
 where=where.replace('::jsonb','').replace('jsonb_array_length','json_array_length').replace('jsonb_typeof','json_type').replace("='string'","='text'")
 where=where.replace('jsonb_array_elements_text','json_each').replace('jsonb_array_elements','json_each').replace('CROSS JOIN LATERAL','CROSS JOIN').replace('WHERE issue IN','WHERE issue.value IN').replace('d->','d.value->').replace('t->','t.value->').replace('pkg->','pkg.value->')
 where=re.sub(r'unnest\\(ARRAY\\[(.*?)\\]\\) company',r'json_each(json_array(\\1)) company',where)

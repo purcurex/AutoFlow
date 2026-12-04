@@ -61,18 +61,19 @@ export function comparisonChart(result:LocalAnalyticsResult,dimension:string,met
    const owner=currentRow??previousRow
    if(!owner)return ''
    const name=(dimension==='customer'?owner.customerOwnerName:owner.label)?.trim()||'未绑定业务员'
-   return [...(result.chartId==='order_volume'&&dimension==='customer'?[`客户：${owner.label}`,`业务部门：${owner.customerDepartmentName?.trim()||'—'}`]:[]),...(owner.dimension==='department'?[owner.label,'部门汇总']:[`业务员：${name}`]),...points.flatMap(p=>{
+   return [...(result.chartId==='order_volume'&&dimension==='customer'?[`客户：${owner.label}`,`业务部门：${owner.customerDepartmentName?.trim()||'—'}`]:[]),...(monetary?[`${dimension==='customer'?owner.label:owner.englishName||owner.label}：${formatKnownCurrency(currentRow?.amount==null?null:Number(currentRow.amount),currentRow?.currency??owner.currency)}（本期）`,...(dimension==='customer'?[`业务员：${name}`]:[])]:owner.dimension==='department'?[owner.label,'部门汇总']:[`业务员：${name}`]),...points.flatMap(p=>{
     const row=p.seriesIndex%2?currentRow:previousRow
     const orders=`${p.seriesName}订单数：${(row?.orderCount??0).toLocaleString('zh-CN')}`
-    return monetary?[`${p.seriesName}订单金额：${formatKnownCurrency(p.value,codes[Math.floor(p.seriesIndex/2)])}`,orders]:metric==='quantity'?[orders,`${p.seriesName}商品件数：${p.value==null?'—':p.value.toLocaleString('zh-CN')}`]:[orders]
+    return monetary?[`${p.seriesName}订单金额：${formatKnownCurrency(row?.fulfillmentAmount===undefined?p.value:row.fulfillmentAmount===null?null:Number(row.fulfillmentAmount),codes[Math.floor(p.seriesIndex/2)])}`,`${p.seriesName}备货金额：${formatKnownCurrency(row?.fullStockAmount==null?null:Number(row.fullStockAmount),codes[Math.floor(p.seriesIndex/2)])}`,orders]:metric==='quantity'?[orders,`${p.seriesName}商品件数：${p.value==null?'—':p.value.toLocaleString('zh-CN')}`]:[orders]
    }),...(monetary?[`金额环比：${signedComparisonPercent(value(currentRow),value(previousRow))}`]:[]),`订单数环比：${signedComparisonPercent(currentRow?.orderCount??0,previousRow?.orderCount??0)}`,...(!monetary&&metric==='quantity'?[`商品件数环比：${signedComparisonPercent(value(currentRow),value(previousRow))}`]:[])].join('\n')
   }
-  return [time?'同期进度':`${[...a,...b].find(r=>r.id===ids[index])?.departmentName??''} ${label(ids[index]??'')}`.trim(),...points.map(p=>{
+  const currentRow=a.find(r=>r.id===ids[index]),heading=label(ids[index]??'')
+  return [monetary?`${heading}：${formatKnownCurrency(currentRow?.amount==null?null:Number(currentRow.amount),currentRow?.currency??codes[0])}（本期）`:time?'同期进度':`${[...a,...b].find(r=>r.id===ids[index])?.departmentName??''} ${heading}`.trim(),...points.map(p=>{
    const period=p.seriesIndex%2?comparison.current:comparison.previous
    const actual=time&&Number(ids[index])<days(period)?dateAt(period.from,Number(ids[index])):''
    const row=(p.seriesIndex%2?a:b).find(r=>r.id===ids[p.dataIndex]&&r.currency===codes[Math.floor(p.seriesIndex/2)])
    const count=result.chartId==='salesperson_receipts'&&['person','department'].includes(dimension)?`\n${p.seriesName}订单量：${(row?.orderCount??0).toLocaleString('zh-CN')} 笔`:''
-   return `${p.seriesName}${actual?` ${actual}`:''}：${p.value==null?'—':monetary?formatKnownCurrency(p.value,codes[Math.floor(p.seriesIndex/2)]):p.value.toLocaleString('zh-CN')}${count}`
+   return `${p.seriesName}${actual?` ${actual}`:''}：${p.value==null?'—':monetary?formatKnownCurrency(p.value,codes[Math.floor(p.seriesIndex/2)]):p.value.toLocaleString('zh-CN')}${monetary&&row?`\n订单金额：${formatKnownCurrency(row.fulfillmentAmount===undefined?p.value:row.fulfillmentAmount===null?null:Number(row.fulfillmentAmount),row.currency)}\n备货金额：${formatKnownCurrency(row.fullStockAmount==null?null:Number(row.fullStockAmount),row.currency)}`:''}${count}`
   }),...codes.map((code,i)=>`${monetary?'金额':registration?'注册客户数':metric==='quantity'?'商品件数':'订单数'}环比${codes.length>1?`（${code}）`:''}：${signedComparisonPercent(series[i*2+1]?.data[index],series[i*2]?.data[index])}`)].join('\n')
  }},grid:{left:18,right:20,bottom:60,top:45,containLabel:true},xAxis:{type:'category' as const,data:ids.map(id=>time?`第${Number(id)+1}天`:label(id)),axisLabel:{rotate:grouped?0:ids.length>8?25:0,...(grouped?{interval:0}:{})}},yAxis:{type:'value' as const,minInterval:monetary?undefined:1,...(monetary&&codes.length===1&&codes[0]==='USD'?{axisLabel:{formatter:(v:number)=>formatKnownCurrency(v,'USD')}}:{})},series}
 }

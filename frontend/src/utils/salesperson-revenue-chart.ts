@@ -57,10 +57,12 @@ export function salespersonGroupedChart(input: AnalyticsRow[], metric: Salespers
       const column = points[0]?.dataIndex === undefined ? null : columns[points[0].dataIndex]
       if (!column) return ''
       const name = !registration && !monetary ? column.rows[0]?.label : column.label === '—' ? '未设置英文名' : column.label
-      return [column.departmentName, column.kind === 'department' ? '部门汇总' : `业务员：${name}`,
+      const revenue=monetary&&column.rows.some(row=>row.fullStockAmount!==undefined)
+      const heading=revenue?[`${column.kind==='department'?column.departmentName:name}：${column.rows.map(row=>formatKnownCurrency(row.amount==null?null:Number(row.amount),row.currency)).join(' / ')}`]:[column.departmentName,column.kind==='department'?'部门汇总':`业务员：${name}`]
+      return [...heading,
         ...points.map(point => {
           const row = column.rows.find(row => !monetary || row.currency === currencies[point.seriesIndex])
-          if (monetary) return `${amountLabel}${currencies.length > 1 ? `（${currencies[point.seriesIndex]}）` : ''}：${formatKnownCurrency(point.value, currencies[point.seriesIndex])}\n${countLabel}：${row?.orderCount?.toLocaleString('zh-CN') ?? '—'} 笔${row&&labels.extraTooltip?`\n${labels.extraTooltip(row)}`:''}`
+          if (monetary) return `${amountLabel}${currencies.length > 1 ? `（${currencies[point.seriesIndex]}）` : ''}：${formatKnownCurrency(row?.fulfillmentAmount===undefined?point.value:row.fulfillmentAmount===null?null:Number(row.fulfillmentAmount), currencies[point.seriesIndex])}${row?.fullStockAmount!==undefined?`\n备货金额：${formatKnownCurrency(row.fullStockAmount===null?null:Number(row.fullStockAmount),currencies[point.seriesIndex])}`:''}\n${countLabel}：${row?.orderCount?.toLocaleString('zh-CN') ?? '—'} 笔${row&&labels.extraTooltip?`\n${labels.extraTooltip(row)}`:''}`
           const count = `${metricLabel}：${point.value == null ? '—' : point.value.toLocaleString('zh-CN')}`
           return metric === 'quantity' ? `订单数：${row?.orderCount?.toLocaleString('zh-CN') ?? '—'}\n${count}` : count
         })].join('\n')

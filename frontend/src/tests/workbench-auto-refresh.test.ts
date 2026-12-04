@@ -1,0 +1,97 @@
+import {mount,flushPromises} from '@vue/test-utils'
+import {computed,defineComponent,ref} from 'vue'
+import {createI18n} from 'vue-i18n'
+import {beforeEach,afterEach,it,expect,vi} from 'vitest'
+import {useWorkbenchRefresh} from '@/composables/useWorkbenchRefresh'
+import WorkbenchRefreshControl from '@/components/autoflow/WorkbenchRefreshControl.vue'
+import {getWorkbenchQueryVersion,getCollectedSyncStatus,requestCollectedSync,getCollectedSyncJob} from '@/api/workbench-replica'
+vi.mock('@/api/workbench-replica',()=>({getWorkbenchQueryVersion:vi.fn(),getCollectedSyncStatus:vi.fn(),requestCollectedSync:vi.fn(),getCollectedSyncJob:vi.fn()}))
+beforeEach(()=>{vi.useFakeTimers();vi.resetAllMocks();vi.spyOn(document,'visibilityState','get').mockReturnValue('visible');vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({available:true,version:'v1',revision:'r1',publishing:false,pollAfterMs:5000});vi.mocked(getCollectedSyncStatus).mockResolvedValue({allowed:true,enabled:true,job:null})})
+afterEach(()=>{vi.useRealTimers();vi.restoreAllMocks()})
+function setup(){const busy=ref(false),replica=ref<any>({readMode:'local',dataMode:'collected',revision:'r1'}),reload=vi.fn(),local=vi.fn();const Host=defineComponent({components:{WorkbenchRefreshControl},setup(){useWorkbenchRefresh({replica:computed(()=>replica.value),disabled:computed(()=>busy.value),reload});return{local}},template:'<WorkbenchRefreshControl @refresh="local" />'});const w=mount(Host,{global:{plugins:[createI18n({legacy:false,locale:'zh-CN',messages:{}})]}});return{w,busy,replica,reload,local}}
+it('merges explicit collection into the single refresh button, with no source call on mount',async()=>{
+ const {w,local,reload}=setup();await flushPromises();expect(w.findAll('button')).toHaveLength(1);expect(requestCollectedSync).not.toHaveBeenCalled()
+ vi.mocked(requestCollectedSync).mockResolvedValue({id:'job',state:'running',entities:[]});vi.mocked(getCollectedSyncJob).mockResolvedValue({id:'job',state:'succeeded',entities:[]})
+ await w.get('button').trigger('click');await flushPromises();expect(local).toHaveBeenCalledTimes(1);expect(requestCollectedSync).toHaveBeenCalledTimes(1)
+ await vi.advanceTimersByTimeAsync(5000);await flushPromises();expect(reload).toHaveBeenCalledTimes(1);w.unmount()
+})
+it('updates local rows once per version and defers while the list is busy',async()=>{
+ const {w,reload,busy}=setup();await flushPromises();busy.value=true
+ vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({available:true,version:'v2',revision:'r2',publishing:false,pollAfterMs:5000})
+ await vi.advanceTimersByTimeAsync(5000);expect(reload).not.toHaveBeenCalled();busy.value=false;await flushPromises();expect(reload).toHaveBeenCalledTimes(1)
+ await vi.advanceTimersByTimeAsync(10000);expect(reload).toHaveBeenCalledTimes(1);expect(requestCollectedSync).not.toHaveBeenCalled();w.unmount()
+})
+it('stops local polling when hidden, resumes on visibility, and cleans up on unmount',async()=>{
+ const {w}=setup();await flushPromises();const n=vi.mocked(getWorkbenchQueryVersion).mock.calls.length
+ vi.spyOn(document,'visibilityState','get').mockReturnValue('hidden');document.dispatchEvent(new Event('visibilitychange'));await vi.advanceTimersByTimeAsync(10000);expect(getWorkbenchQueryVersion).toHaveBeenCalledTimes(n)
+ vi.spyOn(document,'visibilityState','get').mockReturnValue('visible');document.dispatchEvent(new Event('visibilitychange'));await flushPromises();expect(getWorkbenchQueryVersion).toHaveBeenCalledTimes(n+1)
+ w.unmount();await vi.advanceTimersByTimeAsync(10000);expect(getWorkbenchQueryVersion).toHaveBeenCalledTimes(n+1)
+})
+it('retries the same local version after a list reload fails without changing its replica',async()=>{
+ const {w,reload,busy,replica}=setup();await flushPromises()
+ reload.mockImplementation(()=>{busy.value=true})
+ vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({available:true,version:'v2',revision:'r2',publishing:false,pollAfterMs:5000})
+ await vi.advanceTimersByTimeAsync(5000);await flushPromises();expect(reload).toHaveBeenCalledTimes(1)
+ busy.value=false;await flushPromises();expect(reload).toHaveBeenCalledTimes(1)
+ await vi.advanceTimersByTimeAsync(5000);await flushPromises();expect(reload).toHaveBeenCalledTimes(2)
+ replica.value={readMode:'local',dataMode:'collected',revision:'r2'};busy.value=false;await flushPromises()
+ await vi.advanceTimersByTimeAsync(10000);expect(reload).toHaveBeenCalledTimes(2);w.unmount()
+})
+it('allows employee collection while deferring a publishing projection',async()=>{
+ vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({available:true,version:'v2',revision:'r2',publishing:true,pollAfterMs:5000})
+ vi.mocked(requestCollectedSync).mockResolvedValue({id:'job',state:'pending',entities:[]});const {w,local,reload}=setup();await flushPromises();await w.get('button').trigger('click');await flushPromises();expect(local).toHaveBeenCalledTimes(1);expect(requestCollectedSync).toHaveBeenCalledTimes(1);expect(reload).not.toHaveBeenCalled();w.unmount()
+})
+it('backs off failed local checks without submitting source work',async()=>{
+ vi.mocked(getWorkbenchQueryVersion).mockRejectedValueOnce(Error('network'))
+ const {w}=setup();await flushPromises();expect(getWorkbenchQueryVersion).toHaveBeenCalledTimes(1)
+ await vi.advanceTimersByTimeAsync(5000);expect(getWorkbenchQueryVersion).toHaveBeenCalledTimes(1)
+ await vi.advanceTimersByTimeAsync(5000);expect(getWorkbenchQueryVersion).toHaveBeenCalledTimes(2);expect(requestCollectedSync).not.toHaveBeenCalled();w.unmount()
+})
+it('rechecks the loaded snapshot on the first poll to cover a publication during page loading',async()=>{
+ vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({available:true,version:'v2',revision:'r2',publishing:false,pollAfterMs:5000})
+ const {w,reload}=setup();await flushPromises();expect(reload).toHaveBeenCalledTimes(1);w.unmount()
+})
+it('never overlaps slow local checks',async()=>{
+ let resolve!:(v:any)=>void;vi.mocked(getWorkbenchQueryVersion).mockImplementationOnce(()=>new Promise(r=>resolve=r))
+ const {w}=setup();await flushPromises();document.dispatchEvent(new Event('visibilitychange'));await vi.advanceTimersByTimeAsync(20000)
+ expect(getWorkbenchQueryVersion).toHaveBeenCalledTimes(1);resolve({available:true,version:'v1',revision:'r1',publishing:false});await flushPromises();w.unmount()
+})
+it('holds a changed version during interaction and applies it after the interaction ends',async()=>{
+ let interacting=true
+ const reload=vi.fn(),replica=computed<any>(()=>({readMode:'local',dataMode:'collected',revision:'r1'}))
+ const Host=defineComponent({setup(){useWorkbenchRefresh({replica,disabled:computed(()=>false),reload},()=>interacting);return()=>null}})
+ const w=mount(Host);await flushPromises()
+ vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({available:true,version:'v2',revision:'r2',publishing:false,pollAfterMs:5000})
+ await vi.advanceTimersByTimeAsync(5000);expect(reload).not.toHaveBeenCalled()
+ interacting=false;await vi.advanceTimersByTimeAsync(5000);expect(reload).toHaveBeenCalledTimes(1);expect(requestCollectedSync).not.toHaveBeenCalled();w.unmount()
+})
+
+it('shows a short completion notice without error or pending record counts',async()=>{
+ vi.mocked(getCollectedSyncStatus).mockResolvedValue({allowed:true,enabled:true,job:{id:'done',state:'succeeded',pendingProjection:761,entities:[]}})
+ const {w}=setup();await flushPromises();expect(w.text()).toContain('采集完成');expect(w.text()).not.toContain('761');expect(w.find('.sync-notice').exists()).toBe(false);w.unmount()
+})
+it('keeps the queued successor when an older running job poll completes late',async()=>{
+ vi.mocked(getCollectedSyncStatus).mockResolvedValue({allowed:true,enabled:true,job:{id:'old',state:'running',entities:[]}})
+ let resolve!:(v:any)=>void;vi.mocked(getCollectedSyncJob).mockImplementationOnce(()=>new Promise(r=>resolve=r))
+ const {w}=setup();await flushPromises();await vi.advanceTimersByTimeAsync(5000)
+ vi.mocked(requestCollectedSync).mockResolvedValue({id:'next',state:'pending',entities:[]});await w.get('button').trigger('click');await flushPromises()
+ resolve({id:'old',state:'succeeded',entities:[]});await flushPromises();expect(w.text()).toContain('已排队');expect(w.text()).not.toContain('采集完成');w.unmount()
+})
+it('stops polling a cancelled queue receipt without resubmitting or claiming completion',async()=>{
+ vi.mocked(getCollectedSyncStatus).mockResolvedValue({allowed:true,enabled:true,job:{id:'expired',state:'cancelled' as any,sharedState:'waiting' as any,entities:[]}})
+ const {w,reload}=setup();await flushPromises();expect(w.text()).toContain('等待自动同步');expect(w.text()).not.toContain('采集完成')
+ await vi.advanceTimersByTimeAsync(15000);expect(getCollectedSyncJob).not.toHaveBeenCalled();expect(requestCollectedSync).not.toHaveBeenCalled();expect(reload).not.toHaveBeenCalled();w.unmount()
+})
+
+it('follows the shared collection replacing an expired receipt without resubmission',async()=>{
+ vi.mocked(getCollectedSyncStatus).mockResolvedValue({allowed:true,enabled:true,job:{id:'merged',state:'cancelled',sharedState:'running',entities:[]} as any})
+ vi.mocked(getCollectedSyncJob).mockResolvedValue({id:'merged',state:'cancelled',sharedState:'completed',entities:[]} as any)
+ const {w}=setup();await flushPromises();expect(w.text()).toContain('同步进行中');expect(w.text()).not.toContain('取消')
+ await vi.advanceTimersByTimeAsync(5000);await flushPromises();expect(w.text()).toContain('采集完成');expect(requestCollectedSync).not.toHaveBeenCalled();w.unmount()
+})
+it('checks deferred shared work every thirty seconds and follows it once running',async()=>{
+ vi.mocked(getCollectedSyncStatus).mockResolvedValue({allowed:true,enabled:true,job:{id:'deferred',state:'cancelled',sharedState:'waiting',entities:[]} as any})
+ vi.mocked(getCollectedSyncJob).mockResolvedValueOnce({id:'deferred',state:'cancelled',sharedState:'running',entities:[]} as any).mockResolvedValueOnce({id:'deferred',state:'cancelled',sharedState:'completed',entities:[]} as any)
+ const {w}=setup();await flushPromises();await vi.advanceTimersByTimeAsync(25000);expect(getCollectedSyncJob).not.toHaveBeenCalled()
+ await vi.advanceTimersByTimeAsync(5000);expect(w.text()).toContain('同步进行中');await vi.advanceTimersByTimeAsync(5000);expect(w.text()).toContain('采集完成');expect(requestCollectedSync).not.toHaveBeenCalled();w.unmount()
+})

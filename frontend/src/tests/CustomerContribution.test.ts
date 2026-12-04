@@ -114,7 +114,7 @@ it.each([
  api.contribution.mockResolvedValue({...detail(),amount,rows:values.map((value,i)=>row('customer',String(i),`Customer ${i}`,value))})
  await open()
  const totals=[...document.querySelectorAll('dialog .totals>div')]
- expect(totals.map(item=>item.querySelector('span')?.textContent)).toEqual(['订单金额合计','前三客户贡献','上榜客户贡献'])
+ expect(totals.map(item=>item.querySelector('span')?.textContent)).toEqual(['收款合计','前三客户贡献','上榜客户贡献'])
  expect(totals[1]?.querySelector('strong')?.textContent).toBe(topThree)
  expect(totals[2]?.querySelector('strong')?.textContent).toBe(ranked)
 })

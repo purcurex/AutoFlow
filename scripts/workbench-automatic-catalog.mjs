@@ -30,7 +30,7 @@ export async function runAutomaticCatalogues({config,db,batchId,prepared,enabled
     if(Number.isFinite(checkpoint)&&checkpoint>=cutoff){reports.push({operation,status:'not_due'});continue}
     const upper=Number.isFinite(checkpoint)?Math.min(cutoff,checkpoint+7200000):cutoff
     scheduledWindow={selection:Number.isFinite(checkpoint)?'modified':'created',
-     ...(Number.isFinite(checkpoint)?{from:wall(checkpoint-600000)}:{}),
+     ...(Number.isFinite(checkpoint)?{from:wall(checkpoint-600000),includeCreated:true}:{}),
      toExclusive:wall(upper),watermark:new Date(upper).toISOString()}
    }
    const captureStart=Date.now()

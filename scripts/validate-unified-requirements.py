@@ -55,7 +55,8 @@ for marker in ['id="scope"','id="fop"','id="sync-api"','id="relations"','id="rea
  '履约异常','获取跟踪号失败','真实取号失败自动识别尚未接入']:
  assert marker in s,marker
 # Allow current theme/avatar contracts while retaining the concise six-section scope.
-assert 10000<len(s)<55000,'Unexpected FOP-only document size'
+assert 10000<len(s)<150000,'Unexpected unified document size'
+assert len([h for h in x.h2 if re.match(r'0[1-6] ·',h)])==6,'Unexpected requirements scope'
 manifest=json.loads((DEST/'build-manifest.json').read_text())
 assert manifest['focus']=='fop-outstanding-requirements' and manifest['sections']==6
 assert not manifest['analyticsChapter'] and not manifest['queueScopeReview'] and manifest['upstreamCalled'] is False
@@ -143,9 +144,20 @@ assert proof['dashboardLocalQuery']['remoteQueries'] is False
 assert all(c['coverage']=='full_company_scan' and not c['consistentSnapshot'] for c in proof['captures'])
 assert {x['name'] for x in proof['localSqlVerification'] if x['passed']}=={'admin','owner','empty','department'}
 assert all(p in manifest['inputHashes'] for p in proof['implementationFiles'])
+# Keep the declared inventory aligned with the effective, user-confirmed scope.
+assessment=json.loads((DEST/'api-contract-1546-assessment.json').read_text())
+assert assessment['apiCount']==34 and assessment['currentArchiveApiCount']==29 and assessment['retainedPriorApiCount']==5
+assert len(assessment['apis'])==34 and len({(a['method'],a['url']) for a in assessment['apis']})==34
+assert sum(a['sourceBasis']=='latest_29_archive' for a in assessment['apis'])==29
+assert {a['api'] for a in assessment['apis'] if a['sourceBasis']=='prior_contract_user_confirmed_valid'}=={'bill-ids/query','queryInbound','queryOutboundList','queryWorkbenchOrganizations','AtuoQueryChangeRateTable'}
+core=(ROOT/'docs/solutions/HyperZone增量同步核心方案与改造清单.html').read_text()
+core_audit=Audit();core_audit.feed(core)
+assert len(core_audit.ids)==len(set(core_audit.ids))
+for item in assessment['apis']:assert item['url'] in core,item['api']
+assert '共34项' in s and 'queryAfterSaleOrdersNew' in core
 package=DEST/'HyperZoneFOP同步服务开发交付包.zip'
 with zipfile.ZipFile(package) as z:
- expected=[DEST/"HyperZone23清单字段对照表.html",DEST/"field-matrix-manifest.json",DEST/"superseded-documents.json",DEST/'production-release-verification.json',ROOT/'docs/manuals/HyperZone生产部署指导手册.html',DEST/'requirements-current-review.json',DEST/'fop-package-logistics-gap.json',DEST/'api-integration-verification-20261116.json',ROOT/'docs/openapi/fop-api-field-audit-20261116.json',ROOT/'docs/openapi/fop-query-timestamp-capabilities.json',ROOT/'docs/openapi/fop-timestamp-paged-profile.example.json',DEST/'employee-directory-verification.json',P,ROOT/'docs/openapi/fop-replica-service-contract.json',ROOT/'docs/openapi/fop-replica-domain.schema.json',ROOT/'docs/openapi/fop-timestamp-sync-contract.json',ROOT/'docs/openapi/fop-timestamp-profile.example.json',DEST/'timestamp-verification.json',DEST/'analytics-verification.json',DEST/'purchase-return-verification.json',DEST/'sales-unpaid-verification.json',DEST/'sales-review-stock-verification.json',DEST/'business-status-verification.json']
+ expected=[DEST/'api-contract-1546-assessment.json',ROOT/'docs/solutions/HyperZone增量同步核心方案与改造清单.html',DEST/"HyperZone23清单字段对照表.html",DEST/"field-matrix-manifest.json",DEST/"superseded-documents.json",DEST/'production-release-verification.json',ROOT/'docs/manuals/HyperZone生产部署指导手册.html',DEST/'requirements-current-review.json',DEST/'fop-package-logistics-gap.json',DEST/'api-integration-verification-20261116.json',ROOT/'docs/openapi/fop-api-field-audit-20261116.json',ROOT/'docs/openapi/fop-query-timestamp-capabilities.json',ROOT/'docs/openapi/fop-timestamp-paged-profile.example.json',DEST/'employee-directory-verification.json',P,ROOT/'docs/openapi/fop-replica-service-contract.json',ROOT/'docs/openapi/fop-replica-domain.schema.json',ROOT/'docs/openapi/fop-timestamp-sync-contract.json',ROOT/'docs/openapi/fop-timestamp-profile.example.json',DEST/'timestamp-verification.json',DEST/'analytics-verification.json',DEST/'purchase-return-verification.json',DEST/'sales-unpaid-verification.json',DEST/'sales-review-stock-verification.json',DEST/'business-status-verification.json']
  assert set(z.namelist())=={str(p.relative_to(ROOT/'docs')) for p in expected}
  for p in expected:assert z.read(str(p.relative_to(ROOT/'docs')))==p.read_bytes(),p
 print(json.dumps({'ok':True,'sections':6,'localNarrativesPublished':False,'fopGaps':10,'currentRulesOnly':True,'timestampRuntimeEnabled':True,'sourceHashesVerified':True,'packageVerified':True,'upstreamCalled':False},ensure_ascii=False))

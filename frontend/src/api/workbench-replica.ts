@@ -49,3 +49,15 @@ export const getWorkbenchReplicaJob = (id: string, signal: AbortSignal): Promise
 export interface WorkbenchBootstrapResult { state: string; datasetId?: string; stage?: string; errorCode?: string | null }
 export const configureWorkbenchReplica = (signal: AbortSignal): Promise<{companyId:string}> => api.post(`${base}/bootstrap/configure`, {}, { signal })
 export const initializeWorkbenchReplica = (companyId: string, requestKey: string, signal: AbortSignal): Promise<WorkbenchBootstrapResult> => api.post(`${base}/bootstrap`, { companyId, requestKey }, { signal, timeout: 120_000 })
+
+export interface CollectedSyncJob {
+ id: string; state: 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled'; cancellationReason?: string; sharedState?: 'running' | 'waiting' | 'completed' | 'failed' | 'unavailable'; errorCode?: string | null
+ createdAt?: string; startedAt?: string; finishedAt?: string; scheduledAt?: string; requests?: number; publicationPending?: boolean; pendingProjection?: number
+ entities: {entityCode: string; status: string; rows: number; changed: number; errorCode?: string | null}[]
+}
+export interface CollectedSyncStatus { allowed: boolean; enabled?: boolean; job?: CollectedSyncJob | null; scheduledState?: string; scheduledErrorCode?: string | null; nextAttemptAt?: string | null; sourceSyncedAt?: string | null }
+export const getCollectedSyncStatus = (signal?: AbortSignal): Promise<CollectedSyncStatus> => api.get(`${base}/collected-sync`, { signal })
+export const requestCollectedSync = (requestKey: string, signal?: AbortSignal): Promise<CollectedSyncJob> => api.post(`${base}/collected-sync`, { requestKey }, { signal })
+export const getCollectedSyncJob = (id: string, signal?: AbortSignal): Promise<CollectedSyncJob> => api.get(`${base}/collected-sync/${encodeURIComponent(id)}`, { signal })
+export interface WorkbenchQueryVersion { available: boolean; version?: string; revision?: string; publishing?: boolean; pollAfterMs: number }
+export const getWorkbenchQueryVersion = (signal?: AbortSignal): Promise<WorkbenchQueryVersion> => api.get(`${base}/local-version`, {signal})

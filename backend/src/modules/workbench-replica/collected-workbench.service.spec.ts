@@ -363,3 +363,22 @@ it('replaces historical supplier-tab labels with locally stored logistics fields
  expect(page.total).toBe(1);expect(page.items[0].purchase.supplier).toMatchObject({name:'物流卖家',phone:'0579-12345678',source:'purchase_logistics'})
  expect((await service.purchaseGroups('admin',{queue:'procurement_shipping',search:'无效旧资料'})).total).toBe(0)
 })
+it('reports only the local query version without scanning orders or touching FOP',async()=>{
+ const {service,db,user}=setup();const first=await service.queryVersion('admin')
+ expect(first).toMatchObject({available:true,pollAfterMs:5000,publishing:false})
+ expect(first.version).toMatch(/^[a-f0-9]{64}$/)
+ expect(db.query.mock.calls.some(([sql])=>sql.includes('count(*)')||sql.includes('FROM hz_fop_collected_orders'))).toBe(false)
+ user.sessionVersion++
+ expect((await service.queryVersion('admin')).version).not.toBe(first.version)
+ user.accountDisabled=true;await expect(service.queryVersion('admin')).rejects.toThrow()
+})
+it('signals a pending publication instead of asking lists to reload partial ownership',async()=>{
+ const {service}=setup();(batch as any).metadata={timestampSchedule:{publicationPending:true}}
+ try{expect((await service.queryVersion('admin')).publishing).toBe(true)}finally{delete (batch as any).metadata}
+})
+
+it('dashboard shell and local version expose the same committed dataset revision',async()=>{
+ const {service}=setup();const shell=await service.dashboardShell('admin'),version=await service.queryVersion('admin')
+ expect(shell.replica?.revision).toBe(version.revision)
+ expect(shell.replica?.readMode).toBe('local')
+})

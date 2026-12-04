@@ -5,7 +5,7 @@
   "displayFields": 290,
   "upstreamCalled": false,
   "databaseQueried": false,
-  "sha256": "1b19693acb1a0fcfcd67614842c638536c552896d84647e4d54bd55d25858d68",
+  "sha256": "c3c1e3536be7de7762fce24764b6b00e8adfd916bc5458dc5902c8d470bc2678",
   "sourceEvidence": [
     {
       "path": "backend/src/database/migrations/1795560000000-AutomaticRelations.ts",
@@ -13,7 +13,7 @@
     },
     {
       "path": "backend/src/modules/fop-data/collected-analytics-facts.ts",
-      "sha256": "39845351e4b7bb3f793bc51674814d66164b8e92b952318772bcf9515b6b0e8f"
+      "sha256": "d31f160b5c9e8fc7f8ac5813217e4e810edaa9568b15ae9bbea4c2ab87262fd4"
     },
     {
       "path": "backend/src/modules/fop-data/collected-native-facts.ts",
@@ -77,11 +77,11 @@
     },
     {
       "path": "backend/src/modules/workbench-replica/collected-api-relations.ts",
-      "sha256": "7347372f634b51ec053baf1555eaeccca1e77c4fd74148abc3099cbe8fd33358"
+      "sha256": "391343f357e09e467e55ed845ad4c294559c6d0665fd0b2e66e3394e723f83b7"
     },
     {
       "path": "backend/src/modules/workbench-replica/collected-chain-storage.ts",
-      "sha256": "db762bc62092ace0c58f5e8c0c51d95c49d1a22eb9695612c24dee524809e3a5"
+      "sha256": "7394a57691b664ebf5a80bfb37df0812a86fc44b95a93115e51b16e797fbd617"
     },
     {
       "path": "backend/src/modules/workbench-replica/collected-material-returns.ts",
@@ -93,15 +93,15 @@
     },
     {
       "path": "backend/src/modules/workbench-replica/collected-workbench-query.ts",
-      "sha256": "1e6ac67b1f21cf729a32c853aca78041ff286d02d3039f5b1d2ee9669435c113"
+      "sha256": "399fd785083ed3569ae9d97fa94e1a819dfaf522039b6033a79d010740c08794"
     },
     {
       "path": "backend/src/modules/workbench-replica/collected-workbench.service.ts",
-      "sha256": "ed423c7d3c813aa11e71386c54273d220c6294d62786676ec68b00e195a75383"
+      "sha256": "e4cbc9fdc888a91255d937565fbf6069cd127bc1e9ee2c9f6e515ea5dd6debb2"
     },
     {
       "path": "backend/src/modules/workbench-replica/dashboard-analytics-query.ts",
-      "sha256": "09947f43c5bb773cf4b237a242120979ab85a7ac1c6a753803cf3bbe7314c863"
+      "sha256": "1c9cf5264037652a15de671b701708cdbc2cbe8a11304b220b2187b24890f6f9"
     },
     {
       "path": "backend/src/modules/workbench-replica/order-progress.ts",
@@ -117,7 +117,7 @@
     },
     {
       "path": "backend/src/modules/workbench-replica/relation-refresh.ts",
-      "sha256": "1857affe806447157eb68ef1b2608869724d84c3863abd69b2237b58477e3567"
+      "sha256": "d4af90305db2d99edbbc6f40ffbf36593a591d885752bee0f0cf3d2779c9291d"
     },
     {
       "path": "backend/src/modules/workbench-replica/timestamp-projection-normalizer.ts",
@@ -125,7 +125,7 @@
     },
     {
       "path": "docs/requirements/api-integration-verification-20261116.json",
-      "sha256": "0397a02a8e6e189df1b9d573dfb986dd2d9c655208eb34f6741ac51cf04f458d"
+      "sha256": "992d05792b4c198b7f23109657edc6a22f13742b5290468dddecf26464590f4e"
     },
     {
       "path": "frontend/src/components/autoflow/PurchaseReturnOrdersTable.vue",
@@ -137,23 +137,23 @@
     },
     {
       "path": "frontend/src/views/autoflow/FopOrdersView.vue",
-      "sha256": "5c50919dc14fc966a772f989a84a3cc72eeb41344b6f4ea408130dd4df78bb18"
+      "sha256": "2271a9d84264947b705c47d0b189c0efd1e9e3b46ae853596efb2cfa8311000d"
     },
     {
       "path": "frontend/src/views/autoflow/PurchaseGroupsView.vue",
-      "sha256": "de11791864de711cf69466f7310db378969ccd9e636cbe69cd39056d18390689"
+      "sha256": "f4f3c42e42a95e3a4c8ab6e18550472a98944e0ab1aad6f8e0233f23159a1d0c"
     },
     {
       "path": "frontend/src/views/autoflow/ReceiptNoticesView.vue",
-      "sha256": "45271c78efab056d8774aacad0aa7883524d247778e2990182b37a194b7d56d5"
+      "sha256": "21e78d9f4bc053f28c588ab320d7ea57ac8523ae8502ee7d45ecc68071d31d41"
     },
     {
       "path": "frontend/src/views/autoflow/StockOrdersView.vue",
-      "sha256": "4efcf15982852d4ed3160e0fd118d5a6ec0e1364a17f8392429239a24ab49f5c"
+      "sha256": "ccb4e3f12dff9679a741ed7f5c7ce890e1825466bb363db2f6f220db3031ed1b"
     },
     {
       "path": "frontend/src/views/autoflow/WorkbenchView.vue",
-      "sha256": "642e1d0fa6daa2cb46aab304fddba96c18fb6d5a4975992490d482bf996ec40f"
+      "sha256": "c558d8b0c1be98849a6bffeb80cd6dde45b636fb03ec7bd43801c09a98d7679e"
     },
     {
       "path": "scripts/build-standalone-field-matrix.py",
@@ -165,7 +165,7 @@
     },
     {
       "path": "scripts/fop-local-field-matrix/current-additional.body.html",
-      "sha256": "260bc37f96754f98c689494903d821a12a7d0025df9fd640c709b4fdcdccff90"
+      "sha256": "7dfce8658db207591713c5403a287d28e3d223bb1956dd4a8ea48780dbb7019a"
     },
     {
       "path": "scripts/fop-local-field-matrix/evidence-files.json",
@@ -181,11 +181,11 @@
     },
     {
       "path": "scripts/workbench-authorized-catalog-import.mjs",
-      "sha256": "ce2fc375e6598dfde2d129f03f8f8a57f72a474a14378040616b50bc1bc2bb6d"
+      "sha256": "560ccbbc9efb3e0f0caea7fa56aa805531d64e92066fb4592338fb359a33a17c"
     },
     {
       "path": "scripts/workbench-automatic-catalog.mjs",
-      "sha256": "2481e193acf533f4d666cb5f94430c0cd5e8faab8fa47ab1f9229b79b4a55d28"
+      "sha256": "b3c19cc6a1948d0a3b1facb161616b957e675807ada9a8edcbbac816266f483e"
     },
     {
       "path": "scripts/workbench-automatic-relations.mjs",
@@ -193,7 +193,7 @@
     },
     {
       "path": "scripts/workbench-scheduled-sync.mjs",
-      "sha256": "c19e98b39747861e6433cbc06549fea3b8c8499528f75592c9708d70f706f902"
+      "sha256": "04be39a43b204fd13dfe1d7b8685eabe580e49675dad5c57278c63176bf3e025"
     }
   ]
 }

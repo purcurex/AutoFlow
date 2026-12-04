@@ -1,4 +1,5 @@
 import { fopBudgetedFetch } from './fop-rate-limit'
+import type { FopDirectoryStore, FopDirectorySnapshot } from './fop-directory.store'
 import { assertActiveFopEndpoint } from './fop-interface-policy'
 import { compareFulfillmentOrders, fulfillmentSortDirection, fulfillmentSortField } from './fop-order-sort'
 import Decimal from 'decimal.js'
@@ -70,6 +71,20 @@ function date(value: unknown, nullable = false): string | null {
 
 /** 新前端专用查询模块的 HTTPS 适配器；所有凭据只在 Node 服务端读取。 */
 export class KingdeeFopDataProvider extends FopDataProvider {
+  get usesSharedProxy(): boolean { return this.config.get('FOP_KINGDEE_SHARED_PROXY') === 'true' }
+  async integrationIdentity(): Promise<FopIdentity | null> {
+    if (!this.usesSharedProxy) return null
+    const connection = this.connection ?? await this.getConnectionContext()
+    return { ...connection.subject }
+  }
+  async validateLocalBinding(details: FopEmployeeBindingDetails): Promise<void> {
+    if (!this.usesSharedProxy) return
+    if (!this.directoryStore) throw new FopIntegrationUnavailableError('fop_employee_directory_not_synced')
+    const snapshot = await this.directoryStore.read()
+    if (snapshot.companyId !== details.organizationId || !snapshot.employees.some(row => row.id === details.employeeRecordId
+      && row.masterId === details.employeeMasterId && row.employeeNumber === details.employeeNumber && row.state === 'active'))
+      throw new FopPermissionDeniedError('Employee directory mapping is unavailable', 'fop_employee_unavailable')
+  }
   get usesLocalWorkbenchOrganization(): boolean { return this.config.get('FOP_KINGDEE_LOCAL_ORGANIZATION') === 'true' }
   readonly pagedOrders = true
   readonly supportedOrderQueues: readonly FopOrderPageQuery['queue'][] = []
@@ -88,7 +103,7 @@ export class KingdeeFopDataProvider extends FopDataProvider {
   private readonly userProviders = new Map<string, { fingerprint: string; provider: KingdeeFopDataProvider }>()
   private serviceProvider?: KingdeeFopDataProvider
   private readonly rmaDiscoveryCache: RmaDiscoveryCache = {}
-  constructor(protected readonly config: Configuration, private readonly request: typeof fetch = fetch, private readonly resolveBinding?: BindingResolver) {
+  constructor(protected readonly config: Configuration, private readonly request: typeof fetch = fetch, private readonly resolveBinding?: BindingResolver, private readonly sharedToken?: (invalidToken?:string)=>Promise<string>, private readonly directoryStore?: FopDirectoryStore) {
     super()
     if (request === globalThis.fetch) this.request = fopBudgetedFetch(config, request)
     this.configuredOrganizations = (config.get('FOP_KINGDEE_ORGANIZATION_IDS') ?? '').split(',').map(value => value.trim()).filter(Boolean)
@@ -134,7 +149,7 @@ export class KingdeeFopDataProvider extends FopDataProvider {
     if(this.config.get('FOP_MANUAL_INVENTORY_ENABLED')!=='true') throw new FopIntegrationUnavailableError('fop_feature_not_configured')
     if(!this.inventoryProvider){
       const origin=new URL(this.config.get('FOP_KINGDEE_TOKEN_URL')!).origin
-      this.inventoryProvider=new KingdeeFopDataProvider({get:key=>key==='FOP_QUERIES_PAUSED'?'false':key==='FOP_NATIVE_RESERVED_INVENTORY_URL'?this.config.get(key)||origin+'/kapi/v2/hzkj/hzkj_ordercenter/hzkj_stock_inventory_data/queryWorkbenchReservedStock':key==='FOP_NATIVE_CURRENT_INVENTORY_URL'?this.config.get(key)||origin+'/kapi/v2/hzkj/ocbsoc/customer-stock/query':this.config.get(key)},this.request,this.resolveBinding)
+      this.inventoryProvider=new KingdeeFopDataProvider({get:key=>key==='FOP_QUERIES_PAUSED'?'false':key==='FOP_NATIVE_RESERVED_INVENTORY_URL'?this.config.get(key)||origin+'/kapi/v2/hzkj/hzkj_ordercenter/hzkj_stock_inventory_data/queryWorkbenchReservedStock':key==='FOP_NATIVE_CURRENT_INVENTORY_URL'?this.config.get(key)||origin+'/kapi/v2/hzkj/hzkj_commodity/workbench-inventory-balances/search':this.config.get(key)},this.request,this.resolveBinding)
     }
     return this.inventoryProvider.performCall(kind==='reserved'?'FOP_NATIVE_RESERVED_INVENTORY_URL':'FOP_NATIVE_CURRENT_INVENTORY_URL',body)
   }
@@ -184,6 +199,12 @@ export class KingdeeFopDataProvider extends FopDataProvider {
 
   /** 每次读取当前绑定再选择独立适配器；令牌、刷新Promise及当前组织绝不跨员工共享。 */
   private async userProvider(identity: Readonly<FopIdentity>, resolvedBinding?: FopEmployeeBindingDetails | null): Promise<KingdeeFopDataProvider> {
+    if (this.usesSharedProxy) {
+      const current = await this.integrationIdentity()
+      if (!current || current.tenantId !== identity.tenantId || current.userId !== identity.userId) throw new FopPermissionDeniedError('Shared proxy identity mismatch')
+      this.serviceProvider ??= new KingdeeFopDataProvider(this.config, this.request, undefined, this.sharedToken)
+      return this.serviceProvider
+    }
     if (identity[FOP_ADMIN_CONTEXT]) {
       const current = await this.administratorIdentity()
       if (!current || current.tenantId !== identity.tenantId || current.userId !== identity.userId) throw new FopPermissionDeniedError('Administrator service context changed')
@@ -246,8 +267,51 @@ export class KingdeeFopDataProvider extends FopDataProvider {
   }
 
   async listBindingEmployees(cursor?: string, scopeVersion?: string): Promise<FopBindingEmployeePage> {
+    if (this.usesSharedProxy && this.directoryStore) return this.directoryStore.list(cursor, scopeVersion)
     if (!!cursor !== !!scopeVersion) throw new FopPermissionDeniedError('Employee directory cursor and version must be paired')
     return this.directoryPage(await this.getConnectionContext(), cursor, scopeVersion)
+  }
+
+  /** Scheduled source read only. A complete, single-version directory is required before publication. */
+  async captureDirectory(): Promise<FopDirectorySnapshot> {
+    const connection = await this.getConnectionContext(), employees: FopBindingEmployee[] = [], organizations: Record<string, unknown>[] = []
+    const deadline = Date.now() + 120_000
+    let employeeVersion = ''
+    for (const resource of ['employees', 'departments'] as const) {
+      let cursor: string | undefined, version: string | undefined, complete = false
+      const cursors = new Set<string>(), rows = new Set<string>()
+      for (let i = 0; i < 100; i++) {
+        if (resource === 'employees') {
+          const page = await this.directoryPage(connection, cursor, version, deadline)
+          for (const row of page.items) {
+            const key = row.id + ':' + row.membershipId
+            if (rows.has(key)) throw Error('Repeated directory row')
+            rows.add(key); employees.push(row)
+          }
+          employeeVersion = page.scopeVersion; version = page.scopeVersion
+          cursor = page.nextCursor ?? undefined
+        } else {
+          const page = object(await this.call('FOP_KINGDEE_DIRECTORY_URL', { query: { tenantId: connection.subject.tenantId,
+            organizationId: connection.currentOrganization.id, resource, pageSize: 100, ...(cursor ? { cursor, scopeVersion: version } : {}) } }, deadline))
+          this.directoryEnvelope(page, connection)
+          if (page.resource !== resource || !Array.isArray(page.items) || page.items.length > 100 || !/^[a-f0-9]{64}$/.test(String(page.scopeVersion))
+            || version && page.scopeVersion !== version || page.nextCursor !== null && typeof page.nextCursor !== 'string') throw Error('Invalid organization directory')
+          for (const item of page.items) {
+            const row = object(item), id = identifier(row.id)
+            if (rows.has(id) || typeof row.number !== 'string' || typeof row.name !== 'string' || typeof row.frozen !== 'boolean') throw Error('Invalid organization row')
+            rows.add(id); organizations.push(row)
+          }
+          version = String(page.scopeVersion); cursor = page.nextCursor as string | undefined
+        }
+        if (!cursor) { complete = true; break }
+        if (cursors.has(cursor)) throw Error('Repeated directory cursor')
+        cursors.add(cursor)
+      }
+      if (!complete) throw new FopIntegrationUnavailableError('fop_result_too_large')
+    }
+    return { tenantId: connection.subject.tenantId, companyId: connection.currentOrganization.id, scopeVersion: employeeVersion,
+      checkedAt: new Date().toISOString(), employees, organizations,
+      proxy: { userId: connection.subject.userId, username: connection.username || '', employeeNumber: 'ID-000005' } }
   }
 
   /** 实时状态独立于缓存令牌；未知/不可见只拒绝访问，不据此自动停用本地员工账号。 */
@@ -265,6 +329,7 @@ export class KingdeeFopDataProvider extends FopDataProvider {
 
   /** 保存前重读任职行，再用该行用户名取Token；实际认证主体必须属于同一条人员记录。 */
   async verifyEmployeeBinding(employeeId: string, membershipId: string, employeeNumber: string): Promise<VerifiedFopEmployeeBinding> {
+    if (this.usesSharedProxy && this.directoryStore) return this.directoryStore.verify(employeeId, membershipId, employeeNumber)
     if (!this.automaticTokenConfigured()) throw new FopIntegrationUnavailableError('fop_feature_not_configured')
     identifier(employeeId); identifier(membershipId)
     if (typeof employeeNumber !== 'string' || !/^\S{1,128}$/u.test(employeeNumber)) throw new FopPermissionDeniedError('Employee number is required', 'fop_employee_number_mismatch')
@@ -292,6 +357,11 @@ export class KingdeeFopDataProvider extends FopDataProvider {
     if (!complete) throw new FopIntegrationUnavailableError('fop_result_too_large')
     if (!employee) throw new FopPermissionDeniedError('Employee is not visible in the current company')
     if (employee.state !== 'active' || !employee.username.trim() || employee.username.length > 128) throw new FopPermissionDeniedError('Employee is not enabled', 'fop_employee_unavailable')
+    if (this.usesSharedProxy) return { tenantId: directory.subject.tenantId, userId: employee.id, details: {
+      verificationKind: 'directory', employeeNumber: employee.employeeNumber, username: employee.username, name: employee.name,
+      employeeRecordId: employee.id, employeeMasterId: employee.masterId, departmentId: employee.departmentId,
+      organizationId: directory.currentOrganization.id, localEmployeeId: null, localDepartmentId: null, verifiedAt: new Date().toISOString(),
+    } }
     const provider = this.employeeProvider(employee.username, directory.currentOrganization.id)
     const { connection } = await provider.connectionGrant(true)
     if (connection.subject.tenantId !== directory.subject.tenantId || connection.currentOrganization.id !== directory.currentOrganization.id
@@ -395,6 +465,7 @@ export class KingdeeFopDataProvider extends FopDataProvider {
   }
 
   private async resolvePermission(identity: Readonly<FopIdentity>, scope: Readonly<BusinessScope> | undefined, diagnostic: boolean): Promise<FopPermissionGrant> {
+    if (this.usesSharedProxy && this.resolveBinding) return (await this.userProvider(identity)).resolvePermission(identity, scope, diagnostic)
     if (identity[FOP_ADMIN_CONTEXT] && this.resolveBinding) {
       if (scope?.role !== 'admin') throw new FopPermissionDeniedError('Administrator role required')
       return (await this.userProvider(identity)).resolvePermission(identity, scope, diagnostic)
@@ -964,6 +1035,7 @@ export class KingdeeFopDataProvider extends FopDataProvider {
   /** 合并并发取Token请求；仅自动认证模式刷新失效令牌，手工Token模式继续明确提示更新。 */
   private async accessToken(invalidToken?: string): Promise<string> {
     this.assertQueriesEnabled()
+    if(this.sharedToken)return this.sharedToken(invalidToken)
     if (!this.automaticTokenConfigured()) return this.config.get('FOP_KINGDEE_ACCESS_TOKEN')!.trim()
     if (invalidToken && this.cachedToken?.value === invalidToken) this.cachedToken = undefined
     if (this.cachedToken && this.cachedToken.expiresAt > Date.now() + 30_000) return this.cachedToken.value

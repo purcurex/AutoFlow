@@ -149,3 +149,32 @@ test('persists and publishes each validated catalogue detail page before capture
  assert.equal(result.complete,false)
  assert.deepEqual(committed,['123'])
 })
+
+test('accepts unified exact numeric company scope and rejects other or multiple companies',()=>{
+ const b=fixture();b.data.filter='[org in (100000) AND 1 = 1]';assert.equal(validateCatalogPage(b,scope()),1)
+ for(const filter of ['[org in (200000) AND 1 = 1]','[org in (100000,200000)]','[org in (100000) OR 1 = 1]']){b.data.filter=filter;assert.throws(()=>validateCatalogPage(b,scope()))}
+})
+
+test('incremental catalogue persists both directories, deduplicates details and replays offline',async t=>{
+ const root=mkdtempSync(join(tmpdir(),'hz-dual-'));t.after(()=>rmSync(root,{recursive:true,force:true}))
+ const identity={tenantId:'t',companyId:'100000',orgNumber:'hyperzone'}
+ const window={selection:'modified',includeCreated:true,from:'2026-12-03 17:00:00',toExclusive:'2026-12-03 18:00:00',watermark:'2026-12-03T10:00:00Z'}
+ const calls=[]
+ const m=await captureCatalog(async args=>{
+  calls.push(args)
+  const data=args.operation==='bill-ids'?{orgNumber:'hyperzone',billType:'receipt',ids:args.startCreatetime?['11','22']:['11'],total:args.startCreatetime?'2':'1'}:
+   {pageNo:1,pageSize:100,totalCount:2,lastPage:true,rows:[{id:'11',modifytime:'2026-12-03 17:10:00'},{id:'22',createtime:'2026-12-03 17:20:00',modifytime:null}]}
+  return {report:{success:true},raw:JSON.stringify({status:true,errorCode:'0',data})}
+ },'receipt',root,identity,undefined,{scheduledWindow:window,detailPageSize:100})
+ assert.equal(m.complete,true,m.error)
+ assert.equal(calls.length,3)
+ assert.deepEqual(calls[2].ids,['11','22'])
+ assert.equal(loadCatalog(root,identity).rows.length,2)
+})
+test('final catalogue publication failure leaves capture incomplete for retry',async t=>{
+ const root=mkdtempSync(join(tmpdir(),'hz-final-'));t.after(()=>rmSync(root,{recursive:true,force:true}))
+ const identity={tenantId:'t',companyId:'100000',orgNumber:'hyperzone'}
+ const m=await captureCatalog(async args=>({report:{success:true},raw:JSON.stringify({status:true,errorCode:'0',data:args.operation==='bill-ids'?{orgNumber:'hyperzone',billType:'receipt',ids:['11'],total:'1'}:{pageNo:1,pageSize:100,totalCount:1,lastPage:true,rows:[{id:'11',modifytime:'2026-12-03 17:10:00'}]}})}),'receipt',root,identity,undefined,{scheduledWindow:{selection:'modified',from:'2026-12-03 17:00:00',toExclusive:'2026-12-03 18:00:00'},detailPageSize:100,onBatch:async()=>{throw Error('catalog_batch_import_failed')}})
+ assert.equal(m.complete,false)
+ assert.equal(m.error,'catalog_batch_import_failed')
+})

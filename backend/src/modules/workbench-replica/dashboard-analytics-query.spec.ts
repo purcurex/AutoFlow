@@ -26,7 +26,7 @@ it('does not expose salesperson or customer grouping for collaboration summaries
 })
 it('uses the confirmed USD contract only for missing fulfillment currency in the confirmed company',()=>{
  const q=dashboardAnalyticsQuery({...input,chartId:'salesperson_receipts'})
- expect(q.sql).toContain("f.company_id='100000' AND f.entity_type='fulfillment'")
+ expect(q.sql).toContain("f.company_id='100000' AND f.entity_type IN ('fulfillment','stock')")
  expect(q.sql).toContain("IS NULL THEN 'USD'")
  expect(q.sql).toContain("'amountsByCurrency'")
  expect(q.sql).toContain("'person'")

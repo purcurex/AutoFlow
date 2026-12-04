@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useWorkbenchRefresh } from '@/composables/useWorkbenchRefresh'
 import WorkbenchAnalytics from '@/components/charts/WorkbenchAnalytics.vue'
 import { completedNames } from '@/utils/completed-orders'
 import { computed, provide, ref, watch } from 'vue'
@@ -20,7 +21,7 @@ import { useWorkbenchAccess } from '@/composables/useWorkbenchAccess'
 import { sessionEpoch } from '@/utils/session'
 import { defaultWorkbenchQueue, isWorkbenchRole, queueNames, workbenchNames, workbenchQueues, type WorkbenchRole } from '@/utils/workbench'
 
-provideWorkbenchReplica()
+const replicaControls = provideWorkbenchReplica()
 const route = useRoute()
 const router = useRouter()
 const { locale } = useI18n()
@@ -40,6 +41,7 @@ const refreshTarget = ref<HTMLElement | null>(null)
 provide(workbenchRefreshTarget, refreshTarget)
 provide(workbenchListScrollKey, useWorkbenchListScroll(listRoot))
 const dataRevision = ref(0)
+useWorkbenchRefresh(replicaControls,()=>!!document.querySelector('[role=dialog]')||!!listRoot.value?.querySelector('input[type=checkbox]:checked')||!!(listRoot.value?.contains(document.activeElement)&&document.activeElement?.matches('input,textarea,select,[contenteditable=true]')))
 
 // User input only; survives the guard's child unmount without retaining business records.
 const searchRecovery = ref<{ token: symbol; from: string; to: string; search: string }>()

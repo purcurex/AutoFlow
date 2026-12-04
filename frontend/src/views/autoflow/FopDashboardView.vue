@@ -18,7 +18,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ClipboardCheck, Clock3, PackageCheck, RefreshCw, ShoppingCart, Send, Truck, Users, Wallet } from 'lucide-vue-next'
 import { refreshWorkbenchAccess } from '@/composables/useWorkbenchAccess'
 import { RouterLink, useRouter } from 'vue-router'
-import { workbenchOrderLocation, queueNames } from '@/utils/workbench'
+import { defaultWorkbenchQueue, roleForQueue, workbenchOrderLocation, queueNames } from '@/utils/workbench'
 import { useI18n } from 'vue-i18n'
 import { AppLayout } from '@/components/layout'
 import LocalDashboardAnalytics from '@/components/charts/LocalDashboardAnalytics.vue'
@@ -29,6 +29,7 @@ import WorkCalendar from '@/components/WorkCalendar.vue'
 import FopDataAccessNotice from '@/components/FopDataAccessNotice.vue'
 import { fopAccessError } from '@/api/fop-access'
 import { useTheme } from '@/composables/useTheme'
+import { useWorkbenchRefresh } from '@/composables/useWorkbenchRefresh'
 import { getFopDashboard, getFopDashboardCharts, localDate, type FopDashboardData, type ReceiptSeries, type DashboardQueueState } from '@/api/fop-dashboard'
 
 const dashboardViewport = ref<HTMLElement | null>(null)
@@ -57,6 +58,11 @@ const chart = (id: ChartId) => data.value?.chartAccess?.find(item => item.chartI
 const visible = (id: ChartId) => chart(id)?.visible === true
 const canDetails = (id: ChartId) => visible(id) && chart(id)?.canViewDetails === true && !chart(id)?.summaryOnly
 const busy = ref(false)
+useWorkbenchRefresh({
+  replica: computed(() => data.value?.replica),
+  disabled: computed(() => busy.value),
+  reload: () => { void refresh(true) },
+}, () => !!document.querySelector('[role="dialog"]'))
 const error = ref('')
 const appliedRange = ref('')
 const appliedYear = ref(year.value)
@@ -128,6 +134,7 @@ const cards = computed(() => ([
   { id: 'allocation', label: text('待配货', 'Pending allocation'), hint: text('配货单未审核 · 未齐套 / 已齐套', 'Incomplete allocation / approval pending'), value: pending.value?.queues.allocation, icon: PackageCheck, color: 'allocation' },
   { id: 'shipping', label: text('待出库', 'Pending outbound'), hint: text('已配货 · 待打包出库', 'Allocated · packing / outbound pending'), value: pending.value?.queues.shipping, icon: Truck, color: 'shipping' },
 ] as const).map(card => ({ ...card,
+  location: workbenchOrderLocation(defaultWorkbenchQueue(roleForQueue(card.id))),
   state: pending.value?.queueStates?.[card.id] ?? (typeof card.value === 'number' ? 'ready' : 'not_configured'),
   parts: pending.value?.queueBreakdown?.[card.id] ?? [],
 })))
@@ -321,7 +328,7 @@ const salespersonOption = computed(() => collectionsOption(salespersonSeries.val
       </header>
       <section ref="dashboardCards" class="summary-grid" :aria-label="text('履约概览', 'Fulfillment overview')">
         <article v-for="card in cards" :key="card.id" class="summary-card" :class="card.color" :aria-label="card.label">
-          <component :is="card.parts.length <= 1 && card.state === 'ready' ? RouterLink : 'div'" v-bind="card.parts.length <= 1 && card.state === 'ready' ? { to: workbenchOrderLocation(card.id), 'aria-label': text(`查看${card.label}清单`, `View ${card.label} orders`) } : {}" class="card-content">
+          <component :is="card.state === 'ready' ? RouterLink : 'div'" v-bind="card.state === 'ready' ? { to: card.location, 'aria-label': text(`查看${card.label}清单`, `View ${card.label} orders`) } : {}" class="card-content">
             <div class="card-top"><span>{{ card.label }}</span><component :is="card.icon" :size="21" :stroke-width="1.6" /></div>
             <strong>{{ card.value === undefined ? '—' : card.state !== 'ready' ? queueStateLabel(card.state) : number(card.value ?? 0) }}</strong><p v-if="card.parts.length <= 1">{{ card.hint }}</p>
           </component>
@@ -475,6 +482,7 @@ button:disabled { opacity: .5; cursor: wait; }
 .card-content { display: block; color: inherit; }.card-queues { display: flex; flex-wrap: wrap; gap: 5px 10px; margin-top: 0; font-size: 11px; line-height: 1.65; position: relative; z-index: 1; }.card-queues a { color: inherit; text-decoration: none; }.card-queues > * + * { position: relative; padding-left: 11px; }.card-queues > * + *::before { content: ""; position: absolute; left: 0; top: 50%; width: 1px; height: 10px; transform: translateY(-50%); background: #ffffff4d; border-radius: 1px; }.card-queues a:hover { opacity: .8; }.card-queues span { opacity: .8; }.card-content:focus-visible, .card-queues a:focus-visible { outline: 2px solid white; outline-offset: 3px; border-radius: 3px; }.card-decoration { pointer-events: none; }
 .task-queues { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 6px; font-size: 11px; }.task-queues a { color: var(--color-link); text-decoration: underline; text-underline-offset: 3px; }
 .summary-card p { font-size: 11px; line-height: 1.65; margin: 0; opacity: .95; }.card-decoration { position: absolute; width: 100px; height: 100px; border: 18px solid #ffffff12; border-radius: 50%; right: -29px; bottom: -40px; }
+.card-content[href]::after { content: ''; position: absolute; inset: 0; }
 
 .insights-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: stretch; }.dashboard-panel { min-width: 0; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 8px; box-shadow: 0 2px 6px #27395004; overflow: hidden; }.panel-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 19px 20px; border-bottom: 1px solid var(--color-border); }.panel-top h2 { display: flex; align-items: center; gap: 8px; color: var(--color-link); font-size: 13px; font-weight: 650; }.subtle-label { font-size: 9px; color: #97a1b1; letter-spacing: .04em; }.date-filter { display: flex; align-items: end; gap: 8px; padding: 18px 20px 0; flex-wrap: wrap; }.date-filter label > span { display: block; font-size: 10px; color: #8a95a7; margin-bottom: 5px; }.date-filter input, .year-filter select { color: inherit; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 5px; padding: 7px 9px; font-size: 11px; }.date-dash { padding-bottom: 7px; color: #b7c0ce; }.query-button { color:var(--color-on-primary); background: var(--color-primary); padding: 8px 16px; }.chart-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; padding: 20px 22px 0; }.chart-summary strong { font-size: 28px; font-weight: 700; letter-spacing: -.04em; }.chart-summary span { font-size: 11px; color: #8490a3; }.chart-summary small { margin-left: auto; font-size: 10px; color: #9aa4b4; }.registration-chart { height: 285px; padding: 0 10px; }.activity-column { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; order: -1; }.activity-column > .dashboard-panel { height: 420px; display: flex; flex-direction: column; }.activity-column .panel-top, .activity-column footer { flex: 0 0 auto; }.activity-column .activity-list { flex: 1; min-height: 0; max-height: none; }.activity-column .empty-message:only-child { height: 100%; display: grid; place-content: center; margin: 0; }.activity-list { padding: 0 20px; max-height: 260px; overflow-y: auto; }.exception-row, .task-row { display: flex; align-items: center; gap: 10px; padding: 15px 0; border-bottom: 1px solid var(--color-border); }.exception-row:last-child, .task-row:last-child { border-bottom: 0; }.exception-row > div, .task-row > div { flex: 1; min-width: 0; }.row-heading { font-size: 11px; font-weight: 600; }.row-heading span { display: block; color: #8d98a9; font-weight: 400; font-size: 10px; margin-top: 3px; }.row-description { color: #8b95a6; font-size: 10px; margin-top: 5px; }.status-dot { width: 6px; height: 6px; border-radius: 50%; background: #f2a24c; flex-shrink: 0; }.age-badge { padding: 3px 7px; font-size: 10px; color: #d68b2e; background: #fff7e8; border-radius: 4px; }.count-badge { font-size: 10px; color: #e1a041; background: #fff5e4; border-radius: 4px; padding: 2px 6px; }.dashboard-panel footer { border-top: 1px solid var(--color-border); padding: 10px 20px; font-size: 9px; color: #9aa4b4; }.task-time { color: #8c97a9; font-size: 11px; width: 42px; font-variant-numeric: tabular-nums; }.priority { font-size: 9px; padding: 3px 7px; border-radius: 4px; }.priority.high { color: #e48858; background: #fff2ea; }.priority.normal { color: #7c8caa; background: #eff3fa; }
 .receipts-panel { margin-top: 20px; }.receipts-heading > div > p { color: #9aa4b4; font-size: 10px; margin-top: 6px; }.year-filter { display: flex; align-items: center; gap: 8px; font-size: 11px; color: #8d98a9; }.receipt-summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 12px; padding: 18px 20px 10px; }.receipt-summary > span { color: #8a95a6; font-size: 11px; }.receipt-summary strong { font-size: 23px; font-weight: 700; letter-spacing: -.03em; }.receipt-summary small { margin-left: auto; font-size: 10px; color: #98a3b3; }.receipts-chart { height: 355px; padding: 10px 15px 0; }.dashboard-footnote { font-size: 10px; color: #98a3b3; margin-top: 16px; line-height: 1.8; }.data-details { padding: 10px 20px; font-size: 10px; color: #8290a5; border-top: 1px solid var(--color-border); }.data-details summary { cursor: pointer; }.table-scroll { max-height: 240px; overflow: auto; margin-top: 8px; }table { width: 100%; border-collapse: collapse; white-space: nowrap; }th, td { padding: 8px; text-align: right; border-bottom: 1px solid var(--color-border); }th:first-child, td:first-child { text-align: left; }.error-message { color: #dc2626; padding: 12px; background: #fef2f2; border-radius: 6px; margin-bottom: 16px; font-size: 12px; }.empty-message { padding: 30px; text-align: center; color: #8a95a6; font-size: 12px; }

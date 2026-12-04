@@ -1,0 +1,88 @@
+import { computed, onBeforeUnmount, onMounted, provide, ref, watch, type ComputedRef, type InjectionKey } from 'vue'
+import { getWorkbenchQueryVersion, getCollectedSyncStatus, requestCollectedSync, getCollectedSyncJob, type CollectedSyncJob, type WorkbenchReplicaSnapshot } from '@/api/workbench-replica'
+import { captureSession, isCurrentSession, onSessionReset } from '@/utils/session'
+import { clearWorkbenchCounts } from '@/utils/workbench-counts'
+import { clearWorkbenchAccess } from '@/composables/useWorkbenchAccess'
+export interface WorkbenchRefreshActions { request:()=>Promise<void>; syncing:ComputedRef<boolean>; notice:ComputedRef<string>; error:ComputedRef<boolean>; automatic:ComputedRef<boolean> }
+export const workbenchRefreshActions:InjectionKey<WorkbenchRefreshActions>=Symbol('workbenchRefreshActions')
+type List={replica:ComputedRef<WorkbenchReplicaSnapshot|undefined>;disabled:ComputedRef<boolean>;reload:()=>void}
+/** Poll only the local version; source collection is exclusively an explicit authorized user action. */
+export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false){
+ const job=ref<CollectedSyncJob>(),submitting=ref(false),notice=ref(''),error=ref(false),automatic=ref(false)
+ const active=computed(()=>job.value?.state==='pending'||job.value?.state==='running'||job.value?.state==='cancelled'&&job.value.sharedState==='running')
+ let lastJobRead=0,disposed=false,checking=false,timer:ReturnType<typeof setTimeout>|undefined,failures=0,version:string|undefined,pending:string|undefined,attempted:string|undefined,publishing=false,requestKey:string|undefined
+ const controller=new AbortController(),session=captureSession()
+ let reloadRevision:string|undefined,awaitingReload=false
+ const valid=()=>!disposed&&!controller.signal.aborted&&isCurrentSession(session)
+ const visible=()=>document.visibilityState!=='hidden'&&navigator.onLine!==false
+ function flush(){
+  if(!valid()||!visible()||publishing||!pending||pending===attempted||list.disabled.value||!list.replica.value||interacting())return
+  attempted=pending;pending=undefined;reloadRevision=list.replica.value.revision;awaitingReload=true;clearWorkbenchCounts();list.reload()
+ }
+ function accept(next:CollectedSyncJob,initial=false){
+  const previous=job.value;job.value=next
+  if(next.state==='cancelled'){
+   const shared=next.sharedState??'waiting';error.value=shared==='failed'||shared==='unavailable'
+   notice.value=({running:'syncing',waiting:'waiting_shared',completed:'synced',failed:'sync_failed',unavailable:'sync_unavailable'} as const)[shared]
+   if(initial)lastJobRead=Date.now()
+   if(!initial&&shared==='completed'&&previous?.sharedState!=='completed')pending=`shared:${next.id}:completed`
+   return
+  }
+  if(next.state==='succeeded'||next.state==='failed'){
+   error.value=next.state==='failed'
+   notice.value=error.value?'sync_failed':'synced'
+   if(!initial&&(previous?.id!==next.id||previous.state!==next.state))pending=`job:${next.id}:${next.state}`
+  }else{error.value=false;notice.value=next.state==='pending'?'queued':'syncing'}
+ }
+ function schedule(){clearTimeout(timer);if(valid()&&visible())timer=setTimeout(()=>void check(),Math.min(60000,5000*2**Math.min(failures,4)))}
+ async function check(){
+  if(!valid()||!visible()||checking)return
+  checking=true
+  try{
+   const next=await getWorkbenchQueryVersion(controller.signal);if(!valid())return
+   automatic.value=next.available;publishing=!!next.publishing
+   if(next.available&&next.version){
+    if(version&&version!==next.version||list.replica.value&&next.revision!==list.replica.value.revision)pending=next.version
+    version=next.version
+   }
+   if(job.value&&(active.value||job.value.state==='cancelled'&&(!job.value.sharedState||job.value.sharedState==='waiting')&&Date.now()-lastJobRead>=30000)){lastJobRead=Date.now();const polledId=job.value.id;const nextJob=await getCollectedSyncJob(polledId,controller.signal);if(!valid())return;if(job.value?.id===polledId)accept(nextJob)}
+   if(!valid())return
+   failures=0;if(notice.value==='connection_retry'){notice.value='';error.value=false};flush()
+  }catch(cause){
+   if(!valid())return
+   failures++;const status=(cause as {response?:{status?:number}})?.response?.status
+   if(status===401||status===403){clearWorkbenchAccess();controller.abort();automatic.value=false;return}
+   notice.value='connection_retry';error.value=true
+  }finally{checking=false;schedule()}
+ }
+ async function request(){
+  if(!valid()||submitting.value)return
+  submitting.value=true;error.value=false
+  try{
+   const status=await getCollectedSyncStatus(controller.signal);if(!valid())return
+   if(!status.allowed||!status.enabled){notice.value='sync_unavailable';error.value=true;return}
+   requestKey??=crypto.randomUUID();const next=await requestCollectedSync(requestKey,controller.signal);if(!valid())return;accept(next);requestKey=undefined
+   flush();schedule()
+  }catch{if(valid()){error.value=true;notice.value='submit_failed'}}
+  finally{if(valid())submitting.value=false}
+ }
+ function wake(){clearTimeout(timer);if(visible())void check()}
+ const off=onSessionReset(()=>{controller.abort();clearTimeout(timer);job.value=undefined;pending=undefined;notice.value='';automatic.value=false;submitting.value=false})
+ watch(list.disabled,(busy,wasBusy)=>{
+  if(wasBusy&&!busy&&awaitingReload){
+   // Retry on the next local check if the query failed and retained the old rows.
+   if(list.replica.value?.revision===reloadRevision)attempted=undefined
+   awaitingReload=false
+  }
+  flush()
+ })
+ onMounted(()=>{
+  document.addEventListener('visibilitychange',wake);window.addEventListener('online',wake);window.addEventListener('offline',wake)
+  void check()
+  void (async()=>{try{const status=await getCollectedSyncStatus(controller.signal);if(valid()&&!job.value&&!submitting.value&&status?.allowed&&status.job)accept(status.job,true)}catch{/* Local lists remain usable when sync status is unavailable. */}})()
+ })
+ onBeforeUnmount(()=>{disposed=true;controller.abort();clearTimeout(timer);off();document.removeEventListener('visibilitychange',wake);window.removeEventListener('online',wake);window.removeEventListener('offline',wake)})
+ const actions={request,syncing:computed(()=>active.value||submitting.value),notice:computed(()=>notice.value),error:computed(()=>error.value),automatic:computed(()=>automatic.value)}
+ provide(workbenchRefreshActions,actions)
+ return actions
+}

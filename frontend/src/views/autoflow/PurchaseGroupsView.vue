@@ -99,7 +99,7 @@ function toggleAll() {
 function followPurchase(group: PurchaseGroup) {
   if (group.purchase) followUp.value = { orderId: group.id, orderNumber: group.purchase.number, purchaseOrderId: group.purchase.id }
 }
-function reloadReplica() { selected.value = []; expanded.value = []; exportController?.abort(); exporting.value = false; exportError.value = ''; void load() }
+function reloadReplica() { selected.value = []; void load(true) }
 async function load(refresh = false) {
   if (disposed || sessionClosed) return
   const ticket = ++generation, session = captureSession(), prior = [...expanded.value]
@@ -134,7 +134,7 @@ onBeforeUnmount(() => { disposed = true; cancelListReads(); generation++; export
 </script>
 <template>
   <section class="purchase-groups">
-    <WorkbenchTaskHeading :data-availability="result?.dataAvailability" :replica="result?.replica" :sync-disabled="loading || exporting" @replica-synced="reloadReplica" :title="completed ? t('采购完成清单', 'Completed purchases') : filters.queue === 'procurement_shipping' ? t('已采购待发货', 'Awaiting supplier shipment') : t('待采购清单', 'Pending procurement')" :description="completed ? undefined : t('按采购订单跟进付款与发货，展开查看关联履约订单及商品明细。', 'Track purchase payment and shipment. Expand linked fulfillment orders and products.')"></WorkbenchTaskHeading>
+    <WorkbenchTaskHeading :data-availability="result?.dataAvailability" :replica="result?.replica" :sync-disabled="loading || exporting || !!followUp" @replica-synced="reloadReplica" :title="completed ? t('采购完成清单', 'Completed purchases') : filters.queue === 'procurement_shipping' ? t('已采购待发货', 'Awaiting supplier shipment') : t('待采购清单', 'Pending procurement')" :description="completed ? undefined : t('按采购订单跟进付款与发货，展开查看关联履约订单及商品明细。', 'Track purchase payment and shipment. Expand linked fulfillment orders and products.')"></WorkbenchTaskHeading>
     <div class="group-panel">
       <form class="group-filters workbench-filter-toolbar" @submit.prevent="submit">
           <div class="workbench-inline-actions"><slot name="heading-actions" /><WorkbenchRefreshControl :busy="loading" :disabled="loading || exporting" :refreshed-at="result?.refreshedAt" @refresh="load(true)" /></div>

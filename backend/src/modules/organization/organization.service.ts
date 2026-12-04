@@ -193,9 +193,36 @@ export class OrganizationService {
       if (dto.fopBinding !== undefined && !dto.fopBinding?.tenantId) changes.fopBindingDetails = null
       if (dto.fopBinding !== undefined && !dto.fopBinding?.tenantId && (account.fopTenantId || account.fopUserId)) changes.sessionVersion = account.sessionVersion + 1
       await manager.getRepository(User).update(id, changes)
+      if (changes.fopBindingDetails === null && account.fopBindingDetails?.verificationKind === 'directory') await manager.query(
+        "UPDATE hz_fop_employee_bindings SET enabled=false,state='disabled',updated_at=now() WHERE local_account_id=$1", [id])
       result = this.accountDetails({ ...account, ...changes })
     })
     return result!
+  }
+
+  private async persistDirectoryBinding(manager: EntityManager, ownerUserId: string, accountId: string,
+    verified: VerifiedFopEmployeeBinding, details: VerifiedFopEmployeeBinding['details']) {
+    const connections = await manager.query(`SELECT c.id FROM hz_fop_connections c JOIN hz_fop_companies co ON co.connection_id=c.id
+      WHERE c.workspace_owner_id=$1 AND c.tenant_id=$2 AND co.source_company_id=$3`, [ownerUserId, verified.tenantId, details.organizationId])
+    const account = await manager.getRepository(User).findOneBy({ id: accountId })
+    if (connections.length !== 1 || !details.localEmployeeId && account?.role !== UserRole.ADMIN) throw new ConflictException('请先完成公司连接与本地员工关联')
+    // Hold the directory row while committing the mapping; a concurrent refresh
+    // cannot invalidate the selection between validation and persistence.
+    const [snapshot] = await manager.query('SELECT payload FROM hz_fop_directory_snapshots WHERE tenant_id=$1 AND company_id=$2 FOR SHARE', [verified.tenantId, details.organizationId])
+    if (!snapshot?.payload.employees.some((r: any) => r.id === details.employeeRecordId && r.masterId === details.employeeMasterId
+      && r.employeeNumber === details.employeeNumber && r.state === 'active')) throw new ConflictException('员工目录已变化，请重新选择')
+    await manager.query(`INSERT INTO hz_fop_employee_bindings(id,connection_id,local_account_id,person_record_id,employee_master_id,
+      employee_number,username,auth_user_id,display_name,state,enabled,directory_verified_at,last_checked_at,evidence)
+      VALUES($1,$2,$3,$4,$5,$6,$7,NULL,$8,'directory_verified',true,$9,$9,$10)
+      ON CONFLICT(connection_id,local_account_id) DO UPDATE SET person_record_id=excluded.person_record_id,
+      employee_master_id=excluded.employee_master_id,employee_number=excluded.employee_number,username=excluded.username,
+      auth_user_id=NULL,display_name=excluded.display_name,state='directory_verified',enabled=true,
+      directory_verified_at=excluded.directory_verified_at,identity_verified_at=NULL,last_checked_at=excluded.last_checked_at,
+      evidence=excluded.evidence,updated_at=now()`, [randomUUID(),connections[0].id,accountId,details.employeeRecordId,
+      details.employeeMasterId,details.employeeNumber,details.username,details.name,details.verifiedAt,
+      { source:'shared_proxy_directory', workspaceOwnerId:ownerUserId, tenantId:verified.tenantId, companyId:details.organizationId,
+        localEmployeeId:details.localEmployeeId, selectedFopUserId:verified.userId, authenticationProxyVerified:false,
+        scopeVersion:snapshot.payload.scopeVersion }])
   }
 
   private accountDetails(user: User) { return { id: user.id, email: user.email, username: user.username, fopBinding: user.fopTenantId && user.fopUserId ? { tenantId: user.fopTenantId, userId: user.fopUserId } : null,
@@ -216,6 +243,7 @@ export class OrganizationService {
         businessDepartmentId: account.businessDepartmentId ?? employee?.departmentId ?? null,
         sessionVersion: account.sessionVersion + 1 }
       await manager.getRepository(User).update(id, changes)
+      if (details.verificationKind === 'directory') await this.persistDirectoryBinding(manager, ownerUserId, id, verified, details)
       result = this.accountDetails({ ...account, ...changes })
     }, true, verified.actorSessionVersion)
     return result!
@@ -237,6 +265,8 @@ export class OrganizationService {
       const changes = { fopTenantId: null, fopUserId: null, fopBindingDetails: null,
         sessionVersion: account.sessionVersion + (account.fopTenantId || account.fopUserId ? 1 : 0) }
       await manager.getRepository(User).update(id, changes)
+      if (account.fopBindingDetails?.verificationKind === 'directory') await manager.query(
+        "UPDATE hz_fop_employee_bindings SET enabled=false,state='disabled',updated_at=now() WHERE local_account_id=$1", [id])
       result = this.accountDetails({ ...account, ...changes })
     }, true, sessionVersion)
     return result!
@@ -267,6 +297,8 @@ export class OrganizationService {
       fopTenantId: binding?.tenantId ?? null, fopUserId: binding?.userId ?? null,
       fopBindingDetails: verified ? { ...verified.details, localEmployeeId: employee.id, localDepartmentId: employee.departmentId } : null }))
     await manager.getRepository(OrganizationEmployeeEntity).update({ id: employee.id, ownerUserId: employee.ownerUserId }, { accountId: account.id, email })
+    if (verified?.details.verificationKind === 'directory') await this.persistDirectoryBinding(manager, employee.ownerUserId, account.id,
+      verified, { ...verified.details, localEmployeeId: employee.id, localDepartmentId: employee.departmentId })
   }
 
   private async requireNode(manager: EntityManager, ownerUserId: string, id: string) {

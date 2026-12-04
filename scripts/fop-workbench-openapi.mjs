@@ -14,9 +14,9 @@ const maxBytes = 4 * 1024 * 1024
 const routes = Object.freeze({
   'bill-ids': '/kapi/v2/hzkj/ocbsoc/bill-ids/query',
   'fulfillment-ids': '/kapi/v2/hzkj/hzkj_ordercenter/fulfillment-orders/ids',
-  'bill-relations': '/kapi/v2/hzkj/hzkj_ordercenter/openapi/bill-relations/query',
-  'stock-relations': '/kapi/v2/hzkj/hzkj_ordercenter/openapi/bill-relations/stock/query',
-  'current-inventory': '/kapi/v2/hzkj/ocbsoc/customer-stock/query',
+  'bill-relations': '/kapi/v2/hzkj/ocbsoc/openapi/bill-relations/query',
+  'stock-relations': '/kapi/v2/hzkj/ocbsoc/openapi/bill-relations/query',
+  'current-inventory': '/kapi/v2/hzkj/hzkj_commodity/workbench-inventory-balances/search',
   'order-list': '/kapi/v2/hzkj/hzkj_ordercenter/hzkj_orders/queryOrderList',
   'order-detail': '/kapi/v2/hzkj/hzkj_ordercenter/hzkj_orders/queryOrderDetail',
   allocation: '/kapi/v2/hzkj/hzkj_ordercenter/hzkj_alloc_bill/queryAllocation',
@@ -86,13 +86,14 @@ function page(value, fallback, max) {
 }
 
 // Input names are CLI-friendly; only this whitelist can create a request body.
-export function buildRequest(operation, options = {}) {
+export function buildRequest(operation, options = {}, contract = '21E2') {
+  if(!['21E2','1546'].includes(contract))fail('invalid-contract')
   if (typeof operation !== 'string' || !Object.hasOwn(routes, operation)) fail('invalid-operation')
   if (!object(options)) fail('invalid-request')
   if(operation==='bill-ids'){
     const allowed=['orgNumber','billType','startCreatetime','endCreatetime','startModifytime','endModifytime']
     if(Object.keys(options).some(key=>!allowed.includes(key)))fail('invalid-request')
-    const query={orgNumber:exact(options.orgNumber),billType:oneOf(options.billType,['shipment','allocation','purchase','afterSale','stock','purchaseApply',
+    const query={orgNumber:exact(options.orgNumber),billType:oneOf(options.billType,['platformOrder','shipment','allocation','purchase','afterSale','stock','purchaseApply',
       'deliveryNotice','receiptNotice','inbound','outbound','receipt','payment','receiptAdjustment','customer'])}
     for(const [from,to] of [['startCreatetime','endCreatetime'],['startModifytime','endModifytime']]){
       if(options[from]!==undefined&&options[to]!==undefined)[query[from],query[to]]=timeBounds(options[from],options[to])
@@ -109,7 +110,7 @@ export function buildRequest(operation, options = {}) {
         [data.startModifytime,data.endModifytime]=timeBounds(options.startModifytime,options.endModifytime)
     } else if(operation.endsWith('relations')) {
       const key=operation==='bill-relations'?'orderNo':'stockOrderNo'
-      allowed.push(key,'level');data[key]=exact(options[key]);data.level=oneOf(options.level??'BILL',['BILL','ENTRY'])
+      allowed.push(key,'level');data.billNo=exact(options[key]);data.billType=operation==='bill-relations'?'platformOrder':'stock';data.level=oneOf(options.level??'BILL',['BILL','ENTRY'])
     } else {
       allowed.push('keyword','customerId','warehouseId','standardId','cursor','pageSize')
       for(const key of ['customerId','warehouseId','standardId'])if(options[key]!==undefined)data[key]=id(options[key])
@@ -136,7 +137,7 @@ export function buildRequest(operation, options = {}) {
     if(options.billno!==undefined)data.billno=exact(options.billno)
     if(options.id!==undefined&&options.ids!==undefined)fail('invalid-request')
     const ids=options.ids??(options.id!==undefined?[options.id]:undefined)
-    if(ids!==undefined){if(!Array.isArray(ids)||!ids.length||ids.length>100||new Set(ids).size!==ids.length)fail('invalid-request');data.id=ids.map(id)}
+    if(ids!==undefined){if(!Array.isArray(ids)||!ids.length||ids.length>100||new Set(ids).size!==ids.length)fail('invalid-request');data[contract==='1546'?'ids':'id']=ids.map(id)}
     for(const key of ['modifytime','createtime'])if(options[key]!==undefined)data[key]=sourceDateTime(options[key])
   } else if(operation==='freight-exception'){
     allowed.push('orderNumber');data.hzkj_sale_order_no=exact(options.orderNumber)
@@ -168,7 +169,7 @@ export function buildRequest(operation, options = {}) {
     allowed.push('orgNumber', 'billno', 'id')
     data.org_number = exact(options.orgNumber)
     if (options.billno !== undefined) data.billno = exact(options.billno)
-    if (options.id !== undefined) data.id = id(options.id)
+    if (options.id !== undefined) data.id = ['allocation','delivery-notice'].includes(operation)?[id(options.id)]:id(options.id)
   }
   if(['allocation','purchase','stock','purchase-requisition','order-list','receipt','inbound','outbound-list','receipt-notice','payment','delivery-notice'].includes(operation)){
     allowed.push('startTime','endTime')
@@ -190,6 +191,17 @@ export function buildRequest(operation, options = {}) {
     allowed.push('startModifytime','endModifytime')
     if(options.startModifytime===undefined||options.endModifytime===undefined)fail('modification_window_required')
     ;[data.start_modifytime,data.end_modifytime]=timeBounds(options.startModifytime,options.endModifytime)
+    // 1546 binds these custom bounds to createtime, not modifytime. Keep old
+    // documents eligible and apply the real modification lower bound separately.
+    // The sync engine still rejects any modifiedAt outside its fixed window;
+    // end_modifytime is NOT evidence of a source modification upper bound.
+    if(['allocation','delivery-notice'].includes(operation)){
+      data.modifytime=data.start_modifytime
+      if(operation==='delivery-notice'){
+        delete data.start_modifytime
+        data.start_time='1970-01-01 00:00:00'
+      }else data.start_modifytime='1970-01-01 00:00:00'
+    }
   }
   const relatedFilters={
     purchase:{sourceStockBillno:'source_stock_billno'},
@@ -290,7 +302,7 @@ export async function runQuery(config, options = {}, fetcher = fetch, responseLi
   const base = confirmedOrigin(config)
   const { operation, saveResponse = false, ...parameters } = options
   if (typeof saveResponse !== 'boolean') fail('invalid-request')
-  const { path, body } = buildRequest(operation, parameters)
+  const { path, body } = buildRequest(operation, parameters, config.FOP_API_CONTRACT || '21E2')
   interfacePolicy.assertActiveFopEndpoint(path)
   const report = { operation, success: false, httpStatus: null, rowCount: null, errorCategory: null }
   const failure = (category, raw = null) => ({ report: { ...report, errorCategory: category }, rows: [], raw })

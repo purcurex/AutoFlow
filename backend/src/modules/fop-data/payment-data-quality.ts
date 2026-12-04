@@ -1,5 +1,7 @@
+import { isZeroAmountSampleOrder } from './order-document-type'
 type Row = Record<string, any>
 export function withPaymentDataQuality(display: Row, raw: Row | undefined): Row {
+  if (isZeroAmountSampleOrder(raw)) return ['paid_date_missing', 'paid_date_invalid'].includes(display.exception?.code) ? { ...display, exception: null } : display
   const check = display.paymentDataCheck
   const projection = raw?.timestampProjection
   const timestampVerified = projection?.entityCode === 'hzkj_orders' && !!projection.companyId

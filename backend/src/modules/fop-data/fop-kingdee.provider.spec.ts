@@ -413,3 +413,16 @@ describe('Kingdee local workbench organization boundary', () => {
     expect(JSON.parse(String(request.mock.calls[1][1]?.body)).query.departmentIds).toEqual(['400'])
   })
 })
+it('reuses the scheduler token for connection reads instead of issuing a second OAuth request',async()=>{
+ const config:Record<string,string>={...settings,FOP_KINGDEE_TOKEN_URL:'https://example.test/token',FOP_KINGDEE_CLIENT_ID:'app',FOP_KINGDEE_CLIENT_SECRET:'secret',FOP_KINGDEE_ACCOUNT_ID:'account',FOP_KINGDEE_USERNAME:'proxy'}
+ const request=jest.fn(async(input:any,init:any)=>{
+  if(String(input).endsWith('/token'))throw Error('duplicate_oauth_request')
+  const headers=new Headers(init.headers)
+  expect(headers.get('access_token')).toBe('shared-token')
+  const q=JSON.parse(init.body).query
+  return new Response(JSON.stringify({status:true,errorCode:'0',data:{...page(),items:String(input).endsWith('/summary')?[]:page().items.slice(0,q.pageSize),page:q.page,pageSize:q.pageSize}}))
+ })
+ const provider=new (KingdeeFopDataProvider as any)({get:(key:string)=>config[key]},request,undefined,async()=> 'shared-token')
+ const grant=await provider.resolvePermissions(identity,scope)
+ await expect(provider.queryOrders(identity,grant,scope,{queue:'review',page:1,pageSize:10})).resolves.toMatchObject({items:expect.any(Array)})
+})

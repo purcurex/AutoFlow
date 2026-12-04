@@ -20,15 +20,17 @@ export class TimestampSchedulerService implements OnModuleInit, OnModuleDestroy 
     const roots = [resolve(__dirname, '../../../../..'), resolve(__dirname, '../../../..')]
     const root = roots.find(path => existsSync(resolve(path, 'scripts/workbench-scheduled-sync.mjs')) && existsSync(resolve(path, 'backend/package.json')))
     if (!root) {
-      if(this.config.get('NODE_ENV')==='production')throw Error('timestamp_production_worker_missing')
+      if(this.config.get('NODE_ENV')==='production'||this.config.get('WORKBENCH_TIMESTAMP_ENVIRONMENT')==='production'||this.config.get('WORKBENCH_TIMESTAMP_WORKER_ENVIRONMENT')==='production')throw Error('timestamp_production_worker_missing')
       this.logger.warn('Timestamp scheduler files unavailable; no upstream calls started'); return
     }
     const script = resolve(this.config.get<string>('WORKBENCH_TIMESTAMP_WORKER_PATH') || resolve(root, 'scripts/workbench-scheduled-sync.mjs'))
     try {
       const actualRoot = realpathSync(root), actualScript = realpathSync(script), rel = relative(actualRoot, actualScript)
       if (isAbsolute(rel) || rel !== join('scripts', 'workbench-scheduled-sync.mjs')) throw Error('worker_path_invalid')
-      if(this.config.get('NODE_ENV')==='production'){
-        const report=JSON.parse(execFileSync(process.execPath,[actualScript],{cwd:actualRoot,env:process.env,timeout:15000,encoding:'utf8',stdio:['ignore','pipe','pipe']}))
+      const production = this.config.get('NODE_ENV') === 'production' || this.config.get('WORKBENCH_TIMESTAMP_ENVIRONMENT') === 'production' || this.config.get('WORKBENCH_TIMESTAMP_WORKER_ENVIRONMENT') === 'production'
+      const workerEnv = { ...process.env, ...(production ? { NODE_ENV: 'production', WORKBENCH_TIMESTAMP_ENVIRONMENT: 'production' } : {}) }
+      if(production){
+        const report=JSON.parse(execFileSync(process.execPath,[actualScript],{cwd:actualRoot,env:workerEnv,timeout:15000,encoding:'utf8',stdio:['ignore','pipe','pipe']}))
         if(report.executable!==true)throw Error('timestamp_production_preflight_failed')
       }
       const heap=Number(this.config.get('WORKBENCH_TIMESTAMP_WORKER_HEAP_MB')??8192)
@@ -36,12 +38,12 @@ export class TimestampSchedulerService implements OnModuleInit, OnModuleDestroy 
       // Full reconciliation builds the existing local graph. Isolate its bounded
       // heap from the HTTP server; the current test dataset exceeds Node's 4 GiB default.
       const child = spawn(process.execPath, [`--max-old-space-size=${heap}`, actualScript, '--watch'], { cwd: actualRoot, stdio: ['ignore','inherit','inherit'], detached: false,
-        env: { ...process.env, WORKBENCH_SCHEDULE_PARENT_PID: String(process.pid) } })
+        env: { ...workerEnv, WORKBENCH_SCHEDULE_PARENT_PID: String(process.pid) } })
       this.child = child
       child.once('error', () => { this.logger.error('Timestamp scheduler process unavailable'); if (this.child === child) this.child = undefined; this.scheduleRestart() })
       child.once('exit', () => { if (this.child === child) this.child = undefined; this.scheduleRestart() })
     } catch {
-      if(this.config.get('NODE_ENV')==='production')throw Error('timestamp_production_preflight_failed')
+      if(this.config.get('NODE_ENV')==='production'||this.config.get('WORKBENCH_TIMESTAMP_ENVIRONMENT')==='production'||this.config.get('WORKBENCH_TIMESTAMP_WORKER_ENVIRONMENT')==='production')throw Error('timestamp_production_preflight_failed')
       this.logger.error('Timestamp scheduler path/configuration unavailable; no upstream calls started')
     }
   }

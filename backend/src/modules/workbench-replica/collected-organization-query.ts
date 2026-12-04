@@ -6,7 +6,7 @@ export const collectedOrganizationQuery = `SELECT e.id,e.department_id,e.account
  e.directory_profile->>'englishName' AS english_name,e.archived_at,u.account_disabled,u.fop_tenant_id,u.fop_user_id,u.fop_binding_details,
  b.id AS binding_id,(b.enabled AND (
   (c.status='active' AND co.enabled AND coalesce(c.capabilities->>'offlineCollectedOnly','false')<>'true') OR
-  (c.capabilities->>'offlineCollectedOnly'='true' AND b.evidence->>'source'='captured_employee_directory'
+  (c.capabilities->>'offlineCollectedOnly'='true' AND b.evidence->>'source' IN ('captured_employee_directory','shared_proxy_directory')
    AND b.evidence->>'workspaceOwnerId'=e.owner_user_id::text
    AND b.evidence->>'tenantId'=$2 AND b.evidence->>'companyId'=$3
    AND b.evidence->>'localEmployeeId'=e.id::text

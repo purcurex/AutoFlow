@@ -63,7 +63,7 @@ const pages = computed(() => Math.max(1, Math.ceil((result.value?.total ?? 0) / 
 const allSelected = computed(() => !!result.value?.items.length && result.value.items.every(r => selected.value.includes(r.id)))
 const date = (value: string | null) => value && Number.isFinite(Date.parse(value)) ? new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(value)) : '—'
 const money = (amount: number | null, currency: string | null) => amount == null || !Number.isFinite(amount) ? '—' : `${currency === 'USD' ? '$' : currency ? currency + ' ' : ''}${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-function reloadReplica() { selected.value = []; inventoryOpen.value = false; followUpOrder.value = undefined; exportController?.abort(); exporting.value = false; exportError.value = ''; void load() }
+function reloadReplica() { selected.value = []; void load(true) }
 async function load(refresh = false) {
   currentTime.value = Date.now()
   const ticket = ++request, session = captureSession()
@@ -109,7 +109,7 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
 
 <template>
   <section class="stock-page">
-    <WorkbenchTaskHeading :data-availability="result?.dataAvailability" :replica="result?.replica" :sync-disabled="loading || exporting" @replica-synced="reloadReplica" class="stock-heading" :title="props.procurement ? text('备货待采购清单', 'Stock procurement') : text('备货清单', 'Stock orders')" :description="props.procurement ? text('已审核的备货订单，跟进采购及供应商发货；可查询备货库存，采购处理请在 FOP 完成。', 'Approved stock orders awaiting procurement or supplier shipment. Check stock here; process purchases in FOP.') : text('全款与押金备货订单，覆盖待支付、采购跟进及已入库记录，可按备货阶段和客户付款时间查询。', 'Full-payment and deposit stock orders, from unpaid to procurement and receipt. Filter by stock stage and customer payment time.')"></WorkbenchTaskHeading>
+    <WorkbenchTaskHeading :data-availability="result?.dataAvailability" :replica="result?.replica" :sync-disabled="loading || exporting || inventoryOpen || !!followUpOrder" @replica-synced="reloadReplica" class="stock-heading" :title="props.procurement ? text('备货待采购清单', 'Stock procurement') : text('备货清单', 'Stock orders')" :description="props.procurement ? text('已审核的备货订单，跟进采购及供应商发货；可查询备货库存，采购处理请在 FOP 完成。', 'Approved stock orders awaiting procurement or supplier shipment. Check stock here; process purchases in FOP.') : text('全款与押金备货订单，覆盖待支付、采购跟进及已入库记录，可按备货阶段和客户付款时间查询。', 'Full-payment and deposit stock orders, from unpaid to procurement and receipt. Filter by stock stage and customer payment time.')"></WorkbenchTaskHeading>
     <div class="stock-panel">
       <form class="stock-filters workbench-filter-toolbar" @submit.prevent="submit">
           <div class="workbench-inline-actions"><WorkbenchRefreshControl :busy="loading" :disabled="loading" :refreshed-at="result?.refreshedAt" @refresh="load(true)" /></div>

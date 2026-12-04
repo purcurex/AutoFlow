@@ -1,3 +1,4 @@
+import { sampleOrderSql, zeroAmountSampleOrderSql } from '../fop-data/order-document-type'
 import type { DashboardTrendFocus, CustomerContributionFocus } from './collected-analytics.dto'
 import { warehouseCodes } from './warehouse-codes'
 import { customerRegistrationQuery } from './customer-registration-query'
@@ -68,19 +69,27 @@ export function dashboardAnalyticsQuery(o:DashboardAnalyticsOptions){
  SELECT jsonb_object_agg(order_number,amount) AS amounts FROM receipt_totals CROSS JOIN unique_lookup
  WHERE amount IS NOT NULL AND unique_lookup.ids ? order_number
  ), ${focus?'unfocused':'source'} AS (
- SELECT f.source_id,f.entity_type,f.paid_at,f.raw->>'hzkj_receipt_status' receipt_status,f.owner_employee_id,m."name" owner_name,NULLIF(trim(m."englishName"),'') owner_english_name,m."departmentId" department_id,m."departmentName" department_name,
+ SELECT f.source_id,f.entity_type,f.paid_at,CASE WHEN f.entity_type='stock' AND f.raw->>'hzkj_orderstatus'='2' THEN '1' ELSE f.raw->>'hzkj_receipt_status' END receipt_status,f.owner_employee_id,m."name" owner_name,NULLIF(trim(m."englishName"),'') owner_english_name,m."departmentId" department_id,m."departmentName" department_name,
  NULLIF(f.facts->'customer'->>'id','') customer_id,NULLIF(f.facts->'customer'->>'name','') customer_name,
  ${customerMetadata?'c.customer_owner_id,c.customer_owner_name,c.customer_owner_department_id,c.customer_owner_department_name,c.customer_owner_english_name,':''}
  NULLIF(f.facts->>'countryCode','') country_code,coalesce(NULLIF(f.facts->'warehouse'->>'number',''),NULLIF(f.facts->'warehouse'->>'id','')) warehouse_code,NULLIF(f.facts->'warehouse'->>'name','') warehouse_name,
  COALESCE(CASE WHEN (f.raw->>(CASE WHEN f.entity_type='fulfillment' THEN 'hzkj_total_amount' ELSE 'hzkj_order_amount' END)) ~ '^-?[0-9]+([.][0-9]+)?$' THEN (f.raw->>(CASE WHEN f.entity_type='fulfillment' THEN 'hzkj_total_amount' ELSE 'hzkj_order_amount' END))::numeric END,CASE WHEN f.entity_type='fulfillment' AND f.company_id='100000' AND coalesce(NULLIF(f.raw->>'hzkj_settlecurrency_number',''),NULLIF(f.raw->'hzkj_settlecurrency'->>'number',''),'USD')='USD' THEN (SELECT (rt.amounts->>f.document_number)::numeric FROM receipt_lookup rt) END) order_amount,
  CASE WHEN coalesce(f.raw->>'hzkj_settlecurrency_number',f.raw->'hzkj_settlecurrency'->>'number') ~ '^[A-Z]{3}$' THEN coalesce(f.raw->>'hzkj_settlecurrency_number',f.raw->'hzkj_settlecurrency'->>'number')
- WHEN f.company_id='100000' AND f.entity_type='fulfillment' AND NULLIF(coalesce(f.raw->>'hzkj_settlecurrency_number',f.raw->'hzkj_settlecurrency'->>'number'),'') IS NULL THEN 'USD' END currency,
- f.quantity
+ WHEN f.company_id='100000' AND f.entity_type IN ('fulfillment','stock') AND NULLIF(coalesce(f.raw->>'hzkj_settlecurrency_number',f.raw->'hzkj_settlecurrency'->>'number'),'') IS NULL THEN 'USD' END currency,
+ f.quantity,
+ (f.entity_type='fulfillment' AND ${sampleOrderSql('f.raw')} AND (
+ ${zeroAmountSampleOrderSql('f.raw')} OR (f.paid_at IS NULL AND NOT EXISTS (
+ SELECT 1 FROM hz_fop_collected_analytics_facts sr
+ WHERE sr.batch_id=f.batch_id AND sr.company_id=f.company_id AND sr.entity_type='receipt'
+ AND ((sr.raw->>'hzkj_src_type' IN ('A','B') AND sr.raw->>'hzkj_src_bill'=f.document_number)
+ OR EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(sr.raw->'entryentity')='array' THEN sr.raw->'entryentity' ELSE '[]'::jsonb END) sl
+ WHERE sl->>'hzkj_entry_src_type' IN ('A','B') AND sl->>'hzkj_src_order'=f.document_number))
+ )))) sample_receipt_exempt
  FROM hz_fop_collected_analytics_facts f LEFT JOIN members m ON m."employeeId"=f.owner_employee_id
  ${customerMetadata?`CROSS JOIN customer_lookup cl
  LEFT JOIN LATERAL jsonb_to_record(cl.owners->(f.facts->'customer'->>'id'))
  AS c(customer_owner_id text,customer_owner_name text,customer_owner_department_id text,customer_owner_department_name text,customer_owner_english_name text) ON true`:''}
- WHERE batch_id=$1 AND company_id=$2 AND entity_type=$9
+ WHERE batch_id=$1 AND company_id=$2 AND ${money?"(entity_type='fulfillment' OR (entity_type='stock' AND f.raw->>'hzkj_stock_type'='1' AND f.raw->>'hzkj_refund_status'='none')) AND (CASE WHEN entity_type='stock' THEN f.raw->>'hzkj_orderstatus'='2' ELSE f.raw->>'hzkj_receipt_status'='1' END) AND $9::text IS NOT NULL":'entity_type=$9'}
  AND ($3::text[] IS NULL OR ${o.customerOwnershipScope&&customerOwners?'c.customer_owner_id':'owner_employee_id'} = ANY($3::text[]))
  ${o.customerOwnershipScope&&customerOwners?'AND owner_employee_id = ANY($10::text[])':''}
  AND facts->'scope'->>'verified'='true' AND facts->'scope'->>'companyId'=$2
@@ -91,13 +100,15 @@ export function dashboardAnalyticsQuery(o:DashboardAnalyticsOptions){
  SELECT * FROM source WHERE paid_at >= $4::timestamptz AND paid_at < $5::timestamptz
  AND ($7::text[] IS NULL OR warehouse_code=ANY($7)) AND ($8::text IS NULL OR currency=$8)
  ), undated AS (
- SELECT * FROM source WHERE paid_at IS NULL
+ SELECT * FROM source WHERE paid_at IS NULL AND NOT sample_receipt_exempt
  AND ($7::text[] IS NULL OR warehouse_code=ANY($7)) AND ($8::text IS NULL OR currency=$8)
  ), grouped AS (
  SELECT d.dimension,d.id,${o.contribution?'max(d.label) label':'d.label'},${money?'currency':'NULL::text'} currency,count(*)::int "orderCount",
  ${salespersonGroups?`CASE WHEN d.dimension='person' THEN max(${personDepartment}) END "departmentId",CASE WHEN d.dimension='person' THEN max(${personDepartmentName}) END "departmentName",CASE WHEN d.dimension='person' THEN max(${personEnglishName}) END "englishName",`:''}
  ${customerMetadata&&!o.summaryOnly?`CASE WHEN d.dimension='customer' THEN max(customer_owner_name) END "customerOwnerName",CASE WHEN d.dimension='customer' THEN max(customer_owner_department_name) END "customerDepartmentName",`:''}
  ${money?(o.trend||customerAmounts?'CASE WHEN count(order_amount)=count(*) THEN sum(order_amount)::text END':'sum(order_amount)::text'):'NULL::text'} amount,
+ ${money?`CASE WHEN count(order_amount) FILTER(WHERE entity_type='fulfillment')=count(*) FILTER(WHERE entity_type='fulfillment') THEN coalesce(sum(order_amount) FILTER(WHERE entity_type='fulfillment'),0)::text END "fulfillmentAmount",
+ CASE WHEN count(order_amount) FILTER(WHERE entity_type='stock')=count(*) FILTER(WHERE entity_type='stock') THEN coalesce(sum(order_amount) FILTER(WHERE entity_type='stock'),0)::text END "fullStockAmount",`:''}
  CASE WHEN count(quantity)=count(*) THEN sum(quantity)::text END quantity
  FROM filtered CROSS JOIN LATERAL (VALUES ${dimensions.join(',')}) d(dimension,id,label)
  ${money&&!o.trend&&!customerAmounts?'WHERE currency IS NOT NULL AND order_amount IS NOT NULL':''}

@@ -1,3 +1,4 @@
+import { zeroAmountSampleOrderSql } from '../fop-data/order-document-type'
 import { sourceShipmentSql } from './source-shipment-sql'
 import { collectedDiagnosticTypeSql, collectedOutboundUnverifiedSql, collectedAllocationErrorSql } from './collected-exception-classification'
 import { collectedPaymentDataExceptionSql } from './collected-payment-data-quality'
@@ -43,7 +44,7 @@ export function collectedWhere(batchId:string,employeeIds:readonly string[]|null
  // Integration coverage is an engineering diagnostic, not a business exception.
  // Keep actual source conflicts and explicit errors; do not require every normal order to have downstream documents.
  const explicitIssues=`(coalesce(${collectedDiagnosticTypeSql()},'')<>'' AND (display->'exception'->>'code' IS DISTINCT FROM 'paid_date_missing' OR ${collectedPaymentDataExceptionSql}) AND NOT (display->'exception'->>'type'='dispatch_exception' AND raw_order_status IN ('no','1') AND (${sourceFulfillmentStatus}) IS DISTINCT FROM 'fulfilled')) OR EXISTS(SELECT 1 FROM jsonb_array_elements_text(coalesce(display->'nativeAssociationIssues','[]'::jsonb)) issue WHERE issue IN ('parent_version_conflict','dispatch_relationship_conflict','allocation_relationship_conflict')) OR EXISTS(SELECT 1 FROM jsonb_array_elements_text(coalesce(display->'nativeProcurementAssociationIssues','[]'::jsonb)) issue WHERE issue IN ('current_purchase_relationship_conflict')) OR ${collectedOutboundUnverifiedSql()} OR (raw_order_status IN ('2','3') AND display->>'dispatchTaskStatus'='dispatch_synced') OR ${collectedAllocationErrorSql()}`
- const missingBase=`raw_order_status IS NULL OR raw_order_status NOT IN ('0','1','2','3','4','5','6','no') OR (raw_order_status IN ('2','3','4','5') AND (raw_payment_status IS NULL OR raw_payment_status NOT IN ('0','1')))`
+ const missingBase=`raw_order_status IS NULL OR raw_order_status NOT IN ('0','1','2','3','4','5','6','no') OR (NOT ${zeroAmountSampleOrderSql()} AND raw_order_status IN ('2','3','4','5') AND (raw_payment_status IS NULL OR raw_payment_status NOT IN ('0','1')))`
  const exceptions=`raw_order_status='6' OR ${collectedPaymentDataExceptionSql} OR (${explicitIssues}) OR ${collectedDispatchExceptionSql} OR (${missingBase})`
 
  const queues:Record<string,string>={

@@ -26,8 +26,21 @@ function requireHttpsUrl(config: Record<string, unknown>, key: string): string {
 }
 
 export function validateEnvironment(config: Record<string, unknown>): Record<string, unknown> {
+  for (const key of ['FOP_KINGDEE_DEPARTMENT_MAP', 'FOP_KINGDEE_ORGANIZATION_NUMBERS', 'FOP_KINGDEE_WAREHOUSE_MAP', 'FOP_KINGDEE_STOCK_WAREHOUSE_CODE_MAP']) {
+    if (!String(config[key] ?? '').trim()) continue
+    let mapping: unknown
+    try { mapping = JSON.parse(String(config[key])) } catch { throw Error(`${key} must be a JSON object of string mappings.`) }
+    if (!mapping || typeof mapping !== 'object' || Array.isArray(mapping) || Object.values(mapping).some(value => typeof value !== 'string')) throw Error(`${key} must be a JSON object of string mappings.`)
+  }
+  if (config.FOP_KINGDEE_SHARED_PROXY === 'true') {
+    if (config.FOP_KINGDEE_LOCAL_ORGANIZATION !== 'true') throw Error('Shared FOP proxy requires local organization permissions.')
+    if (requireValue(config, 'FOP_KINGDEE_USERNAME') !== 'limingsong' || config.FOP_OPENAPI_USERNAME && config.FOP_OPENAPI_USERNAME !== 'limingsong') throw Error('Shared FOP proxy must use ID-000005 (limingsong).')
+    for (const key of ['FOP_KINGDEE_USER_ID','FOP_KINGDEE_TENANT_ID','FOP_REPLICA_TENANT_ID','FOP_REPLICA_COMPANY_ID']) requireValue(config,key)
+    if (config.FOP_KINGDEE_TENANT_ID !== config.FOP_REPLICA_TENANT_ID) throw Error('Shared FOP proxy tenant mismatch.')
+  }
   workbenchMockEnabled(new ConfigService(config))
   const nodeEnv = String(config.NODE_ENV ?? 'development')
+  if(config.WORKBENCH_TIMESTAMP_WORKER_ENVIRONMENT!==undefined&&!['test','production'].includes(String(config.WORKBENCH_TIMESTAMP_WORKER_ENVIRONMENT)))throw Error('WORKBENCH_TIMESTAMP_WORKER_ENVIRONMENT must be test or production.')
   if(config.WORKBENCH_TIMESTAMP_ENVIRONMENT!==undefined&&!['test','production'].includes(String(config.WORKBENCH_TIMESTAMP_ENVIRONMENT)))throw Error('WORKBENCH_TIMESTAMP_ENVIRONMENT must be test or production.')
   if(config.WORKBENCH_TIMESTAMP_ENVIRONMENT==='production'&&nodeEnv!=='production')throw Error('Production synchronization requires NODE_ENV=production.')
   if(config.WORKBENCH_TIMESTAMP_WORKER_HEAP_MB!==undefined){const heap=Number(config.WORKBENCH_TIMESTAMP_WORKER_HEAP_MB);if(!Number.isInteger(heap)||heap<1024||heap>16384)throw Error('WORKBENCH_TIMESTAMP_WORKER_HEAP_MB must be an integer from 1024 to 16384.')}

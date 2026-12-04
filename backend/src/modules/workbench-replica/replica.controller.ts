@@ -1,4 +1,6 @@
-import { Body, Controller, Get, Header, Param, Post, Request, UseGuards } from '@nestjs/common'
+import { CollectedWorkbenchService } from './collected-workbench.service'
+import { CollectedManualSyncService } from './collected-manual-sync.service'
+import { Body, Controller, Get, Header, Param, ParseUUIDPipe, Post, Request, UseGuards } from '@nestjs/common'
 import { IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength } from 'class-validator'
 import { Request as ExpressRequest } from 'express'
 import { JwtAuthGuard } from '../auth/jwt-auth.guard'
@@ -17,7 +19,15 @@ export class ReplicaBootstrapRequestDto {
 @Controller('workbench/replica')
 @UseGuards(JwtAuthGuard)
 export class ReplicaController {
-  constructor(private readonly sync: ReplicaSyncService, private readonly bootstrap: ReplicaBootstrapService) {}
+  constructor(private readonly sync: ReplicaSyncService, private readonly bootstrap: ReplicaBootstrapService, private readonly manual: CollectedManualSyncService, private readonly collected: CollectedWorkbenchService) {}
+  @Get('local-version') @Header('Cache-Control', 'private, no-store')
+  localVersion(@Request() req: ExpressRequest) { return this.collected.queryVersion(req.user!.userId) }
+  @Get('collected-sync') @Header('Cache-Control', 'private, no-store')
+  manualStatus(@Request() req: ExpressRequest) { return this.manual.status(req.user!.userId) }
+  @Post('collected-sync') @Header('Cache-Control', 'private, no-store')
+  manualRequest(@Request() req: ExpressRequest, @Body() body: ReplicaSyncRequestDto) { return this.manual.request(req.user!.userId, body.requestKey) }
+  @Get('collected-sync/:id') @Header('Cache-Control', 'private, no-store')
+  manualJob(@Request() req: ExpressRequest, @Param('id', new ParseUUIDPipe()) id: string) { return this.manual.job(req.user!.userId, id) }
   @Post('bootstrap/configure') @Header('Cache-Control', 'private, no-store')
   configure(@Request() req: ExpressRequest) { return this.bootstrap.configure(req.user!.userId) }
   @Post('bootstrap') @Header('Cache-Control', 'private, no-store')

@@ -59,3 +59,9 @@ it('exposes a separate verified marketing directory only for manager analytics, 
  expect(chart.analyticsPeers?.departments.map(d=>d.id)).toEqual(['marketing','dept','peer'])
  expect(buildReplicaOrganization(user,'workspace',marketing,employees,company,{managerAnalytics:true})).not.toHaveProperty('analyticsPeers')
 })
+it('目录撤销经理本人后不能继续查看同部门同事数据',()=>{
+ const manager={...user,businessRole:'department_manager',dataDisplayScope:'department'} as User
+ const employeeRows=[{...members[0],binding_enabled:false,binding_state:'disabled'},
+  {...members[0],id:'coworker',account_id:'coworker',employee_master_id:'789'}]
+ expect(()=>buildReplicaOrganization(manager,'workspace',nodes,employeeRows,company)).toThrow('Current employee directory mapping is unavailable')
+})

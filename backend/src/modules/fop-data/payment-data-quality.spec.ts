@@ -36,3 +36,12 @@ it('distinguishes an invalid source receipt date from a source null and clears b
  expect(withPaymentDataQuality(invalid,{...source,hzkj_receipt_date:'2026-11-18T00:00:00Z',timestampProjection:{...source.timestampProjection,unknownTimes:[]}}).exception).toBeNull()
  expect(withPaymentDataQuality(invalid,{...source,timestampProjection:{...source.timestampProjection,unknownTimes:[]}}).exception).toMatchObject({reason:'收款日期为空',code:'paid_date_missing'})
 })
+it('does not flag a zero-amount native sample with no receipt date; preserves unrelated errors',()=>{
+ const raw={id:'1',hzkj_billtype:{number:'hzkj_orders_BT_Sample'},hzkj_total_amount:'0.00',hzkj_receipt_status:'1',hzkj_receipt_date:null}
+ const d={id:'1',paymentDataCheck:{source:'fop_targeted_query',state:'confirmed_empty',sourceId:'1'}}
+ expect(withPaymentDataQuality(d,raw).exception).toBeUndefined()
+ expect(withPaymentDataQuality({...d,exception:{code:'paid_date_missing'}},raw).exception).toBeNull()
+ expect(withPaymentDataQuality({...d,exception:{code:'dispatch_sync_failed'}},raw).exception?.code).toBe('dispatch_sync_failed')
+ expect(withPaymentDataQuality(d,{...raw,hzkj_total_amount:'5'}).exception?.code).toBe('paid_date_missing')
+ expect(withPaymentDataQuality(d,{...raw,hzkj_total_amount:null}).exception?.code).toBe('paid_date_missing')
+})

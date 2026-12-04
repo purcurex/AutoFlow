@@ -2,7 +2,20 @@ import { REPLICA_BUSINESS_INTERVAL_MINUTES } from './replica-sync-policy'
 
 const OFFSET = 8 * 3600_000
 const MINUTE = 60_000
-const slots = [30, 150, 270, 390, 510, ...Array.from({ length: 20 }, (_, i) => 540 + i * REPLICA_BUSINESS_INTERVAL_MINUTES), 1230, 1350]
+const slots = [0, 120, 240, 360, ...Array.from({ length: 24 }, (_, i) => 480 + i * REPLICA_BUSINESS_INTERVAL_MINUTES), 1200, 1320]
+
+/** Fixed at submission: subsequent clicks join the job without sliding its deadline. */
+export function manualReplicaSyncAt(previous: Record<string, any>, now: Date): Date {
+  const automatic = nextReplicaSync(now).getTime()
+  const lastStart = Date.parse(previous.lastAttemptAt)
+  let due = Math.max(now.getTime() + 3000, Number.isFinite(lastStart) ? lastStart + 10 * MINUTE : 0)
+  if (automatic - now.getTime() <= 10 * MINUTE) due = Math.max(due, automatic)
+  if (previous.lastStatus === 'failed') {
+    const retry = Date.parse(previous.nextAttemptAt)
+    if (Number.isFinite(retry)) due = Math.max(due, retry)
+  }
+  return new Date(due)
+}
 
 function candidates(now: Date): Date[] {
   if (!Number.isFinite(now.getTime())) throw new Error('Invalid schedule time')

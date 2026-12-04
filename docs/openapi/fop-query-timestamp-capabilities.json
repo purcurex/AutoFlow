@@ -962,5 +962,11 @@
       "constantFilters": [],
       "packageSha256": "2d14740e234b201e953037667e10bffb8d669911090d18be9cad9f258ad9e6b1"
     }
-  ]
+  ],
+  "supersededForCurrentContractBy": {
+    "assessment": "requirements/api-contract-1546-assessment.json",
+    "effectiveApiCount": 34,
+    "evidence": "requirements/api-integration-verification-20261116.json#apiContract34Review",
+    "note": "本文件保留2026-11-16历史能力摘录；当前筛选绑定以34项复评为准。配货、发运、发货通知部分修改时间命名参数绑定createtime，不再据历史modifiedRangeFilterAvailable判断当前修改时间上界能力。"
+  }
 }

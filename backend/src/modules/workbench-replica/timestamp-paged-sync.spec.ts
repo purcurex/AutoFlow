@@ -139,3 +139,10 @@ it('starts at most the next request while committing the current staging page',a
  await expect(engine.run(scope,'incremental')).resolves.toMatchObject({rows:3,pages:2})
  expect(stage).toHaveBeenCalledTimes(2)
 })
+it('commits a newly created record with no modification timestamp under dual directory selection',async()=>{
+ const f=fixture();Object.assign(f.source,{selectsById:true,selectsCreationAndModification:true,ordering:'id'})
+ f.source.page.mockResolvedValue({scope,rows:[{...row('1'),createdAt:'2026-11-16T00:02:00Z',modifiedAt:null}],totalCount:1,lastPage:true})
+ await f.engine.run(scope,'incremental')
+ expect(f.state.committed).toBe(true)
+ expect(f.state.meta.selectionTime).toBe('created_or_modified')
+})

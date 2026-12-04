@@ -8,7 +8,7 @@ const page = overrides => ({ filter: "[org in (100000) AND org.number = 'hyperzo
 test('uses one explicit full modification window across pages for changed APIs',async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'analytics-window-')),requests=[]
  try{
-  const m=await captureFamily({entity:'fulfillment',directory:dir,context:{tenantId:'test'},query:async q=>{
+  const m=await captureFamily({entity:'dispatch',directory:dir,context:{tenantId:'test'},query:async q=>{
    requests.push(q);return {report:{success:true},raw:JSON.stringify({data:page({pageNo:q.pageNo,totalCount:2,rows:[{id:String(q.pageNo),org_id:'100000'}],lastPage:q.pageNo===2})})}
   }})
   assert.equal(m.complete,true);assert.equal(requests[0].startModifytime,'1970-01-01 00:00:00')

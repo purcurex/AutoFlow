@@ -1,7 +1,7 @@
 {
-  "asOf": "2026-12-02T07:02:52.338Z",
+  "asOf": "2026-12-04T02:47:11.242Z",
   "initialization": "Run compiled migrations, do not import schema-reference.sql as initialization.",
-  "count": 80,
+  "count": 85,
   "migrations": [
     {
       "timestamp": "1784700000000",
@@ -322,6 +322,26 @@
     {
       "timestamp": "1795651000000",
       "name": "FopOpenApiTokenCache1795651000000"
+    },
+    {
+      "timestamp": "1796100000000",
+      "name": "SampleOrderReceiptPolicy1796100000000"
+    },
+    {
+      "timestamp": "1796340000000",
+      "name": "ManualCollectedSync1796340000000"
+    },
+    {
+      "timestamp": "1796350000000",
+      "name": "SharedProxyDirectory1796350000000"
+    },
+    {
+      "timestamp": "1796430000000",
+      "name": "MergedCollectedSync1796430000000"
+    },
+    {
+      "timestamp": "1796431000000",
+      "name": "ExpireCollectedSyncQueue1796431000000"
     }
   ],
   "sourceHashes": {
@@ -404,14 +424,19 @@
     "1795063000000-CollectedStockConsumptions.ts": "383e2c88ab947ad88707f2f8be132360bb172244ff63d5a1e45a4e3fa639e1fe",
     "1795560000000-AutomaticRelations.ts": "7164a10b1567140264169b3f1e591abc70166e91b0efe288484d78c7d99c0a00",
     "1795650000000-FopApiBudgets.ts": "22037bf4d9e98356dede9dd76ba3290c4444e8368d6aed7f07adb3f6c5775681",
-    "1795651000000-FopOpenApiTokenCache.ts": "e84ceff1cca90e3c6a4d2ca8c9201bbcc60a76de1aa051d62bc988301a6e90a1"
+    "1795651000000-FopOpenApiTokenCache.ts": "e84ceff1cca90e3c6a4d2ca8c9201bbcc60a76de1aa051d62bc988301a6e90a1",
+    "1796100000000-SampleOrderReceiptPolicy.ts": "c5750d5c4e89c4108abc2c2ba4abb4f68c03cc726747841eade574a45a16d199",
+    "1796340000000-ManualCollectedSync.ts": "9ac1a5692ffc080edf970042181dbc0ece2f138862c4011e8e1f4f762d8bb76b",
+    "1796350000000-SharedProxyDirectory.ts": "09ffa0002b9c2bc994635f1ec14885974d76c6d8fa9d6dea228d376aec08a846",
+    "1796430000000-MergedCollectedSync.ts": "a13a3d41a0ad2fb813fb22646e3229d92e6367a2941a1efd2e56af277eb3d5ea",
+    "1796431000000-ExpireCollectedSyncQueue.ts": "c1dac46df7b6b140b5cdfe7e3dbfda7a11a26ff29164ca2b1d47a1f509ad3da6"
   },
   "verification": {
     "emptyDatabase": true,
     "rerunExecuted": 0,
-    "tables": 112,
-    "indexes": 415,
-    "constraints": 686,
+    "tables": 115,
+    "indexes": 423,
+    "constraints": 694,
     "seedUsersBeforeBootstrap": 0,
     "bootstrapVerified": true,
     "invalidIndexes": 0,
@@ -444,6 +469,7 @@
     "hz_fop_connections",
     "hz_fop_datasets",
     "hz_fop_delivery_notices",
+    "hz_fop_directory_snapshots",
     "hz_fop_dispatches",
     "hz_fop_document_packages",
     "hz_fop_document_relations",
@@ -458,6 +484,8 @@
     "hz_fop_inbound_bills",
     "hz_fop_inventory_balances",
     "hz_fop_inventory_line_details",
+    "hz_fop_manual_sync_requests",
+    "hz_fop_manual_sync_subscriptions",
     "hz_fop_openapi_tokens",
     "hz_fop_order_flags",
     "hz_fop_order_line_details",

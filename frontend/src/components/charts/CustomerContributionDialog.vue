@@ -22,11 +22,11 @@ const percent=(value:number)=>amount.value!==null&&amount.value>0?`${(value/amou
 const option=computed(()=>({
  tooltip:{trigger:'axis' as const,renderMode:'richText' as const,confine:true,formatter:(raw:unknown)=>{
   const point=(Array.isArray(raw)?raw[0]:raw) as {dataIndex:number},row=data.value?.rows[point.dataIndex];if(!row)return ''
-  return [row.label,`订单金额：${formatChartCurrency(Number(row.amount))}`,`贡献占比：${percent(Number(row.amount))}`,`订单笔数：${row.orderCount.toLocaleString('zh-CN')} 笔`,...(row.customerOwnerName?[`业务员：${row.customerOwnerName}`]:[])].join('\n')
+  return [row.label,`订单金额：${row.fulfillmentAmount===null?'—':formatChartCurrency(Number(row.fulfillmentAmount??row.amount))}`,`备货金额：${row.fullStockAmount==null?'—':formatChartCurrency(Number(row.fullStockAmount))}`,`贡献占比：${percent(Number(row.amount))}`,`订单笔数：${row.orderCount.toLocaleString('zh-CN')} 笔`,...(row.customerOwnerName?[`业务员：${row.customerOwnerName}`]:[])].join('\n')
  }},grid:{left:12,right:20,top:40,bottom:20,containLabel:true},
  xAxis:{type:'category' as const,data:data.value?.rows.map(r=>r.label)??[],axisTick:{show:false},axisLabel:{interval:0,rotate:limit.value===10?20:0,width:130,overflow:'truncate' as const}},
  yAxis:{type:'value' as const,axisLabel:{formatter:(value:number)=>formatChartCurrency(value)}},
- series:[{name:'订单金额',type:'bar' as const,barMaxWidth:46,itemStyle:{borderRadius:[5,5,0,0]},label:{show:true,position:'top' as const,fontSize:11,formatter:(p:{value:number})=>formatChartCurrency(p.value)},data:data.value?.rows.map(r=>Number(r.amount))??[]}],
+ series:[{name:'收款业绩',type:'bar' as const,barMaxWidth:46,itemStyle:{borderRadius:[5,5,0,0]},label:{show:true,position:'top' as const,fontSize:11,formatter:(p:{value:number})=>formatChartCurrency(p.value)},data:data.value?.rows.map(r=>Number(r.amount))??[]}],
 }))
 function invalidate(){request++;data.value=undefined;busy.value=true;error.value=''}
 const schedule=useChartQuerySchedule(()=>load(),invalidate)
@@ -49,7 +49,7 @@ onBeforeUnmount(()=>{request++;stop();dialog.value?.close();if(opener?.isConnect
   <div class="body">
    <div class="toolbar"><label>分析对象<select :value="selected" aria-label="客户贡献分析对象" @change="emit('select',targets[Number(($event.target as HTMLSelectElement).value)]!)"><option v-for="(t,index) in targets" :key="`${t.dimension}:${t.id}`" :value="index">{{t.dimension==='department'?'部门 · ':'业务员 · '}}{{t.name}}</option></select></label><span class="ranking">前 {{limit}} 名<span> · 按金额排序</span></span></div>
    <div class="context"><span>{{query.from}} — {{query.to}}</span><span>{{scope}}</span><span>收款日期 · UTC+8</span></div>
-   <div class="totals"><div><span>订单金额合计</span><strong>{{amount===null?'—':formatChartCurrency(amount)}}</strong></div><div><span>前三客户贡献</span><strong class="share">{{data?percent(topThreeAmount):'—'}}</strong></div><div><span>上榜客户贡献</span><strong class="share">{{data?percent(rankedAmount):'—'}}</strong></div><span v-if="data" class="counts">合计 {{data.customerCount.toLocaleString('zh-CN')}} 位客户 · {{data.orderCount.toLocaleString('zh-CN')}} 笔</span></div>
+   <div class="totals"><div><span>收款合计</span><strong>{{amount===null?'—':formatChartCurrency(amount)}}</strong></div><div><span>前三客户贡献</span><strong class="share">{{data?percent(topThreeAmount):'—'}}</strong></div><div><span>上榜客户贡献</span><strong class="share">{{data?percent(rankedAmount):'—'}}</strong></div><span v-if="data" class="counts">合计 {{data.customerCount.toLocaleString('zh-CN')}} 位客户 · {{data.orderCount.toLocaleString('zh-CN')}} 笔</span></div>
    <div class="plot" :aria-busy="busy"><EChart v-if="ready&&chartCreated" v-show="!!data?.rows.length" :option="option" :label="`${target.name}客户业绩贡献`" :can-export="false"/><div v-if="!data?.rows.length" class="empty" :role="error?'alert':undefined"><template v-if="error">{{error}}<button @click="load(true)">重试</button></template><template v-else>{{busy?'正在查询客户贡献…':'所选范围暂无可排名客户'}}</template></div></div>
    <p class="note">{{data?.missingAmountCount?`${data.missingAmountCount} 笔金额缺失，相关客户未参与排名。`:data?.rows.length?`展示 ${data.rows.length} 位客户 · 贡献占比按所选范围金额计算`:''}}</p>
   </div>

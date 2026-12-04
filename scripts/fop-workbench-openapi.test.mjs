@@ -37,9 +37,9 @@ test('constructs company-scoped lists and ID-based details with the current requ
   }
   for (const operation of ['order-list', 'allocation', 'dispatch', 'delivery-notice', 'outbound-list', 'purchase-requisition', 'purchase', 'receipt-notice', 'inbound', 'receipt-adjustment', 'receipt', 'payment', 'stock']) {
     const times=api.modificationWindowOperations.includes(operation)?{startModifytime:'2026-11-01 00:00:00',endModifytime:'2026-11-16 00:00:00'}:{}
-    const sourceTimes=times.startModifytime?{start_modifytime:times.startModifytime,end_modifytime:times.endModifytime}:{}
+    const sourceTimes=operation==='allocation'?{start_modifytime:'1970-01-01 00:00:00',modifytime:times.startModifytime,end_modifytime:times.endModifytime}:operation==='delivery-notice'?{start_time:'1970-01-01 00:00:00',modifytime:times.startModifytime,end_modifytime:times.endModifytime}:times.startModifytime?{start_modifytime:times.startModifytime,end_modifytime:times.endModifytime}:{}
     assert.deepEqual(api.buildRequest(operation, { orgNumber: 'hyperzone', billno: 'TEST-42', id: '123', ...times, pageNo: 2, pageSize: 5 }).body,
-      { data: { org_number: 'hyperzone', billno: 'TEST-42', id: operation==='order-list'?['123']:'123', ...sourceTimes }, pageNo: 2, pageSize: 5 })
+      { data: { org_number: 'hyperzone', billno: 'TEST-42', id: ['order-list','allocation','delivery-notice'].includes(operation)?['123']:'123', ...sourceTimes }, pageNo: 2, pageSize: 5 })
     assert.throws(() => api.buildRequest(operation), /invalid-request/)
     assert.throws(() => api.buildRequest(operation, { orgNumber: '*' }), /invalid-request/)
   }
@@ -267,4 +267,20 @@ test('uses the generic directory for all fourteen bill types and builds supporte
   const bad = await api.runQuery(config, {operation:'bill-ids',orgNumber,billType:'shipment',...window},
     async () => response({status:true,errorCode:'0',data:{orgNumber,billType:'shipment',total:'2',ids:[ids[0],ids[0]]}}))
   assert.equal(bad.report.errorCategory,'invalid-response')
+})
+
+test('production order list uses id array and supports creation directory for platformOrder',()=>{
+ assert.deepEqual(api.buildRequest('order-list',{orgNumber:'hyperzone',ids:['11','22']}).body.data.id,['11','22'])
+ assert.equal(api.buildRequest('bill-ids',{orgNumber:'hyperzone',billType:'platformOrder',startCreatetime:'2026-12-03 17:55:00',endCreatetime:'2026-12-03 18:00:00'}).body.query.billType,'platformOrder')
+})
+
+test('relation operations use the production unified endpoint and canonical bill type',()=>{
+ for(const [operation,key,billType] of [['bill-relations','orderNo','platformOrder'],['stock-relations','stockOrderNo','stock']]){
+  const request=api.buildRequest(operation,{[key]:'TEST-1',level:'BILL'})
+  assert.equal(request.path,'/kapi/v2/hzkj/ocbsoc/openapi/bill-relations/query')
+  assert.deepEqual(request.body,{billType,billNo:'TEST-1',level:'BILL'})
+ }
+})
+test('current inventory uses the production published inventory search endpoint',()=>{
+ assert.equal(api.buildRequest('current-inventory',{pageSize:1}).path,'/kapi/v2/hzkj/hzkj_commodity/workbench-inventory-balances/search')
 })

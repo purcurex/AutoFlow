@@ -66,3 +66,14 @@ describe('production environment validation', () => {
     ).toThrow('ALIBABA_1688_GATEWAY_URL must use HTTPS')
   })
 })
+it('accepts an isolated production collector without changing the development web server',()=>{
+ expect(validateEnvironment({NODE_ENV:'development',WORKBENCH_TIMESTAMP_WORKER_ENVIRONMENT:'production'}).WORKBENCH_TIMESTAMP_WORKER_ENVIRONMENT).toBe('production')
+ expect(()=>validateEnvironment({WORKBENCH_TIMESTAMP_WORKER_ENVIRONMENT:'prodution'})).toThrow('WORKBENCH_TIMESTAMP_WORKER_ENVIRONMENT')
+})
+describe('FOP environment JSON mappings', () => {
+  it.each(['FOP_KINGDEE_DEPARTMENT_MAP','FOP_KINGDEE_ORGANIZATION_NUMBERS','FOP_KINGDEE_WAREHOUSE_MAP','FOP_KINGDEE_STOCK_WAREHOUSE_CODE_MAP'])('rejects damaged %s before runtime operations', key => {
+    for (const value of ['{\\', '[]', 'null', '{"100000":1}']) expect(() => validateEnvironment({ [key]: value })).toThrow(key)
+    expect(() => validateEnvironment({ [key]: '{"100000":"hyperzone"}' })).not.toThrow()
+    expect(() => validateEnvironment({ [key]: '{}' })).not.toThrow()
+  })
+})

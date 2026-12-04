@@ -66,3 +66,10 @@ it('uses the configured bounded heap and leaves safe worker diagnostics visible'
  expect((spawn as jest.Mock).mock.calls[0][1][0]).toBe('--max-old-space-size=4096')
  expect((spawn as jest.Mock).mock.calls[0][2].stdio).toEqual(['ignore','inherit','inherit'])
 })
+it('isolates a production collector from the local development web process',()=>{
+ const child=Object.assign(new EventEmitter(),{kill:jest.fn()});(spawn as jest.Mock).mockReturnValue(child)
+ ;(execFileSync as jest.Mock).mockReturnValue(JSON.stringify({executable:true}))
+ new TimestampSchedulerService(config({...enabled,NODE_ENV:'development',WORKBENCH_TIMESTAMP_WORKER_ENVIRONMENT:'production'})).onModuleInit()
+ expect((spawn as jest.Mock).mock.calls[0][2].env).toMatchObject({NODE_ENV:'production',WORKBENCH_TIMESTAMP_ENVIRONMENT:'production'})
+ expect((execFileSync as jest.Mock).mock.calls[0][2].env).toMatchObject({NODE_ENV:'production',WORKBENCH_TIMESTAMP_ENVIRONMENT:'production'})
+})

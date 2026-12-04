@@ -9,3 +9,15 @@ export function orderDocumentType(raw: Row) {
     orderTypeName: text(name) ?? text(name?.zh_CN) ?? text(raw.hzkj_billtype_name),
   }
 }
+
+/** Explicit source type and a known zero amount; missing amounts are never zero. */
+export function isZeroAmountSampleOrder(raw: Row | undefined): boolean {
+  return !!raw && orderDocumentType(raw).orderTypeCode === 'hzkj_orders_BT_Sample'
+    && /^-?0+(?:\.0+)?$/.test(String(raw.hzkj_total_amount ?? '').trim())
+}
+export function sampleOrderSql(raw = 'raw'): string {
+  return `coalesce(coalesce(NULLIF(${raw}->'hzkj_billtype'->>'number',''),${raw}->>'hzkj_billtype_number')='hzkj_orders_BT_Sample',false)`
+}
+export function zeroAmountSampleOrderSql(raw = 'raw'): string {
+  return `(${sampleOrderSql(raw)} AND coalesce(trim(${raw}->>'hzkj_total_amount') ~ '^-?0+([.]0+)?$',false))`
+}

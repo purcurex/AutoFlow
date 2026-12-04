@@ -11,7 +11,7 @@ function setup() {
     user: { role: 'admin', workbenchRoles: ['sales'], chartPermissions: [] }, signature: 'stable',
     filter: { employeeIds: null }, org: { version: 'v1', employeeIds: null, members: [{ employeeId: '70', departmentId: 'd1' }, { employeeId: '71', departmentId: 'd2' }],
       departments: [{ id: 'marketing', name: '营销中心', parentId: 'root', pathIds: ['root','marketing'] }, { id: 'd1', name: '业务一部', parentId: 'marketing', pathIds: ['root','marketing','d1'] }, { id: 'd2', name: '业务二部', parentId: 'marketing', pathIds: ['root','marketing','d2'] }] },
-    batch: { id: 'batch', tenant_id: 'tenant', company_id: '100000', source_as_of: '2026-11-12T00:00:00Z', metadata: { analyticsCaptures: { fulfillment: { companyId: '100000', coverage: 'full_company_scan', capturedAt: '2026-11-12T01:00:00Z' } }, entityCaptures: {} } },
+    batch: { id: 'batch', tenant_id: 'tenant', company_id: '100000', source_as_of: '2026-11-12T00:00:00Z', metadata: { analyticsCaptures: { stock: { companyId: '100000', coverage: 'full_company_scan', capturedAt: '2026-11-12T01:00:00Z' }, fulfillment: { companyId: '100000', coverage: 'full_company_scan', capturedAt: '2026-11-12T01:00:00Z' } }, entityCaptures: {} } },
   }
   const contextSpy = jest.spyOn(service as any, 'context').mockResolvedValue(context)
   return { service, db, context, contextSpy }
@@ -432,4 +432,9 @@ it('queries exactly the first authorized department when a collaboration account
  db.query.mockClear()
  const second=await service.dashboardAnalytics('u',{...query,chartId:'order_volume',departmentId:'d2'})
  expect(second.selectedDepartmentId).toBe('d2');expect(db.query.mock.calls[0][1][2]).toEqual(['71'])
+})
+
+it('requires full-stock capture before publishing combined revenue',async()=>{
+ const {service,context}=setup();delete context.batch.metadata.analyticsCaptures.stock
+ await expect(service.dashboardAnalytics('u',{chartId:'department_receipts',from:'2026-11-01',to:'2026-11-10'} as any)).rejects.toThrow('Local stock analytics capture is unavailable')
 })

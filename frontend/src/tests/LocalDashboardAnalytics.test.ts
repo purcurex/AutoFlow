@@ -136,10 +136,10 @@ it('keeps customer axis names while tooltips use the corresponding customer owne
  const w=mount(LocalDashboardAnalytics,{props:{chartId:'customer_orders',title:'客户订单分析'}});await flushPromises()
  const chart=()=>w.findComponent({name:'EChart'}).props('option')
  expect(chart().xAxis.data).toEqual(['Same Customer','Same Customer'])
- expect(chart().tooltip.formatter([{dataIndex:0}])).toBe('业务员：陈宣竹（Joy）\n订单金额：$30.00\n订单数：12')
- expect(chart().tooltip.formatter([{dataIndex:1}])).toBe('业务员：叶力铭（Jenny）\n订单金额：$10.00\n订单数：2')
+ expect(chart().tooltip.formatter([{dataIndex:0}])).toBe('Same Customer：$30.00\n业务员：陈宣竹（Joy）\n订单金额：$30.00\n备货金额：—\n订单数：12')
+ expect(chart().tooltip.formatter([{dataIndex:1}])).toBe('Same Customer：$10.00\n业务员：叶力铭（Jenny）\n订单金额：$10.00\n备货金额：—\n订单数：2')
  await w.find('.analysis-controls select').setValue('month')
- expect(chart().tooltip.formatter([{dataIndex:0,seriesIndex:0,value:42}])).toContain('订单金额：$42.00\n订单量：42 笔')
+ expect(chart().tooltip.formatter([{dataIndex:0,seriesIndex:0,value:42}])).toContain('订单金额：$42.00\n备货金额：—\n订单量：42 笔')
  w.unmount()
 })
 it('offers salesperson second and displays amounts with supporting counts under salesperson names',async()=>{
@@ -160,7 +160,7 @@ it('shows an explicit unavailable owner instead of reusing the customer name',as
  get.mockResolvedValue({...value,rows:[{...value.rows[0],dimension:'customer',id:'c1',label:'Customer',currency:'USD',amount:'5',customerOwnerName:null}]})
  const w=mount(LocalDashboardAnalytics,{props:{chartId:'customer_orders',title:'客户订单分析'}});await flushPromises()
  const chart=w.findComponent({name:'EChart'}).props('option')
- expect(chart.tooltip.formatter([{dataIndex:0}])).toBe('业务员：未绑定业务员\n订单金额：$5.00\n订单数：42')
+ expect(chart.tooltip.formatter([{dataIndex:0}])).toBe('Customer：$5.00\n业务员：未绑定业务员\n订单金额：$5.00\n备货金额：—\n订单数：42')
  expect(chart.xAxis.data).toEqual(['Customer']);w.unmount()
 })
 afterEach(()=>vi.useRealTimers())
@@ -260,7 +260,7 @@ it('shows salesperson revenue in USD, ranked by amount rather than order count',
  const component=w.findComponent({name:'EChart'})
  expect(component?.props('option').xAxis.data).toEqual(['Wendy','Alex'])
  const chart=component.props('option')
- expect(chart.series[0].name).toBe('订单金额');expect(chart.series[0].data).toEqual([1000,50.25])
+ expect(chart.series[0].name).toBe('收款业绩');expect(chart.series[0].data).toEqual([1000,50.25])
  expect(chart.tooltip.valueFormatter(1000)).toBe('$1,000.00')
  expect(chart.series[0].tooltip.valueFormatter(50.25)).toBe('$50.25')
  expect(chart.yAxis.axisLabel.formatter(1000)).toBe('$1,000.00')
@@ -278,13 +278,13 @@ it('fixes department performance to USD without a currency control and formats a
  expect(w.findAll('label').some(label=>label.text().startsWith('币种'))).toBe(false)
  expect(w.text()).not.toContain('分别展示');expect(w.get('.income-total').text()).toContain('$1,234.56');expect(w.get('.income-total').text()).not.toContain('9,000.00')
  const chart=w.findComponent({name:'EChart'}).props('option')
- expect(chart.series).toHaveLength(1);expect(chart.series[0].name).toBe('订单金额');expect(chart.series[0].data).toEqual([1234.56]);expect(chart.legend.show).toBe(false)
+ expect(chart.series).toHaveLength(1);expect(chart.series[0].name).toBe('收款业绩');expect(chart.series[0].data).toEqual([1234.56]);expect(chart.legend.show).toBe(false)
  const dimensionSelect=w.get('.analysis-controls select')
  expect((dimensionSelect.element as HTMLSelectElement).value).toBe('department')
  expect(dimensionSelect.findAll('option').map(option=>option.text())).toEqual(['业务部门','月度趋势'])
  expect(chart.series[0].type).toBe('bar')
  expect(chart.yAxis.name).toBeUndefined();expect(chart.yAxis.axisLabel.formatter(1000)).toBe('$1,000.00')
- expect(chart.tooltip.formatter([{axisValueLabel:'业务三部',seriesIndex:0,value:1234.56}])).toBe('业务三部\n订单金额：$1,234.56');
+ expect(chart.tooltip.formatter([{axisValueLabel:'业务三部',seriesIndex:0,value:1234.56}])).toBe('业务三部：$1,234.56\n订单金额：$1,234.56\n备货金额：—');
  expect(chart.tooltip.valueFormatter(1234.56)).toBe('$1,234.56');expect(chart.tooltip.valueFormatter(null)).toBe('—')
  await dimensionSelect.setValue('month')
  expect(w.findComponent({name:'EChart'}).props('option').series[0].type).toBe('line')
@@ -402,7 +402,7 @@ it.each(['order_volume','customer_orders','department_receipts','salesperson_rec
   get.mockResolvedValue({...value,orderCount:7,warehouses:[{id:'01',name:'Hangzhou'},{id:'HNDGLB',name:'Shenzhen'}],currencies:['USD','CNY']})
   await warehouse.setValue('HNDGLB');await flushPromises();expect(get.mock.lastCall?.[0].warehouseCode).toBe('HNDGLB');expect(w.text()).toContain('7 笔')
  }
- if(chartId==='order_volume'||chartId==='customer_orders'){
+ if(chartId==='order_volume'){
   await w.get('[aria-label="订单类型"]').setValue('stock');await flushPromises();expect(get.mock.lastCall?.[0].entityType).toBe('stock')
  }
  if(chartId==='salesperson_receipts'){

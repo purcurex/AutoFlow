@@ -8,12 +8,13 @@ const details = (username = 'employee-a', employeeRecordId = '11'): FopEmployeeB
   employeeMasterId: employeeRecordId === '11' ? '111' : '222', name: '测试职员', departmentId: '301', organizationId: '100',
   localEmployeeId: 'local-employee', localDepartmentId: 'local-department', verifiedAt: '2026-10-29T00:00:00.000Z' })
 
-function setup() {
+function setup(shared = false) {
   const config: Record<string,string> = { FOP_KINGDEE_QUERY_URL: 'https://offline.test/query', FOP_KINGDEE_SUMMARY_URL: 'https://offline.test/summary',
     FOP_KINGDEE_ANALYTICS_PERMISSIONS_URL: 'https://offline.test/permissions', FOP_KINGDEE_DIRECTORY_URL: 'https://offline.test/directory',
     FOP_KINGDEE_ACCOUNT_STATES_URL: 'https://offline.test/states', FOP_KINGDEE_TOKEN_URL: 'https://offline.test/token',
     FOP_KINGDEE_CLIENT_ID: 'offline-client', FOP_KINGDEE_CLIENT_SECRET: 'offline-secret', FOP_KINGDEE_ACCOUNT_ID: 'offline-center',
     FOP_KINGDEE_USERNAME: 'directory-reader', FOP_KINGDEE_IDENTITY: 'offline-gateway', FOP_KINGDEE_ORGANIZATION_IDS: '100' }
+  if (shared) config.FOP_KINGDEE_SHARED_PROXY = 'true'
   const bindings = new Map([['11', details()], ['22', details('employee-b', '22')]])
   const tokenUsers = new Map<string,string>(), issued = new Map<string,number>()
   const controls = { refreshA: false, disabled: false, rejectedUser: '', wrongSubject: false, foreignDirectory: false, gatewayDenied: false, employeeNumber: 'ID-000007', duplicateNumber: false }
@@ -160,4 +161,20 @@ it('overlaps fresh employee permissions with account checks, coalesces only pend
   controls.disabled = false
   await expect(provider.resolvePermissions(identity('11'), scope)).resolves.toMatchObject({ subject: identity('11') })
   expect(request.mock.calls.filter(([url]) => new URL(String(url)).pathname === '/states')).toHaveLength(2)
+})
+
+
+describe('统一代理身份', () => {
+  it('绑定员工只校验目录，不为员工申请代理令牌', async () => {
+    const { provider, controls, issued } = setup(true)
+    controls.rejectedUser = 'employee-a'
+    const binding = await provider.verifyEmployeeBinding('11', '201', 'ID-000007')
+    expect(binding.userId).toBe('11')
+    expect(binding.details.verificationKind).toBe('directory')
+    expect([...issued.keys()]).toEqual(['directory-reader'])
+  })
+  it('统一身份不携带管理员标记，保持公司和真实认证主体', async () => {
+    const { provider } = setup(true)
+    expect(await provider.integrationIdentity()).toEqual({ tenantId: 'offline-tenant', userId: '30' })
+  })
 })

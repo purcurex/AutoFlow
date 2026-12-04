@@ -258,7 +258,7 @@ export class CollectedWorkbenchService {
   const sets=await collectedProductLines(reader,batchId,records.map(record=>record[field]??[]))
   return records.map((record,index)=>({...publicStoreNameDisplay(record),[field]:sets[index]}))
  }
- private async context(userId:string,role?:WorkbenchRole,query:Row={},managerAnalytics=false){
+ private async context(userId:string,role?:WorkbenchRole,query:Row={},managerAnalytics=false,syncAccess=false){
   const user=await this.users.findById(userId)
   if(!user||user.accountDisabled)throw new UnauthorizedException()
   const business=businessScope(user)
@@ -273,7 +273,7 @@ export class CollectedWorkbenchService {
   if(!tenant||!company)throw new ServiceUnavailableException('Collected source scope is not configured')
   const batches:Row[]=await this.db.query("SELECT *,coalesce((SELECT revision FROM hz_fop_exception_versions v WHERE v.batch_id=hz_fop_collected_batches.id),0) AS exception_data_revision FROM hz_fop_collected_batches WHERE workspace_owner_id=$1 AND tenant_id=$2 AND company_id=$3 AND state='active'",[owner,tenant,company])
   if(batches.length!==1)throw new ServiceUnavailableException({code:'workbench_collected_not_initialized',message:'尚无完成入库的 API 采集批次'})
-  if(batches[0].metadata?.timestampOwnershipPending&&user.role!=='admin')throw new ServiceUnavailableException({code:'timestamp_ownership_projection_pending',message:'关联归属投影待重算，暂不能按旧归属读取；管理员可核查同步任务。'})
+  if(!syncAccess&&batches[0].metadata?.timestampOwnershipPending&&user.role!=='admin')throw new ServiceUnavailableException({code:'timestamp_ownership_projection_pending',message:'关联归属投影待重算，暂不能按旧归属读取；管理员可核查同步任务。'})
   const nodes=await this.db.query('SELECT id,parent_id,name,kind FROM organization_nodes WHERE owner_user_id=$1 ORDER BY id',[owner])
   const employees=await this.db.query(collectedOrganizationQuery,[owner,tenant,company])
   const org=buildReplicaOrganization(user,owner,nodes,employees,{tenant_id:tenant,source_company_id:company},{managerAnalytics})
@@ -281,11 +281,21 @@ export class CollectedWorkbenchService {
   const signature=JSON.stringify([user.sessionVersion,user.role,user.dataDisplayScope,roles,org.version,org.employeeIds,filter.employeeIds,user.chartPermissions,batch.id,batch.source_as_of,batch.metadata?.moneyCaptureUpdatedAt,batch.exception_data_revision,batch.metadata?.entityCaptures,batch.metadata?.analyticsCaptures,batch.metadata?.timestampSync,batch.metadata?.businessStatusProjection,batch.metadata?.manualApprovalReadbackAt,batch.metadata?.receiptSupplement])
   return {user,org,filter,batch,signature,searchOwnerIds:org.members.filter(m=>query.search?.trim()&&m.name.toLowerCase().includes(query.search.trim().toLowerCase())).map(m=>m.employeeId)}
  }
- private metadata(batch:Row,unavailable=false){const timestamp=timestampStatus(batch.metadata?.timestampSync);const revision=batch.id+':'+createHash('sha256').update(JSON.stringify([batch.exception_data_revision,batch.metadata?.entityCaptures??{},batch.metadata?.moneyCaptureUpdatedAt??null,batch.metadata?.timestampSync??null,batch.metadata?.businessStatusProjection,batch.metadata?.manualApprovalReadbackAt??null])).digest('hex').slice(0,16);const missing=missingDatasets.filter(x=>!batch.metadata?.entityCaptures?.[x]);return {
+ private metadata(batch:Row,unavailable=false){const timestamp=timestampStatus(batch.metadata?.timestampSync);const revision=batch.id+':'+createHash('sha256').update(JSON.stringify([batch.source_as_of,batch.metadata?.analyticsCaptures,batch.metadata?.receiptSupplement,batch.exception_data_revision,batch.metadata?.entityCaptures??{},batch.metadata?.moneyCaptureUpdatedAt??null,batch.metadata?.timestampSync??null,batch.metadata?.businessStatusProjection,batch.metadata?.manualApprovalReadbackAt??null])).digest('hex').slice(0,16);const missing=missingDatasets.filter(x=>!batch.metadata?.entityCaptures?.[x]);return {
   source:'fop',refreshedAt:new Date().toISOString(),
   replica:{readMode:'local',datasetId:batch.id,revision,sourceSyncedAt:orderCaptureTime(batch),dataMode:'collected',complete:false,missingDatasets:missing,...timestamp?{timestampSync:timestamp}:{}},
   dataAvailability:{mode:'collected',complete:false,...(unavailable?{missingDatasets:missing}:{}),reason:batch.metadata?.productionPreparation?.sourceCaptured===false&&orderCaptureTime(batch)===null?'生产查询库已准备，尚未完成来源数据初始化；空白不代表业务零。':unavailable?'此数据集尚未接入，暂时留空；不代表没有业务数据。':timestamp?.projectionPending?'时间增量事实已入库，关联展示投影待完成；有关联快照的工作台仍展示原采集批次，不能视为已刷新到增量水位。':'已采集 API 数据已入本地库；缺失字段留空，下游状态待核查。'},
  }}
+ /** Collection requests authorize the local workspace, never expose company business rows. */
+ async syncAccess(userId:string){const c=await this.context(userId,undefined,{},false,true);return{batchId:c.batch.id,admin:c.user.role==='admin'}}
+ /** Lightweight local-only change signal, with the same current account and ownership checks as lists. */
+ async queryVersion(userId:string){
+  if(!this.enabled)return {available:false,pollAfterMs:5000}
+  const c=await this.context(userId),metadata=c.batch.metadata??{}
+  return {available:true,version:createHash('sha256').update(c.signature).digest('hex'),
+   revision:this.metadata(c.batch).replica.revision,pollAfterMs:5000,
+   publishing:metadata.timestampOwnershipPending===true||metadata.timestampSchedule?.publicationPending===true||!!metadata.catalogPartialPublication}
+ }
  async status(userId:string){
   const c=await this.context(userId),count=await this.db.query(`SELECT count(*)::int AS total FROM hz_fop_collected_orders WHERE batch_id=$1${c.filter.employeeIds===null?'':' AND owner_employee_id = ANY($2::text[])'}`,c.filter.employeeIds===null?[c.batch.id]:[c.batch.id,c.filter.employeeIds])
   return {...this.metadata(c.batch),initialized:orderCaptureTime(c.batch)!==null,state:'collected',dataMode:'collected',readMode:'local',...timestampRuntimeStatus(key=>this.config.get<string>(key),c.batch.metadata?.timestampSchedule),sourceSyncedAt:publishedTimestampTime(c.batch.metadata?.timestampSync,sourceCaptureFallback(c.batch),['hzkj_orders','hzkj_alloc_bill','hzkj_deliver_bill','hzkj_deliver_order']),datasetId:c.batch.id,revision:this.metadata(c.batch).replica.revision,collected:{batchId:c.batch.id,sourceAsOf:orderCaptureTime(c.batch),rowCount:count[0].total,pageCount:c.batch.page_count,missingDatasets:this.metadata(c.batch).replica.missingDatasets}}
@@ -294,7 +304,7 @@ export class CollectedWorkbenchService {
   // Do not enable chart timers for remote providers or revive suspended FOP calls.
   if(!this.enabled||this.config.get<string>('WORKBENCH_READ_MODE')!=='local')return {cacheable:false}
   const c=await this.context(userId)
-  const version=createHash('sha256').update(JSON.stringify(['chart-grants-v7-initial-filter-scope',c.user.id,c.user.sessionVersion,c.user.dataDisplayScope,effectiveWorkbenchRoles(c.user),c.org.version,c.user.chartPermissions,c.batch.id,c.batch.source_as_of,c.batch.metadata?.analyticsCaptures,c.batch.metadata?.entityCaptures,c.batch.metadata?.moneyCaptureUpdatedAt,c.batch.metadata?.timestampSync,c.batch.metadata?.businessStatusProjection,c.batch.metadata?.manualApprovalReadbackAt,c.batch.metadata?.receiptSupplement])).digest('hex')
+  const version=createHash('sha256').update(JSON.stringify(['chart-grants-v10-sample-receipt-policy',c.user.id,c.user.sessionVersion,c.user.dataDisplayScope,effectiveWorkbenchRoles(c.user),c.org.version,c.user.chartPermissions,c.batch.id,c.batch.source_as_of,c.batch.metadata?.analyticsCaptures,c.batch.metadata?.entityCaptures,c.batch.metadata?.moneyCaptureUpdatedAt,c.batch.metadata?.timestampSync,c.batch.metadata?.businessStatusProjection,c.batch.metadata?.manualApprovalReadbackAt,c.batch.metadata?.paymentTimeReconciliation,c.batch.metadata?.receiptSupplement])).digest('hex')
   return {cacheable:true,version}
  }
  async freightAnalytics(userId:string,query:LocalFreightQueryDto):Promise<Row>{
@@ -360,7 +370,7 @@ export class CollectedWorkbenchService {
    ?customerRegistrationWindow(c.batch.metadata?.analyticsCaptures?.registrations,{companyId:c.batch.company_id,tenantId:c.batch.tenant_id}):undefined
   if((await this.context(userId)).signature!==c.signature)throw new ConflictException('Local permission or batch changed; reload')
   const queues={review:null,dispatch:null,procurement:null,allocation:null,shipping:null}
-  return {source:'fop',updatedAt:orderCaptureTime(c.batch),analyticsConfigured:false,localAnalytics:true,chartAccess,registrationWindow,
+  return {source:'fop',updatedAt:orderCaptureTime(c.batch),replica:this.metadata(c.batch).replica,analyticsConfigured:false,localAnalytics:true,chartAccess,registrationWindow,
    queues,queueStates:Object.fromEntries(Object.keys(queues).map(key=>[key,'not_configured'])),tasks:[],integratedQueues:[],
    rates:[],registrations:[],registrationDepartments:[],exceptions:[],
    receipts:{currency:'USD',months:[],departments:[]},departmentReceipts:{currency:'USD',months:[],departments:[]},
@@ -375,7 +385,7 @@ export class CollectedWorkbenchService {
    orderCount:result.orderCount,registrationCount:result.registrationCount,totalQuantity:result.totalQuantity,
    currency:money?'USD':null,amount:money?(result.missingAmountCount?null:result.amountsByCurrency?.find((r:Row)=>r.currency==='USD')?.amount??'0'):null,
    missingAmountCount:result.missingAmountCount??0,missingPaidAtCount:result.missingPaidAtCount??0,
-   points:(result.rows??[]).map((r:Row)=>({period:r.id,orderCount:r.orderCount,registrationCount:r.registrationCount,quantity:r.quantity,amount:r.amount}))}
+   points:(result.rows??[]).map((r:Row)=>({period:r.id,orderCount:r.orderCount,registrationCount:r.registrationCount,quantity:r.quantity,amount:r.amount,...money?{fulfillmentAmount:r.fulfillmentAmount,fullStockAmount:r.fullStockAmount}:{}}))}
  }
  async customerContribution(userId:string,query:CustomerContributionQueryDto):Promise<Row>{
   const {dimension,id,...base}=query
@@ -424,10 +434,13 @@ export class CollectedWorkbenchService {
   }
   const registrations=query.chartId==='registrations'
   if(registrations&&(query.warehouseCode||query.currency||query.entityType))throw new BadRequestException('Registration analytics does not use order, warehouse or currency filters')
-  const entity=registrations?'registrations':query.entityType??'fulfillment',capture=c.batch.metadata?.analyticsCaptures?.[entity]
+  const revenue=['department_receipts','salesperson_receipts','customer_orders'].includes(query.chartId)
+  const entity=registrations?'registrations':revenue?'fulfillment':query.entityType??'fulfillment',capture=c.batch.metadata?.analyticsCaptures?.[entity]
+  const stockCapture=c.batch.metadata?.analyticsCaptures?.stock
+  if(revenue&&(stockCapture?.companyId!==c.batch.company_id||stockCapture?.coverage!=='full_company_scan'||!Number.isFinite(Date.parse(stockCapture?.capturedAt))))throw new ServiceUnavailableException({code:'local_stock_analytics_capture_unavailable',message:'Local stock analytics capture is unavailable'})
   if(capture?.companyId!==c.batch.company_id||capture.coverage!==(registrations?'company_creation_window':'full_company_scan')||!Number.isFinite(Date.parse(capture.capturedAt)))throw new ServiceUnavailableException({code:'local_analytics_capture_unavailable',message:registrations?'客户档案尚未完成本地采集，注册统计暂时留空。':'Local analytics capture is unavailable'})
   if(registrations&&(!verifiedCustomerRegistrationScope(capture.scopeProof,{companyId:c.batch.company_id,tenantId:c.batch.tenant_id})||capture.connectionProof?.basis!=='authenticated_connection_context'||capture.connectionProof.tenantId!==c.batch.tenant_id||capture.connectionProof.companyId!==c.batch.company_id||!capture.connectionProof.userId))throw new ServiceUnavailableException({code:'local_analytics_capture_unavailable',message:'客户档案采集范围尚未核验，注册统计暂时留空。'})
-  const periods=query.comparison?comparisonWindows(query.comparison,query.to,capture.capturedAt):undefined
+  const periods=query.comparison?comparisonWindows(query.comparison,query.to,revenue&&stockCapture.capturedAt<capture.capturedAt?stockCapture.capturedAt:capture.capturedAt):undefined
   if(periods)window=periods.current
   if(registrations&&(!Number.isFinite(Date.parse(capture.start))||!Number.isFinite(Date.parse(capture.end))||Date.parse(capture.start)>Date.parse(window.start)||Date.parse(capture.end)<Date.parse(window.end)))throw new ServiceUnavailableException({code:'registration_window_not_captured',message:'Local registration capture does not cover the requested creation-time window'})
   const directory=manager?.directory??c.org
@@ -458,8 +471,8 @@ export class CollectedWorkbenchService {
   return {...current,...(query.chartId==='customer_orders'?{customerContributionTargets}:{}),...(periods?{comparison:{...periods,available:previousCovered&&!!previous,previousData:previous??null,
    metrics:previousCovered&&previous?comparisonMetrics(current,previous,query.chartId):[],
    ...mixed&&result.previousDepartmentSummary?{departmentMetrics:comparisonMetrics(result.departmentSummary,result.previousDepartmentSummary,query.chartId)}:{}}}:{}),
-   departments,defaultDepartmentId,selectedDepartmentId,...manager?{personalDepartmentId:manager.personalDepartmentId}:{},window,chartId:query.chartId,summaryOnly:scope.summaryOnly||!!trend&&trend.dimension==='department'&&!!manager&&trend.id!==manager.personalDepartmentId,source:'local',asOf:capture.capturedAt,
-   amountBasis:registrations?null:'order_amount',timeBasis:registrations?'customer_created_at':'customer_paid_at',canExport:false,canViewDetails:false}
+   departments,defaultDepartmentId,selectedDepartmentId,...manager?{personalDepartmentId:manager.personalDepartmentId}:{},window,chartId:query.chartId,summaryOnly:scope.summaryOnly||!!trend&&trend.dimension==='department'&&!!manager&&trend.id!==manager.personalDepartmentId,source:'local',asOf:revenue&&stockCapture.capturedAt<capture.capturedAt?stockCapture.capturedAt:capture.capturedAt,
+   amountBasis:registrations?null:revenue?'paid_fulfillment_plus_full_stock':'order_amount',timeBasis:registrations?'customer_created_at':'customer_paid_at',canExport:false,canViewDetails:false}
 
  }
  async orderProgress(userId:string,number:string){

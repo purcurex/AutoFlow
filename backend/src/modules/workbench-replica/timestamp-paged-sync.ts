@@ -2,6 +2,7 @@ import { sourceTime, timeText, sameTimestampScope, validateTimestampDocument, ty
 
 export type TimestampNumberedQuery = { from:string; to:string; pageNo:number; pageSize:number; byCreation?:true; deferredPurchaseIds?:ReadonlySet<string> }
 export interface TimestampNumberedSource {
+  selectsCreationAndModification?: boolean
   selectsById?: boolean
   ordering?: 'modified' | 'id'
   assertReady(scope:TimestampScope):void
@@ -71,7 +72,8 @@ export class TimestampPagedSync {
             if(expected!==page.totalCount)throw Error('timestamp_total_changed')
             for(const row of page.rows){
               validateTimestampDocument(row,scope)
-              const time=byCreation?row.createdAt:row.modifiedAt
+              const newlyCreated=!byCreation&&this.source.selectsCreationAndModification&&row.createdAt&&sourceTime(row.createdAt)>=sourceTime(lower)&&sourceTime(row.createdAt)<sourceTime(upper)
+              const time=byCreation||newlyCreated?row.createdAt:row.modifiedAt
               if(!time)throw Error('timestamp_row_outside_window')
               const rowTime=sourceTime(time)
               if(byCreation?rowTime>sourceTime(upper):rowTime<sourceTime(lower)||(!this.source.selectsById&&rowTime>=sourceTime(upper)))throw Error('timestamp_row_outside_window')
@@ -89,7 +91,7 @@ export class TimestampPagedSync {
             }
             skippedCount+=skipped.length
             if(seen.size>expected||page.lastPage!==(seen.size===expected)||!page.lastPage&&page.rows.length+skipped.length!==query.pageSize)throw Error('timestamp_page_incomplete')
-            const metadata={protocol:'ordinary_modified_pages',...(byCreation?{selectionTime:'created'}:{}),clockBasis:'local_capture_time',capturedAt,identityBasis:this.source.captureIdentityBasis?.()??null,consistency:'eventual',sameTimestampIdOrderVerified:false,fullCompensationRequired:!this.segmentIncremental,fullCompensationSeconds:this.options.fullCompensationSeconds,sourceScopeProof:false,deletionDetection:'pending_explicit_existence_api',presentation:'previous_snapshot',publicationPending:true,...(deferredPurchaseIds?.size?{captureIncomplete:true,deferredPurchaseCount:deferredPurchaseIds.size}:{}),...(skippedCount?{skippedOversizedCount:skippedCount,sourceDirectoryCount:expected}:{})}
+            const metadata={protocol:'ordinary_modified_pages',...(byCreation?{selectionTime:'created'}:this.source.selectsCreationAndModification?{selectionTime:'created_or_modified'}:{}),clockBasis:'local_capture_time',capturedAt,identityBasis:this.source.captureIdentityBasis?.()??null,consistency:'eventual',sameTimestampIdOrderVerified:false,fullCompensationRequired:!this.segmentIncremental,fullCompensationSeconds:this.options.fullCompensationSeconds,sourceScopeProof:false,deletionDetection:'pending_explicit_existence_api',presentation:'previous_snapshot',publicationPending:true,...(deferredPurchaseIds?.size?{captureIncomplete:true,deferredPurchaseCount:deferredPurchaseIds.size}:{}),...(skippedCount?{skippedOversizedCount:skippedCount,sourceDirectoryCount:expected}:{})}
             const replay=this.segmentIncremental&&page.lastPage?{ checkpoint:mode==='incremental'?timeText(checkpoint):null,metadata }:undefined
             if(this.segmentIncremental&&!page.lastPage&&pageNo<this.options.maxPages){
               prefetched=fetchPage(pageNo+1).then(

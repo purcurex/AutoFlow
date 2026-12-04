@@ -954,6 +954,111 @@ CREATE FUNCTION public.hz_exception_evaluate_order_v7(p_batch uuid, p_id text, p
 
 
 --
+-- Name: hz_exception_evaluate_order_v8(uuid, text, boolean); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hz_exception_evaluate_order_v8(p_batch uuid, p_id text, p_dispatch boolean DEFAULT false) RETURNS TABLE(flag boolean, category text, reason text, code text, facts_hash text, dispatch_linked boolean)
+    LANGUAGE sql
+    AS $_$
+ WITH root AS (
+  SELECT o.*, (p_dispatch OR o.exception_dispatch_linked OR b.metadata->'entityCaptures'->'dispatch'->>'coverage' IN ('full_parent_scan','full_company_scan')
+   OR EXISTS(SELECT 1 FROM hz_fop_collected_entities e WHERE e.batch_id=p_batch AND e.entity_type='dispatch' AND e.display->>'sourceOrderId'=p_id)) IS TRUE use_dispatch
+  FROM hz_fop_collected_orders o JOIN hz_fop_collected_batches b ON b.id=o.batch_id WHERE o.batch_id=p_batch AND o.source_id=p_id
+ ), hz_fop_collected_orders AS (
+  SELECT r.batch_id,r.source_id,r.raw_order_status,r.raw_bill_status,r.raw_payment_status,r.raw_delivery_status,r.paid_at,r.raw,r.use_dispatch,
+   CASE WHEN r.use_dispatch THEN r.display||jsonb_build_object('dispatchDocuments',coalesce((SELECT jsonb_agg(e.display ORDER BY e.source_id)
+    FROM hz_fop_collected_entities e WHERE e.batch_id=p_batch AND e.entity_type='dispatch' AND e.display->>'sourceOrderId'=p_id),'[]'::jsonb)) ELSE r.display END display
+  FROM root r
+ ), facts AS (
+  SELECT *,(raw_payment_status='1' AND paid_at IS NULL
+ AND raw->>'id'=source_id AND raw->>'hzkj_receipt_status'='1'
+ AND jsonb_exists(raw,'hzkj_receipt_date') AND NULLIF(trim(raw->>'hzkj_receipt_date'),'') IS NULL
+ AND ((display->'paymentDataCheck'->>'source'='fop_targeted_query'
+ AND display->'paymentDataCheck'->>'state'='confirmed_empty'
+ AND display->'paymentDataCheck'->>'sourceId'=source_id)
+ OR (raw->'timestampProjection'->>'entityCode'='hzkj_orders'
+ AND raw->'timestampProjection'->>'companyBasis' IN ('verified_timestamp_scope','source_org_id_checked_against_timestamp_scope')
+ AND raw->'timestampProjection'->>'companyId'=(SELECT b.company_id FROM hz_fop_collected_batches b WHERE b.id=hz_fop_collected_orders.batch_id)
+ AND NOT EXISTS(SELECT 1 FROM unnest(ARRAY[raw->>'org_id',raw->'org'->>'id',raw->>'organizationId',raw->'hzkj_org'->>'id']) company
+ WHERE company IS NOT NULL AND company<>raw->'timestampProjection'->>'companyId')))) payment_missing,(raw_bill_status='C' AND raw_order_status IN ('2','3','4','5')
+ AND EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(display->'dispatchDocuments')='array' THEN display->'dispatchDocuments' ELSE '[]'::jsonb END) d WHERE coalesce(d->'association'->>'state','verified')='verified'
+ AND d->>'rawInterceptStatus' IS DISTINCT FROM 'CANCELLED' AND d->>'deliveryStatus' IS DISTINCT FROM 'CANCELLED' AND d->>'deliveryStatus'='SYNC_FAILED')) sync_failure,
+   (raw_bill_status='C' AND raw_order_status IN ('2','3','4','5')
+ AND EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(display->'dispatchDocuments')='array' THEN display->'dispatchDocuments' ELSE '[]'::jsonb END) d WHERE coalesce(d->'association'->>'state','verified')='verified' AND d->>'rawInterceptStatus' IS DISTINCT FROM 'CANCELLED' AND d->>'deliveryStatus' IS DISTINCT FROM 'CANCELLED'
+ AND (d->>'deliveryStatus'='TRACKING_OBTAINED' OR EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d->'trackingNumbers')='array' THEN d->'trackingNumbers' ELSE '[]'::jsonb END) t WHERE t->>'type' IN ('full','first_mile','last_mile') AND jsonb_typeof(t->'number')='string' AND NULLIF(trim(t->>'number', ' ' || chr(9) || chr(10) || chr(13)),'') IS NOT NULL))
+ AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d->'trackingNumbers')='array' THEN d->'trackingNumbers' ELSE '[]'::jsonb END) t WHERE t->>'type'='full' AND jsonb_typeof(t->'number')='string' AND NULLIF(trim(t->>'number', ' ' || chr(9) || chr(10) || chr(13)),'') IS NOT NULL))) obtained_missing,(raw_bill_status='C' AND raw_order_status IN ('4','5')
+ AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof((CASE WHEN NOT jsonb_exists(raw,'hzkj_logistics_info') AND display->'moneyCapture'->>'sourceId'=raw->>'id'
+ AND display->'moneyCapture'->>'orderNumber'=raw->>'billno'
+ AND display->'moneyCapture'->>'companyId'=(SELECT b.company_id FROM hz_fop_collected_batches b WHERE b.id=hz_fop_collected_orders.batch_id)
+ AND display->'moneyCapture'->>'operation' IN ('order-detail','order-list')
+ AND jsonb_exists(display->'moneyCapture'->'values','hzkj_logistics_info')
+ THEN display->'moneyCapture'->'values'->'hzkj_logistics_info' ELSE raw->'hzkj_logistics_info' END))='array' THEN (CASE WHEN NOT jsonb_exists(raw,'hzkj_logistics_info') AND display->'moneyCapture'->>'sourceId'=raw->>'id'
+ AND display->'moneyCapture'->>'orderNumber'=raw->>'billno'
+ AND display->'moneyCapture'->>'companyId'=(SELECT b.company_id FROM hz_fop_collected_batches b WHERE b.id=hz_fop_collected_orders.batch_id)
+ AND display->'moneyCapture'->>'operation' IN ('order-detail','order-list')
+ AND jsonb_exists(display->'moneyCapture'->'values','hzkj_logistics_info')
+ THEN display->'moneyCapture'->'values'->'hzkj_logistics_info' ELSE raw->'hzkj_logistics_info' END) ELSE '[]'::jsonb END) pkg
+ WHERE jsonb_typeof(pkg->'hzkj_tracking_number')='string' AND NULLIF(trim(pkg->>'hzkj_tracking_number', ' ' || chr(9) || chr(10) || chr(13)),'') IS NOT NULL)) fulfilled_missing,
+   (CASE WHEN NOT jsonb_exists(raw,'hzkj_logistics_info') AND display->'moneyCapture'->>'sourceId'=raw->>'id'
+ AND display->'moneyCapture'->>'orderNumber'=raw->>'billno'
+ AND display->'moneyCapture'->>'companyId'=(SELECT b.company_id FROM hz_fop_collected_batches b WHERE b.id=hz_fop_collected_orders.batch_id)
+ AND display->'moneyCapture'->>'operation' IN ('order-detail','order-list')
+ AND jsonb_exists(display->'moneyCapture'->'values','hzkj_logistics_info')
+ THEN display->'moneyCapture'->'values'->'hzkj_logistics_info' ELSE raw->'hzkj_logistics_info' END) packages,(hz_fop_collected_orders.raw_delivery_status='1' AND hz_fop_collected_orders.display->'businessStatus'->>'outbound'='unknown'
+  AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(hz_fop_collected_orders.raw->'hzkj_orders_billentry')='array' THEN hz_fop_collected_orders.raw->'hzkj_orders_billentry' ELSE '[]'::jsonb END) virtual_entry WHERE ((coalesce(virtual_entry->>'isVirtual','false')='true'
+  OR trim(coalesce(virtual_entry->'hzkj_local_sku'->>'number',virtual_entry->'hzkj_material'->>'number',virtual_entry->>'hzkj_local_sku_number',virtual_entry->>'hzkj_local_sku.number',virtual_entry->>'sku',''))='HZ000020-001'
+  OR trim(coalesce(virtual_entry->'hzkj_local_sku'->'hzkj_good'->>'hzkj_good_carrier',virtual_entry->'hzkj_material'->'hzkj_good'->>'hzkj_good_carrier',virtual_entry->>'hzkj_local_sku_hzkj_good_hzkj_good_carrier',virtual_entry->>'hzkj_local_sku.hzkj_good.hzkj_good_carrier',''))='2') OR EXISTS(SELECT 1 FROM hz_fop_collected_entities vp WHERE vp.batch_id=hz_fop_collected_orders.batch_id AND vp.entity_type='product'
+  AND vp.source_id=coalesce(virtual_entry->'hzkj_local_sku'->>'id',virtual_entry->>'hzkj_local_sku_id')
+  AND (coalesce(virtual_entry->'hzkj_local_sku'->>'number',virtual_entry->>'hzkj_local_sku_number') IS NULL OR vp.raw->>'number'=coalesce(virtual_entry->'hzkj_local_sku'->>'number',virtual_entry->>'hzkj_local_sku_number'))
+  AND vp.raw->'hzkj_good'->>'hzkj_good_carrier'='2')))) outbound_unverified,
+   hz_exception_procurement_reason_v6(p_batch,p_id) procurement_reason,
+   (SELECT string_agg(DISTINCT CASE a.raw->>'hzkj_error_code'
+    WHEN 'ALLOC-DATA-001' THEN CASE WHEN strpos(coalesce(a.raw->>'hzkj_error_msg',''),'配货明细缺少有效的来源订单商品行')>0 THEN '配货明细来源商品行关联缺失' ELSE '配货数据校验失败' END
+    WHEN 'ALLOC-PURCHASE-TIMEOUT' THEN '采购入库自动配货超时' ELSE '配货单报错' END,'；')
+    FROM hz_fop_collected_entities a WHERE a.batch_id=p_batch AND a.entity_type='allocation'
+    AND a.display->>'sourceOrderId'=p_id AND coalesce(a.display->'association'->>'state','verified')='verified'
+    AND a.display->>'rawAllocationStatus'='error') allocation_reason
+  FROM hz_fop_collected_orders
+ ), candidates AS (
+ SELECT v.* FROM facts CROSS JOIN LATERAL (VALUES
+  (10,'logistics_exception',CASE WHEN raw_order_status='6' THEN '取消履约' END,'fulfillment_cancelled'),
+  (20,'logistics_exception',CASE WHEN NOT (coalesce(coalesce(NULLIF(raw->'hzkj_billtype'->>'number',''),raw->>'hzkj_billtype_number')='hzkj_orders_BT_Sample',false) AND coalesce(trim(raw->>'hzkj_total_amount') ~ '^-?0+([.]0+)?$',false)) AND payment_missing THEN CASE WHEN (raw->'timestampProjection'->>'entityCode'='hzkj_orders'
+      AND raw->'timestampProjection'->>'companyBasis' IN ('verified_timestamp_scope','source_org_id_checked_against_timestamp_scope')
+      AND raw->'timestampProjection'->>'companyId'=(SELECT company_id FROM hz_fop_collected_batches WHERE id=p_batch)
+      AND jsonb_typeof(raw->'timestampProjection'->'unknownTimes')='array'
+      AND (raw->'timestampProjection'->'unknownTimes') ? 'hzkj_receipt_date') THEN '收款日期格式待核验' ELSE '收款日期为空' END END,CASE WHEN (raw->'timestampProjection'->>'entityCode'='hzkj_orders'
+      AND raw->'timestampProjection'->>'companyBasis' IN ('verified_timestamp_scope','source_org_id_checked_against_timestamp_scope')
+      AND raw->'timestampProjection'->>'companyId'=(SELECT company_id FROM hz_fop_collected_batches WHERE id=p_batch)
+      AND jsonb_typeof(raw->'timestampProjection'->'unknownTimes')='array'
+      AND (raw->'timestampProjection'->'unknownTimes') ? 'hzkj_receipt_date') THEN 'paid_date_invalid' ELSE 'paid_date_missing' END),
+  (30,'dispatch_exception',CASE WHEN sync_failure THEN CASE WHEN raw_order_status IN ('4','5') THEN '发运审核同步状态与履约状态不一致' ELSE '发运单审核同步失败' END END,'dispatch_sync_failed'),
+  (40,'dispatch_exception',CASE WHEN obtained_missing THEN '已取号订单缺少物流跟踪号' END,'dispatch_tracking_missing'),
+  (50,'dispatch_exception',CASE WHEN fulfilled_missing THEN CASE WHEN packages IS NULL THEN '履约订单物流信息待核验' ELSE '履约订单物流跟踪号为空' END END,'fulfillment_tracking_missing'),
+  (60,'outbound_exception',CASE WHEN outbound_unverified THEN '部分出库无法核实' END,'outbound_unverified'),
+  (70,'allocation_exception',allocation_reason,'allocation_source_error'),
+  (80,'procurement_exception',procurement_reason,'procurement_data_missing'),
+  (90,'logistics_exception',CASE WHEN NOT (coalesce(coalesce(NULLIF(raw->'hzkj_billtype'->>'number',''),raw->>'hzkj_billtype_number')='hzkj_orders_BT_Sample',false) AND coalesce(trim(raw->>'hzkj_total_amount') ~ '^-?0+([.]0+)?$',false)) AND raw_bill_status='C' AND raw_order_status IN ('2','3','4','5') AND raw_payment_status='0' THEN '单据审核状态与收款状态不一致' END,'receipt_status_conflict'),
+  (100,'logistics_exception',CASE WHEN display->'nativeAssociationIssues' ?| ARRAY['parent_version_conflict','dispatch_relationship_conflict','allocation_relationship_conflict'] THEN '业务单据关联待核验' END,'association_conflict'),
+  (110,'logistics_exception',CASE WHEN raw_order_status IS NULL OR raw_order_status NOT IN ('0','1','2','3','4','5','6','no') THEN '履约订单状态待核验'
+    WHEN NOT (coalesce(coalesce(NULLIF(raw->'hzkj_billtype'->>'number',''),raw->>'hzkj_billtype_number')='hzkj_orders_BT_Sample',false) AND coalesce(trim(raw->>'hzkj_total_amount') ~ '^-?0+([.]0+)?$',false)) AND raw_order_status IN ('2','3','4','5') AND (raw_payment_status IS NULL OR raw_payment_status NOT IN ('0','1')) THEN '履约订单收款状态待核验' END,'order_status_unverified'),
+  (120,'dispatch_exception',CASE WHEN raw_order_status IN ('2','3') AND display->>'dispatchTaskStatus'='dispatch_synced' THEN '履约状态与发运进度不一致' END,'dispatch_progress_conflict'),
+  (130,display->'exception'->>'type',CASE WHEN NULLIF(display->'exception'->>'type','') IS NOT NULL
+   AND coalesce(display->'exception'->>'code','') NOT IN ('paid_date_missing','paid_date_invalid','fulfillment_cancelled','dispatch_sync_failed','dispatch_tracking_missing','fulfillment_tracking_missing','outbound_unverified','allocation_source_error','procurement_data_missing','receipt_status_conflict','association_conflict','order_status_unverified','dispatch_progress_conflict')
+   AND coalesce(display->'exception'->>'reason','') NOT IN ('Shopify跟踪号同步失败，请重新同步；成功回写后进入已履约清单。','已履约订单缺少物流跟踪号','已取号订单缺少物流跟踪号','部分出库无法核实','配货单报错','发运单审核同步失败','发运审核同步状态与履约状态不一致','履约订单物流跟踪号为空','履约订单物流信息待核验')
+   AND NOT(display->'exception'->>'type'='dispatch_exception' AND raw_order_status IN ('no','1') AND coalesce(raw->>'hzkj_fulfillment_status',display->'salesSourceStatus'->>'fulfillmentStatus','')<>'fulfilled')
+   THEN coalesce(NULLIF(display->'exception'->>'reason',''),'源单据异常待核验') END,display->'exception'->>'code')
+ ) v(priority,category,reason,code) WHERE v.reason IS NOT NULL
+ ), reasons AS (SELECT category,reason,code,min(priority) priority FROM candidates GROUP BY category,reason,code)
+ SELECT EXISTS(SELECT 1 FROM reasons),(SELECT category FROM reasons ORDER BY priority LIMIT 1),
+  (SELECT string_agg(reason,'；' ORDER BY priority,reason) FROM reasons),(SELECT code FROM reasons ORDER BY priority LIMIT 1),
+  md5(jsonb_build_array('source-audit-v8',raw,display-'timestampProjection',raw_order_status,raw_bill_status,raw_payment_status,raw_delivery_status,paid_at,
+   (SELECT jsonb_agg(jsonb_build_array(e.source_id,e.display,e.raw) ORDER BY e.source_id) FROM hz_fop_collected_entities e
+    WHERE e.batch_id=p_batch AND ((e.entity_type='allocation' AND e.display->>'sourceOrderId'=p_id)
+    OR(e.entity_type='purchase' AND e.display->'rows' @> jsonb_build_array(jsonb_build_object('orderId',p_id))))))::text),use_dispatch FROM facts;
+ $_$;
+
+
+--
 -- Name: hz_exception_flush_v1(uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1111,11 +1216,11 @@ BEGIN
  IF p_kind='order' THEN
   SELECT * INTO prior FROM hz_fop_collected_orders WHERE batch_id=p_batch AND source_id=p_id FOR UPDATE;
   IF NOT FOUND THEN RETURN; END IF;
-  SELECT * INTO v FROM hz_exception_evaluate_order_v7(p_batch,p_id,p_dispatch);
-  IF prior.exception_facts_hash=v.facts_hash AND prior.exception_rule_version=7 THEN RETURN; END IF;
+  SELECT * INTO v FROM hz_exception_evaluate_order_v8(p_batch,p_id,p_dispatch);
+  IF prior.exception_facts_hash=v.facts_hash AND prior.exception_rule_version=8 THEN RETURN; END IF;
   UPDATE hz_fop_collected_orders SET is_exception=v.flag,exception_type=CASE WHEN v.flag THEN v.category END,
    exception_reason=CASE WHEN v.flag THEN v.reason END,exception_code=CASE WHEN v.flag THEN v.code END,
-   exception_facts_hash=v.facts_hash,exception_rule_version=7,exception_dispatch_linked=v.dispatch_linked,
+   exception_facts_hash=v.facts_hash,exception_rule_version=8,exception_dispatch_linked=v.dispatch_linked,
    exception_checked_at=clock_timestamp(),exception_changed_at=CASE WHEN (prior.is_exception,prior.exception_type,prior.exception_reason,prior.exception_code) IS DISTINCT FROM (v.flag,CASE WHEN v.flag THEN v.category END,CASE WHEN v.flag THEN v.reason END,CASE WHEN v.flag THEN v.code END) THEN clock_timestamp() ELSE prior.exception_changed_at END
   WHERE batch_id=p_batch AND source_id=p_id;
  ELSE
@@ -1124,13 +1229,13 @@ BEGIN
   SELECT f.raw INTO source FROM hz_fop_collected_analytics_facts f JOIN hz_fop_collected_batches b ON b.id=f.batch_id
    WHERE f.batch_id=p_batch AND f.entity_type='stock' AND f.source_id=p_id AND f.company_id=b.company_id AND f.raw->>'org_id'=b.company_id AND f.raw->>'id'=p_id AND f.raw->>'billno'=prior.display->>'stockNumber';
   hash=md5(jsonb_build_array(prior.display-'timestampProjection',prior.owner_employee_id,source.raw)::text);
-  IF prior.exception_facts_hash=hash AND prior.exception_rule_version=7 THEN RETURN; END IF;
+  IF prior.exception_facts_hash=hash AND prior.exception_rule_version=8 THEN RETURN; END IF;
   reasons=ARRAY[]::text[];
   IF prior.owner_employee_id IS NULL AND source.raw ? 'hzkj_operator_id' AND coalesce(trim(source.raw->>'hzkj_operator_id'),'') IN ('','0') THEN reasons=array_append(reasons,'业务员为空'); END IF;
   IF source.raw->>'hzkj_orderstatus'='2' AND source.raw ? 'hzkj_receipt_date' AND coalesce(trim(source.raw->>'hzkj_receipt_date'),'')='' THEN reasons=array_append(reasons,'备货收款日期待补齐'); END IF;
   UPDATE hz_fop_collected_entities SET is_exception=cardinality(reasons)>0,exception_type=CASE WHEN cardinality(reasons)>0 THEN 'logistics_exception' END,
    exception_reason=nullif(array_to_string(reasons,'；'),''),exception_code=CASE WHEN cardinality(reasons)>0 THEN 'stock_data_missing' END,
-   exception_facts_hash=hash,exception_rule_version=7,exception_checked_at=clock_timestamp(),
+   exception_facts_hash=hash,exception_rule_version=8,exception_checked_at=clock_timestamp(),
    exception_changed_at=CASE WHEN prior.exception_reason IS DISTINCT FROM nullif(array_to_string(reasons,'；'),'') THEN clock_timestamp() ELSE prior.exception_changed_at END
   WHERE batch_id=p_batch AND entity_type='stock_orders' AND source_id=p_id;
  END IF;
@@ -2808,6 +2913,18 @@ COMMENT ON COLUMN public.hz_fop_delivery_notices.wms_created_at IS 'WMS 委托�
 --
 
 COMMENT ON COLUMN public.hz_fop_delivery_notices.business_at IS '发货业务日期；来源：hzkj_bizdate；存 UTC；业务日期按 UTC+8 解释；证据：接口文档';
+
+
+--
+-- Name: hz_fop_directory_snapshots; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hz_fop_directory_snapshots (
+    tenant_id character varying(100) NOT NULL,
+    company_id character varying(32) NOT NULL,
+    payload jsonb NOT NULL,
+    updated_at timestamp with time zone NOT NULL
+);
 
 
 --
@@ -4559,6 +4676,38 @@ COMMENT ON COLUMN public.hz_fop_inventory_line_details.direction IS '库存方�
 --
 
 COMMENT ON COLUMN public.hz_fop_inventory_line_details.raw_line_status IS '实际执行状态；来源：分录状态；证据：映射待确认';
+
+
+--
+-- Name: hz_fop_manual_sync_requests; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hz_fop_manual_sync_requests (
+    id uuid NOT NULL,
+    batch_id uuid NOT NULL,
+    actor_id uuid NOT NULL,
+    request_key character varying(96) NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    result jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    started_at timestamp with time zone,
+    finished_at timestamp with time zone,
+    not_before timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT hz_fop_manual_sync_requests_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'running'::text, 'succeeded'::text, 'failed'::text, 'cancelled'::text])))
+);
+
+
+--
+-- Name: hz_fop_manual_sync_subscriptions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hz_fop_manual_sync_subscriptions (
+    batch_id uuid NOT NULL,
+    actor_id uuid NOT NULL,
+    request_key character varying(96) NOT NULL,
+    job_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
 
 
 --
@@ -11298,6 +11447,14 @@ ALTER TABLE ONLY public.hz_fop_collected_stock_consumptions
 
 
 --
+-- Name: hz_fop_directory_snapshots hz_fop_directory_snapshots_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hz_fop_directory_snapshots
+    ADD CONSTRAINT hz_fop_directory_snapshots_pkey PRIMARY KEY (tenant_id, company_id);
+
+
+--
 -- Name: hz_fop_exception_dirty hz_fop_exception_dirty_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -11311,6 +11468,30 @@ ALTER TABLE ONLY public.hz_fop_exception_dirty
 
 ALTER TABLE ONLY public.hz_fop_exception_versions
     ADD CONSTRAINT hz_fop_exception_versions_pkey PRIMARY KEY (batch_id);
+
+
+--
+-- Name: hz_fop_manual_sync_requests hz_fop_manual_sync_requests_batch_id_actor_id_request_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hz_fop_manual_sync_requests
+    ADD CONSTRAINT hz_fop_manual_sync_requests_batch_id_actor_id_request_key_key UNIQUE (batch_id, actor_id, request_key);
+
+
+--
+-- Name: hz_fop_manual_sync_requests hz_fop_manual_sync_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hz_fop_manual_sync_requests
+    ADD CONSTRAINT hz_fop_manual_sync_requests_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: hz_fop_manual_sync_subscriptions hz_fop_manual_sync_subscriptions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hz_fop_manual_sync_subscriptions
+    ADD CONSTRAINT hz_fop_manual_sync_subscriptions_pkey PRIMARY KEY (batch_id, actor_id, request_key);
 
 
 --
@@ -12324,6 +12505,34 @@ CREATE INDEX hz_collected_allocation_parent_idx ON public.hz_fop_collected_entit
 --
 
 CREATE INDEX hz_fop_collected_entities_owner ON public.hz_fop_collected_entities USING btree (batch_id, entity_type, owner_employee_id);
+
+
+--
+-- Name: hz_fop_manual_sync_pending; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX hz_fop_manual_sync_pending ON public.hz_fop_manual_sync_requests USING btree (batch_id) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: hz_fop_manual_sync_recent; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX hz_fop_manual_sync_recent ON public.hz_fop_manual_sync_requests USING btree (batch_id, created_at DESC);
+
+
+--
+-- Name: hz_fop_manual_sync_running; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX hz_fop_manual_sync_running ON public.hz_fop_manual_sync_requests USING btree (batch_id) WHERE (state = 'running'::text);
+
+
+--
+-- Name: hz_fop_manual_sync_subscription_recent; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX hz_fop_manual_sync_subscription_recent ON public.hz_fop_manual_sync_subscriptions USING btree (batch_id, actor_id, created_at DESC);
 
 
 --
@@ -16879,6 +17088,30 @@ ALTER TABLE ONLY public.hz_fop_collected_orders
 
 ALTER TABLE ONLY public.hz_fop_collected_stock_consumptions
     ADD CONSTRAINT hz_fop_collected_stock_consumptions_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES public.hz_fop_collected_batches(id) ON DELETE CASCADE;
+
+
+--
+-- Name: hz_fop_manual_sync_requests hz_fop_manual_sync_requests_actor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hz_fop_manual_sync_requests
+    ADD CONSTRAINT hz_fop_manual_sync_requests_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES public.users(id);
+
+
+--
+-- Name: hz_fop_manual_sync_subscriptions hz_fop_manual_sync_subscriptions_actor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hz_fop_manual_sync_subscriptions
+    ADD CONSTRAINT hz_fop_manual_sync_subscriptions_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES public.users(id);
+
+
+--
+-- Name: hz_fop_manual_sync_subscriptions hz_fop_manual_sync_subscriptions_job_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hz_fop_manual_sync_subscriptions
+    ADD CONSTRAINT hz_fop_manual_sync_subscriptions_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.hz_fop_manual_sync_requests(id) ON DELETE CASCADE;
 
 
 --

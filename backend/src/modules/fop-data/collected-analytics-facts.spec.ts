@@ -32,6 +32,14 @@ describe('collected analytics projection', () => {
     expect(result.facts.scope.basis).toBe('verified_capture_request')
   })
 
+  it('uses only stock payment time for revenue periods, never creation or audit dates', () => {
+    const raw = { ...identity, createtime: '2026-10-01 10:00:00', auditdate: '2026-10-02 10:00:00', hzkj_bizdate: '2026-10-01', hzkj_receipt_date: '2026-11-01 00:05:00' }
+    const result = normalizeCollectedAnalyticsFact('stock', raw, context)
+    expect(result.paid_at).toBe('2026-10-31T16:05:00.000Z')
+    expect(result.facts.dates.paidAt.sourcePath).toBe('hzkj_receipt_date')
+    expect(normalizeCollectedAnalyticsFact('stock', { ...raw, hzkj_receipt_date: '' }, context).paid_at).toBeNull()
+  })
+
   it('preserves date-only precision as a UTC+8 interval and rejects invalid calendar dates', () => {
     const result = normalizeCollectedAnalyticsFact('stock', {
       ...identity, org_id: '100000', hzkj_bizdate: '2026-11-01', hzkj_receipt_date: '2026-02-30 10:00:00',

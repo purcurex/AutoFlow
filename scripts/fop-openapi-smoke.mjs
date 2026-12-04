@@ -44,6 +44,7 @@ export function assertFopQueriesEnabled(config) {
 
 export async function getToken(config, fetcher = fetch, onIssued) {
   assertFopQueriesEnabled(config)
+  if(config.FOP_KINGDEE_SHARED_PROXY==='true' && (config.FOP_OPENAPI_USERNAME!=='limingsong'||config.FOP_KINGDEE_USERNAME!=='limingsong'))throw Error('shared_proxy_identity_mismatch')
   fetcher = budgetedFetch(config, fetcher)
   const base = baseUrl(config)
   required(config, 'FOP_OPENAPI_IDENTITY')

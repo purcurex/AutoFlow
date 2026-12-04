@@ -70,7 +70,7 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
 </script>
 <template>
   <section>
-    <WorkbenchTaskHeading :title="text('待入库清单','Pending inbound')" :description="text(query.view==='parcel'?'按国内快递单跟进入库，展示履约采购、备货商品及备货耗用关联订单。':'已发货或部分发货且未全部入库的履约订单，按订单实物SKU需求量跟进入库进度，达到或超过需求即完成。','Shipped or partially shipped fulfillment orders awaiting full receipt.')" :data-availability="result?.dataAvailability" :replica="result?.replica" :sync-disabled="loading" @replica-synced="load(true)"></WorkbenchTaskHeading>
+    <WorkbenchTaskHeading :title="text('待入库清单','Pending inbound')" :description="text(query.view==='parcel'?'按国内快递单跟进入库，展示履约采购、备货商品及备货耗用关联订单。':'已发货或部分发货且未全部入库的履约订单，按订单实物SKU需求量跟进入库进度，达到或超过需求即完成。','Shipped or partially shipped fulfillment orders awaiting full receipt.')" :data-availability="result?.dataAvailability" :replica="result?.replica" :sync-disabled="loading || !!sourceSelection" @replica-synced="load(true)"></WorkbenchTaskHeading>
     <div class="receipt-panel" :aria-busy="loading">
       <form class="workbench-filter-toolbar" @submit.prevent="submitSearch">
           <div class="workbench-inline-actions"><div class="receipt-view-switch" role="group" aria-label="待入库查看方式"><button type="button" :aria-pressed="query.view!=='parcel'" @click="navigate({view:'fulfillment',page:1})">按履约单查看</button><button type="button" :aria-pressed="query.view==='parcel'" @click="navigate({view:'parcel',page:1})">按国内快递单查看</button></div><WorkbenchRefreshControl :busy="loading" :disabled="loading" :refreshed-at="result?.refreshedAt" @refresh="load(true)" /></div>

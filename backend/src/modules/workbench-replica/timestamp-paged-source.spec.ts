@@ -183,3 +183,19 @@ it('allows time alternatives only when each possible result is scoped to the com
  f.body.data.filter="[org in (100000) AND modifytime >= '2026-11-01' OR createtime >= '2026-11-01']"
  await expect(f.source.page(scope,q)).rejects.toThrow('timestamp_response_scope_invalid')
 })
+
+it('unions creation and modification directories before fetching details, including null modified time',async()=>{
+ const s={...scope,entityCode:'hzkj_orders'},p={...profile,entityCode:'hzkj_orders',includeCreated:true}
+ const envelope=(data:object)=>({report:{success:true},rows:[],raw:JSON.stringify({status:true,errorCode:'0',data})})
+ const transport=jest.fn(async(args:Record<string,unknown>)=>{
+  if(args.operation==='fulfillment-ids')return envelope({tenantId:s.tenantId,organizationId:s.companyId,orgNumber:p.orgNumber,formId:s.entityCode,total:'1',ids:['11']})
+  if(args.operation==='bill-ids')return envelope({orgNumber:p.orgNumber,billType:'platformOrder',total:'2',ids:['11','22']})
+  return envelope({pageNo:1,pageSize:100,totalCount:2,lastPage:true,rows:[
+   {id:'11',modifytime:'2026-11-16 08:02:00',hzkj_orders_billentry:[]},
+   {id:'22',createtime:'2026-11-16 08:03:00',modifytime:null,hzkj_orders_billentry:[]}]})
+ })
+ const result=await new TimestampPagedSource(p,()=>false,transport).page(s,q)
+ expect(result.rows.map(x=>x.id)).toEqual(['11','22'])
+ expect(transport.mock.calls[1][0]).toMatchObject({operation:'bill-ids',billType:'platformOrder',startCreatetime:'2026-11-16 08:00:00',endCreatetime:'2026-11-16 08:10:00'})
+ expect(transport.mock.calls[2][0]).toMatchObject({ids:['11','22']})
+})

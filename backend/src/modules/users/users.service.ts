@@ -142,6 +142,17 @@ export class UsersService {
     const accountIds = [...new Set(employees.flatMap(employee => employee.accountId ? [employee.accountId] : []))]
     const accounts = accountIds.length ? await this.usersRepository.find({ where: { id: In(accountIds) },
       select: { id: true, accountDisabled: true, fopTenantId: true, fopUserId: true, fopBindingDetails: true } }) : []
+    if (accounts.some(account => account.fopBindingDetails?.verificationKind === 'directory')) {
+      const tenant = company?.tenantId ?? user.fopTenantId, organization = company?.organizationId ?? user.fopBindingDetails?.organizationId
+      const [snapshot] = await this.usersRepository.manager.query('SELECT payload FROM hz_fop_directory_snapshots WHERE tenant_id=$1 AND company_id=$2', [tenant, organization])
+      // Managers and administrators also lose unavailable source members from
+      // realtime filters; validating only the acting employee is insufficient.
+      for (const account of accounts) {
+        const binding = account.fopBindingDetails
+        if (binding?.verificationKind === 'directory' && !snapshot?.payload.employees.some((row: any) => row.id === binding.employeeRecordId
+          && row.masterId === binding.employeeMasterId && row.employeeNumber === binding.employeeNumber && row.state === 'active')) account.fopBindingDetails = null
+      }
+    }
     return buildLocalWorkbenchOrganization(user, ownerUserId, nodes, employees, accounts, company)
   }
 

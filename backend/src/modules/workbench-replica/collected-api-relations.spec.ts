@@ -14,3 +14,10 @@ it('does not serve complete but invalidated API snapshots',async()=>{
  const raw=fixture(),now=new Date().toISOString();const db={query:jest.fn().mockResolvedValueOnce([{raw,captured_at:now}]).mockResolvedValueOnce([{requested_version:'2',published_version:'1',checked_at:now}])}
  expect(await readApiRelations(db,'b',{source_id:'1',number:'TO1',kind:'fulfillment'})).toBeNull()
 })
+it('accepts unified production root identity but rejects inconsistent legacy or entity identity',()=>{
+ const {orderId,orderNo,...f}=fixture()
+ const current={...f,billId:orderId,billNo:orderNo,billType:'platformOrder',entity:'hzkj_orders'}
+ expect(normalizeApiRelations(current,root,at).relations).toHaveLength(2)
+ expect(()=>normalizeApiRelations({...current,orderId:'99'},root,at)).toThrow()
+ expect(()=>normalizeApiRelations({...current,entity:'hzkj_stock_order_new'},root,at)).toThrow()
+})

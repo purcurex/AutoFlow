@@ -19,6 +19,7 @@ integration('dashboard receipt date diagnostics in PostgreSQL TEMP tables', () =
     client = new Client({ host: env.DB_HOST, port: +env.DB_PORT, user: env.DB_USERNAME, password: env.DB_PASSWORD, database: env.DB_DATABASE })
     await client.connect(); await client.query('BEGIN'); await client.query("SET LOCAL statement_timeout='15s'")
     await client.query(`CREATE TEMP TABLE hz_fop_collected_analytics_facts(batch_id text,company_id text,entity_type text,source_id text,document_number text,paid_at timestamptz,owner_employee_id text,raw jsonb,facts jsonb,quantity numeric,raw_status text,currency_code text)`)
+    await client.query(`CREATE TEMP TABLE hz_fop_collected_customer_registrations(batch_id text,company_id text,source_entity text,source_id text,source_owner_user_id text)`)
     // All have a C-end payment date, including the unpaid and undated records.
     const rows = [
       ['dated', '1', 'WH1', 'USD', 'alice', '2026-11-05'],
@@ -43,6 +44,20 @@ integration('dashboard receipt date diagnostics in PostgreSQL TEMP tables', () =
     expect(await run({ warehouseCode: 'WH1' })).toMatchObject({ orderCount: 1, missingPaidAtCount: 2, missingPaidAtBreakdown: { unpaid: 1, paid: 1, unknown: 0 } })
     expect(await run({ warehouseCode: 'WH2', currency: 'USD' })).toMatchObject({ orderCount: 0, missingPaidAtCount: 2, missingPaidAtBreakdown: { unpaid: 0, paid: 0, unknown: 2 } })
     expect(await run({ employeeIds: [] })).toMatchObject({ orderCount: 0, missingPaidAtCount: 0, missingPaidAtBreakdown: { unpaid: 0, paid: 0, unknown: 0 } })
+  })
+  it('omits free samples and samples without a receipt from missing-date diagnostics, retains paid sample income',async()=>{
+    await client.query('SAVEPOINT samples')
+    try {
+      const sample={hzkj_billtype:{number:'hzkj_orders_BT_Sample'},hzkj_total_amount:'0.00'}
+      await client.query(`UPDATE hz_fop_collected_analytics_facts SET raw=raw||$1::jsonb WHERE source_id='paid-missing'`,[JSON.stringify(sample)])
+      expect(await run()).toMatchObject({missingPaidAtCount:4})
+      await client.query(`UPDATE hz_fop_collected_analytics_facts SET raw=raw||'{"hzkj_total_amount":"12.34"}'::jsonb WHERE source_id='paid-missing'`)
+      expect(await run()).toMatchObject({missingPaidAtCount:4})
+      await client.query(`INSERT INTO hz_fop_collected_analytics_facts(batch_id,company_id,entity_type,source_id,document_number,raw) VALUES('b','100000','receipt','sr','SR','{"hzkj_src_type":"B","hzkj_src_bill":"paid-missing"}')`)
+      expect(await run()).toMatchObject({missingPaidAtCount:5})
+      await client.query(`UPDATE hz_fop_collected_analytics_facts SET paid_at='2026-11-05' WHERE source_id='paid-missing'`)
+      expect(await run({chartId:'department_receipts'})).toMatchObject({amountsByCurrency:[{amount:'12.34'}]})
+    } finally {await client.query('ROLLBACK TO SAVEPOINT samples')}
   })
   it('does not assign undated records to the selected payment period', async () => {
     expect(await run({ start: '2026-10-01', end: '2026-11-01' })).toMatchObject({ orderCount: 0, missingPaidAtCount: 5, missingPaidAtBreakdown: { unpaid: 2, paid: 1, unknown: 2 } })
