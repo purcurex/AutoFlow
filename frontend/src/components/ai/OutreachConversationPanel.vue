@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText } from '@/i18n/ui-text'
 import { computed, onMounted, ref, watch } from 'vue'
 import {
   AlertTriangle,
@@ -329,7 +330,7 @@ function getErrorMessage(error: unknown) {
             <textarea v-model="englishMessage" class="input mt-2 min-h-40 resize-y leading-6" :disabled="currentDraft.status !== 'draft'" />
           </section>
           <section class="rounded-md border bg-sky-50/60 p-3 dark:bg-sky-950/20" style="border-color: var(--color-border)">
-            <h3 class="text-sm font-bold">简体中文</h3>
+            <h3 class="text-sm font-bold">{{ uiText("简体中文") }}</h3>
             <input v-if="channel === 'email'" v-model="chineseSubject" class="input mt-2" :placeholder="t('leads.subject')" :disabled="currentDraft.status !== 'draft'" />
             <textarea v-model="chineseMessage" class="input mt-2 min-h-40 resize-y leading-6" :disabled="currentDraft.status !== 'draft'" />
           </section>

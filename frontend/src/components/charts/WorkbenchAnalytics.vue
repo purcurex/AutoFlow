@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText } from '@/i18n/ui-text'
 import { onMounted, ref } from 'vue'
 import { getFopDashboardCharts, localDate } from '@/api/fop-dashboard'
 import LocalDashboardAnalytics from './LocalDashboardAnalytics.vue'
@@ -13,15 +14,15 @@ onMounted(async()=>{
 </script>
 <template>
  <div class="workbench-analytics">
-  <p v-if="error" role="alert">分析数据加载失败，请刷新重试。</p>
+  <p v-if="error" role="alert">{{ uiText("分析数据加载失败，请刷新重试。") }}</p>
   <template v-else-if="ready">
    <template v-if="page==='overview'">
-    <LocalDashboardAnalytics workbench chart-id="registrations" title="客户注册分析" :available-window="window" />
-    <LocalDashboardAnalytics workbench chart-id="customer_orders" title="客户订单分析" />
+    <LocalDashboardAnalytics workbench chart-id="registrations" :title='uiText("客户注册分析")' :available-window="window" />
+    <LocalDashboardAnalytics workbench chart-id="customer_orders" :title='uiText("客户订单分析")' />
    </template>
    <template v-else-if="['performance','receipts'].includes(page)">
-    <LocalDashboardAnalytics workbench chart-id="salesperson_receipts" title="业务员业绩分析" />
-    <section class="profit"><h2>毛利分析</h2><p>结算毛利 <strong>—</strong>&emsp;预估毛利 <strong>—</strong></p></section>
+    <LocalDashboardAnalytics workbench chart-id="salesperson_receipts" :title='uiText("业务员业绩分析")' />
+    <section class="profit"><h2>{{ uiText("毛利分析") }}</h2><p>{{ uiText("结算毛利") }} <strong>—</strong> {{ uiText("预估毛利") }} <strong>—</strong></p></section>
    </template>
   </template>
  </div>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { createRequestId } from '@/utils/request-id'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import OrganizationModal from '@/components/admin/OrganizationModal.vue'
@@ -10,7 +11,7 @@ const { locale } = useI18n()
 const text = (cn: string, en: string) => String(locale.value).startsWith('zh') ? cn : en
 const busy = ref(true), attempted = ref(false), error = ref(''), preview = ref<ApprovalPreview>(), result = ref<ApprovalResult>()
 const session = captureSession(); let active = true
-const requestId = crypto.randomUUID()
+const requestId = createRequestId()
 const current = () => active && isCurrentSession(session)
 const eligible = computed(() => preview.value?.items.filter(row => row.eligible) ?? [])
 const documentCount = computed(() => eligible.value.reduce((sum, row) => sum + row.documents.filter(d => d.eligible).length, 0))

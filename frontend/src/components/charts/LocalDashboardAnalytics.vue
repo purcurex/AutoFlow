@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText } from '@/i18n/ui-text'
 import { localQueryRetryDelay } from '@/api/fop-access'
 import { analyticsDateRange, initialAnalyticsRange, type AnalyticsDateShortcut } from '@/utils/analytics-date-default'
 import { comparisonAxis } from '@/utils/chart-axis'
@@ -73,7 +74,7 @@ const departmentChoices=computed(()=>{
  if(current&&!current.isAdmin&&current.businessRole==='salesperson')return filters.value.departments.filter(d=>d.id===current.businessDepartment?.id)
  return filters.value.departments
 })
-const initialDepartmentLabel=computed(()=>department.value&&access.value?.businessRole==='salesperson'?access.value.businessDepartment?.name??'本部门':'正在加载筛选条件')
+const initialDepartmentLabel=computed(()=>department.value&&access.value?.businessRole==='salesperson'?access.value.businessDepartment?.name??uiText('本部门'):uiText('正在加载筛选条件'))
 const summaryOnly=ref(false)
 const result=ref<LocalAnalyticsResult>(),busy=ref(false),error=ref(''),dimension=ref(props.chartId==='registrations'?'day':['salesperson_receipts','order_volume'].includes(props.chartId)?'person':props.chartId==='department_receipts'?'department':props.chartId==='customer_orders'?'customer':'month')
 let generation=0
@@ -84,25 +85,26 @@ const salespersonGrouping=computed(()=>dimension.value==='person'&&!summaryOnly.
 const displayedTotals=computed(()=>salespersonGrouping.value?result.value?.departmentSummary??result.value:result.value)
 const displayedComparison=computed(()=>result.value?.comparison?{...result.value.comparison,...salespersonGrouping.value&&result.value.comparison.departmentMetrics?{metrics:result.value.comparison.departmentMetrics}:{}}:undefined)
 const groupedSalespeople=computed(()=>!result.value?.comparison?.available&&salespersonGrouping.value&&salespersonRows(result.value?.rows??[]).some(row=>row.dimension==='department'))
-const salespersonChart=computed(()=>groupedSalespeople.value?salespersonGroupedChart(result.value?.rows??[],monetary.value?'amount':registration.value?'registrations':metric.value==='quantity'?'quantity':'orders'):undefined)
+const salespersonChart=computed(()=>groupedSalespeople.value?salespersonGroupedChart(displayRows.value,monetary.value?'amount':registration.value?'registrations':metric.value==='quantity'?'quantity':'orders'):undefined)
 const paymentDateWarning=computed(()=>{
  const missing=displayedTotals.value?.missingPaidAtBreakdown
- return [missing?.paid?`已收款缺日期 ${missing.paid.toLocaleString('zh-CN')} 笔`:null,missing?.unknown?`收款信息待核查 ${missing.unknown.toLocaleString('zh-CN')} 笔`:null].filter(Boolean).join('；')
+ return [missing?.paid?`${uiText("已收款缺日期 ")}${missing.paid.toLocaleString('zh-CN')}${uiText(" 笔")}`:null,missing?.unknown?`${uiText("收款信息待核查 ")}${missing.unknown.toLocaleString('zh-CN')}${uiText(" 笔")}`:null].filter(Boolean).join('；')
 })
 const incomeTotals=computed(()=>(displayedTotals.value?.amountsByCurrency??[]).filter(total=>!monetary.value||total.currency==='USD'))
 const usd=(value:unknown)=>typeof value==='number'&&Number.isFinite(value)?formatChartCurrency(value):'—'
 const dimensions=computed(()=>{
- const monthly=[{id:'month',name:'月度趋势'}]
- const departmentOptions=[{id:'department',name:'业务部门'}]
- if(summaryOnly.value)return [...departmentOptions,...(registration.value?[{id:'day',name:'注册日期'}]:[]),...(props.chartId==='order_volume'?[{id:'warehouse',name:'仓库'},{id:'country',name:'国家'}]:[]),...monthly]
+ const monthly=[{id:'month',name:uiText('月度趋势')}]
+ const departmentOptions=[{id:'department',name:uiText('业务部门')}]
+ if(summaryOnly.value)return [...departmentOptions,...(registration.value?[{id:'day',name:uiText('注册日期')}]:[]),...(props.chartId==='order_volume'?[{id:'warehouse',name:uiText('仓库')},{id:'country',name:uiText('国家')}]:[]),...monthly]
  if(departmentRevenue.value)return [...departmentOptions,...monthly]
- const people=[{id:'person',name:'业务员'}]
+ const people=[{id:'person',name:uiText('业务员')}]
  if(props.chartId==='salesperson_receipts')return [...people,...monthly]
- if(props.chartId==='customer_orders')return [{id:'customer',name:'客户'},...people,...monthly]
- if(registration.value)return [{id:'day',name:'注册日期'},...people,...monthly]
- return [...people,{id:'customer',name:'客户'},{id:'warehouse',name:'仓库'},{id:'country',name:'国家'},...monthly]
+ if(props.chartId==='customer_orders')return [{id:'customer',name:uiText('客户')},...people,...monthly]
+ if(registration.value)return [{id:'day',name:uiText('注册日期')},...people,...monthly]
+ return [...people,{id:'customer',name:uiText('客户')},{id:'warehouse',name:uiText('仓库')},{id:'country',name:uiText('国家')},...monthly]
 })
-const dimensionRows=computed(()=>(result.value?.rows??[]).filter(r=>r.dimension===dimension.value&&(!summaryOnly.value||!['person','customer','person_department'].includes(r.dimension))&&(!monetary.value||r.currency==='USD')))
+const displayRows=computed(()=>(result.value?.rows??[]).map(row=>({...row,label:['department','person_department','warehouse','country'].includes(row.dimension)?uiText(row.label):row.label,departmentName:row.departmentName?uiText(row.departmentName):row.departmentName,customerDepartmentName:row.customerDepartmentName?uiText(row.customerDepartmentName):row.customerDepartmentName})))
+const dimensionRows=computed(()=>displayRows.value.filter(r=>r.dimension===dimension.value&&(!summaryOnly.value||!['person','customer','person_department'].includes(r.dimension))&&(!monetary.value||r.currency==='USD')))
 const rows=computed(()=>{
  const values=dimensionRows.value
  return groupedSalespeople.value||['day','month'].includes(dimension.value)?values:values.slice().sort((a,b)=>dimension.value==='department'?compareBusinessDepartments(a.label,b.label):monetary.value?Number(b.amount??0)-Number(a.amount??0):b.orderCount-a.orderCount).slice(0,20)
@@ -110,7 +112,7 @@ const rows=computed(()=>{
 const categoriesTruncated=computed(()=>!groupedSalespeople.value&&!result.value?.comparison?.available&&rows.value.length<dimensionRows.value.length)
 const comparisonPeople=computed(()=>!!result.value?.comparison?.available&&salespersonGrouping.value)
 const hasData=computed(()=>!!result.value?.comparison?.available||(groupedSalespeople.value?salespersonRows(result.value?.rows??[]):rows.value).some(r=>monetary.value?r.amount!==null:!registration.value&&metric.value==='quantity'?r.quantity!==null:true))
-const comparisonOption=computed(()=>result.value?comparisonChart(result.value,dimension.value,metric.value,monetary.value):undefined)
+const comparisonOption=computed(()=>result.value?comparisonChart({...result.value,rows:displayRows.value},dimension.value,metric.value,monetary.value):undefined)
 const registrationReference=ref<LocalAnalyticsResult>()
 const baseOption=computed(()=>{
  const compared=comparisonOption.value
@@ -118,7 +120,7 @@ const baseOption=computed(()=>{
  if(salespersonChart.value)return salespersonChart.value.option
  const ids=[...new Set(rows.value.map(r=>r.id))]
  const labels=ids.map(id=>rows.value.find(r=>r.id===id)!.label)
- const currencies=monetary.value?[...new Set(rows.value.map(r=>r.currency!))]:[registration.value?'注册客户':'订单']
+ const currencies=monetary.value?[...new Set(rows.value.map(r=>r.currency!))]:[registration.value?uiText('注册客户'):uiText('订单')]
  const usdOnly=monetary.value&&currencies.length===1&&currencies[0]==='USD'
  const moneyTooltip=monetary.value?{formatter:(raw:unknown)=>{
   const points=(Array.isArray(raw)?raw:[raw]) as {axisValueLabel?:string;name?:string;dataIndex?:number;seriesIndex:number;value:number|null}[]
@@ -126,22 +128,22 @@ const baseOption=computed(()=>{
   return [`${heading?.englishName||first?.axisValueLabel||first?.name||heading?.label||''}：${formatKnownCurrency(heading?.amount==null?first?.value??null:Number(heading.amount),heading?.currency??currencies[first?.seriesIndex??0])}`,...points.map(point=>{
    const code=currencies[point.seriesIndex]
    const row=rows.value.find(r=>r.id===ids[point.dataIndex??-1]&&r.currency===code)
-   const count=props.chartId==='customer_orders'||props.chartId==='salesperson_receipts'&&['person','department'].includes(dimension.value)?`\n订单量：${row?.orderCount?.toLocaleString('zh-CN')??'—'} 笔`:''
-   return `订单金额${currencies.length>1?`（${code}）`:''}：${formatKnownCurrency(row?.fulfillmentAmount===undefined?point.value:row.fulfillmentAmount===null?null:Number(row.fulfillmentAmount),code)}\n备货金额：${formatKnownCurrency(row?.fullStockAmount==null?null:Number(row.fullStockAmount),code)}${count}`
+   const count=props.chartId==='customer_orders'||props.chartId==='salesperson_receipts'&&['person','department'].includes(dimension.value)?`${uiText("\n订单量：")}${row?.orderCount?.toLocaleString('zh-CN')??'—'}${uiText(" 笔")}`:''
+   return `${uiText("订单金额")}${currencies.length>1?`（${code}）`:''}：${formatKnownCurrency(row?.fulfillmentAmount===undefined?point.value:row.fulfillmentAmount===null?null:Number(row.fulfillmentAmount),code)}${uiText("\n备货金额：")}${formatKnownCurrency(row?.fullStockAmount==null?null:Number(row.fullStockAmount),code)}${count}`
   })].filter(Boolean).join('\n')
  }}:{}
  const customerTooltip=['customer_orders','order_volume'].includes(props.chartId)&&dimension.value==='customer'?{formatter:(raw:unknown)=>{
   const point=(Array.isArray(raw)?raw[0]:raw) as {dataIndex?:number}|undefined
   const row=point?.dataIndex===undefined?undefined:rows.value.find(r=>r.id===ids[point.dataIndex!])
   if(!row)return ''
-  const lines=[...(monetary.value?[`${row.label}：${formatKnownCurrency(row.amount==null?null:Number(row.amount),row.currency)}`]:[]),...(props.chartId==='order_volume'?[`客户：${row.label}`,`业务部门：${row.customerDepartmentName?.trim()||'—'}`]:[]),`业务员：${row.customerOwnerName?.trim()||'未绑定业务员'}`,...(monetary.value?[`订单金额：${formatKnownCurrency((row.fulfillmentAmount===undefined?row.amount:row.fulfillmentAmount)==null?null:Number(row.fulfillmentAmount??row.amount),row.currency)}`,`备货金额：${formatKnownCurrency(row.fullStockAmount==null?null:Number(row.fullStockAmount),row.currency)}`]:[]),`订单数：${row.orderCount.toLocaleString('zh-CN')}`]
-  if(!monetary.value&&metric.value==='quantity')lines.push(`商品件数：${row.quantity===null?'—':Number(row.quantity).toLocaleString('zh-CN')}`)
+  const lines=[...(monetary.value?[`${row.label}：${formatKnownCurrency(row.amount==null?null:Number(row.amount),row.currency)}`]:[]),...(props.chartId==='order_volume'?[`${uiText("客户：")}${row.label}`,`${uiText("业务部门：")}${row.customerDepartmentName?.trim()||'—'}`]:[]),`${uiText("业务员：")}${row.customerOwnerName?.trim()||uiText('未绑定业务员')}`,...(monetary.value?[`${uiText("订单金额：")}${formatKnownCurrency((row.fulfillmentAmount===undefined?row.amount:row.fulfillmentAmount)==null?null:Number(row.fulfillmentAmount??row.amount),row.currency)}`,`${uiText("备货金额：")}${formatKnownCurrency(row.fullStockAmount==null?null:Number(row.fullStockAmount),row.currency)}`]:[]),`${uiText("订单数：")}${row.orderCount.toLocaleString('zh-CN')}`]
+  if(!monetary.value&&metric.value==='quantity')lines.push(`${uiText("商品件数：")}${row.quantity===null?'—':Number(row.quantity).toLocaleString('zh-CN')}`)
   return lines.join('\n')
  }}:{}
  return {tooltip:{trigger:'axis' as const,renderMode:'richText' as const,...(usdOnly?{valueFormatter:usd}:{}),...moneyTooltip,...customerTooltip},legend:{show:monetary.value&&!departmentRevenue.value},grid:{left:usdOnly?16:65,right:25,bottom:70,top:40,containLabel:usdOnly},
  xAxis:{type:'category' as const,data:labels,axisLabel:{rotate:labels.length>8?25:0,width:100,overflow:'truncate' as const}},
  yAxis:{type:'value' as const,minInterval:monetary.value?undefined:1,...(usdOnly?{axisLabel:{formatter:usd}}:{})},
- series:currencies.map(code=>({name:monetary.value?(currencies.length===1?'收款业绩':`收款业绩（${code}）`):code,type:['day','month'].includes(dimension.value)?'line' as const:'bar' as const,smooth:true,barMaxWidth:32,...(monetary.value&&code==='USD'?{tooltip:{valueFormatter:usd}}:{}),
+ series:currencies.map(code=>({name:monetary.value?(currencies.length===1?uiText('收款业绩'):`${uiText("收款业绩（")}${code}）`):code,type:['day','month'].includes(dimension.value)?'line' as const:'bar' as const,smooth:true,barMaxWidth:32,...(monetary.value&&code==='USD'?{tooltip:{valueFormatter:usd}}:{}),
  data:ids.map(id=>{const r=rows.value.find(r=>r.id===id&&(!monetary.value||r.currency===code));const value=r?(monetary.value?r.amount:registration.value?r.registrationCount??r.orderCount:metric.value==='quantity'?r.quantity:r.orderCount):null;return value===null?null:Number(value)})}))}
 })
 const option=computed(()=>{
@@ -156,7 +158,7 @@ const selectedTrend=ref<{target:TrendTarget;query:LocalAnalyticsQuery}>()
 const selectedContribution=ref<{target:ContributionTarget;query:LocalAnalyticsQuery}>()
 const customerPersonView=computed(()=>props.chartId==='customer_orders'&&dimension.value==='person')
 const trendMetric=computed<TrendMetric>(()=>monetary.value?'amount':registration.value?'registrations':metric.value==='quantity'?'quantity':'orders')
-const trendMetricLabel=computed(()=>monetary.value?'收款业绩':registration.value?'注册客户数':metric.value==='quantity'?'商品件数':'订单数')
+const trendMetricLabel=computed(()=>monetary.value?uiText('收款业绩'):registration.value?uiText('注册客户数'):metric.value==='quantity'?uiText('商品件数'):uiText('订单数'))
 const trendTargets=computed<(TrendTarget|null)[]>(()=>{
  if(!['department','person','customer','country','warehouse'].includes(dimension.value))return []
  if(comparisonOption.value)return comparisonOption.value.trendTargets
@@ -167,7 +169,7 @@ const availableTrendTargets=computed(()=>trendTargets.value.filter((t):t is Tren
 const contributionTargets=computed(()=>availableTrendTargets.value.filter((t):t is ContributionTarget=>(t.dimension==='department'||t.dimension==='person')&&!!result.value?.customerContributionTargets?.some(a=>a.dimension===t.dimension&&a.id===t.id)))
 watch(contributionTargets,targets=>{const active=selectedContribution.value?.target;if(active&&!targets.some(t=>t.dimension===active.dimension&&t.id===active.id))selectedContribution.value=undefined})
 const detailTargets=computed(()=>customerPersonView.value?contributionTargets.value:availableTrendTargets.value)
-const trendScope=computed(()=>[filters.value.departments.find(d=>d.id===department.value)?.name??initialDepartmentLabel.value,...(!registration.value?[warehouse.value?warehouseName(warehouse.value):'全部仓库',entity.value==='stock'?'备货订单':'履约订单']:[])].join(' · '))
+const trendScope=computed(()=>[uiText(filters.value.departments.find(d=>d.id===department.value)?.name??initialDepartmentLabel.value),...(!registration.value?[warehouse.value?warehouseName(warehouse.value):uiText('全部仓库'),entity.value==='stock'?uiText('备货订单'):uiText('履约订单')]:[])].join(' · '))
 function openTrend(target:TrendTarget|undefined,event?:ChartClick){
  if(!target||busy.value||!appliedQuery)return
  const period=comparisonOption.value&&result.value?.comparison?(event?.seriesIndex!==undefined&&event.seriesIndex%2===0?result.value.comparison.previous:result.value.comparison.current):undefined
@@ -214,8 +216,8 @@ async function load(force=false,automatic=false){
  const [value,referenceValues]=await Promise.all([dataRequest,Promise.all(references)])
  if(request!==generation)return
  if(registration.value)registrationReference.value=mergeRegistrationReferences(referenceValues)
- chartRefresh.updated(value);applyResult(value,submitted);if(analyticsIsStale(value))error.value='本地数据更新中，稍后自动重试。'}
- catch(e){if(request===generation){const delay=localQueryRetryDelay(e);if(delay)chartRefresh.failed(delay);if(isWorkbenchScopeError(e)){result.value=undefined;registrationReference.value=undefined;filters.value={departments:[],warehouses:[],currencies:[]};department.value='';appliedQuery=undefined;appliedRange.value=undefined;}const failure=e as {code?:string;response?:{data?:{code?:string}}};const code=failure?.code??failure?.response?.data?.code;error.value=code==='comparison_window_not_captured'?'数据尚未覆盖所选对比周期，请选择较早周期。':registration.value&&code==='local_analytics_capture_unavailable'?'客户注册数据尚未完成本地采集，请稍后重试。':registration.value&&code==='registration_window_not_captured'?'所选创建日期尚未完整采集，请调整日期或补采。':'分析数据加载失败，请重试。'}}finally{if(request===generation)busy.value=false}
+ chartRefresh.updated(value);applyResult(value,submitted);if(analyticsIsStale(value))error.value=uiText('本地数据更新中，稍后自动重试。')}
+ catch(e){if(request===generation){const delay=localQueryRetryDelay(e);if(delay)chartRefresh.failed(delay);if(isWorkbenchScopeError(e)){result.value=undefined;registrationReference.value=undefined;filters.value={departments:[],warehouses:[],currencies:[]};department.value='';appliedQuery=undefined;appliedRange.value=undefined;}const failure=e as {code?:string;response?:{data?:{code?:string}}};const code=failure?.code??failure?.response?.data?.code;error.value=code==='comparison_window_not_captured'?uiText('数据尚未覆盖所选对比周期，请选择较早周期。'):registration.value&&code==='local_analytics_capture_unavailable'?uiText('客户注册数据尚未完成本地采集，请稍后重试。'):registration.value&&code==='registration_window_not_captured'?uiText('所选创建日期尚未完整采集，请调整日期或补采。'):uiText('分析数据加载失败，请重试。')}}finally{if(request===generation)busy.value=false}
 }
 const stop=onSessionReset(()=>{
  generation++;selectedTrend.value=undefined;selectedContribution.value=undefined;department.value='';warehouse.value=''
@@ -233,28 +235,28 @@ watch(department,value=>{if(result.value?.personalDepartmentId&&value!==result.v
 <template>
 <section class="local-analytics" :data-local-chart="chartId">
  <header><h2>{{ title }}</h2><ChartUpdateStatus :busy="busy" :as-of="result?.asOf" /></header>
- <p v-if="registration&&availableWindow" class="available-range">可查询至 {{ availableEnd }} · UTC+8</p>
+ <p v-if="registration&&availableWindow" class="available-range">{{ uiText("可查询至") }} {{ availableEnd }} · UTC+8</p>
  <form @submit.prevent="load(true)">
-  <div class="receipt-month-shortcuts" role="group" :aria-label="registration?'注册日期快捷选择':'收款日期快捷选择'">
-   <button type="button" :aria-pressed="receiptRangeSelected()" :disabled="quickReceiptRange().from>quickReceiptRange().to" @click="chooseReceiptRange()">本月</button>
-   <button type="button" :aria-pressed="receiptRangeSelected('previous')" :disabled="quickReceiptRange('previous').from>quickReceiptRange('previous').to" @click="chooseReceiptRange('previous')">上月</button>
-   <button type="button" :aria-pressed="receiptRangeSelected('last6months')" :disabled="quickReceiptRange('last6months').from>quickReceiptRange('last6months').to" @click="chooseReceiptRange('last6months')">近半年</button>
+  <div class="receipt-month-shortcuts" role="group" :aria-label="registration?uiText('注册日期快捷选择'):uiText('收款日期快捷选择')">
+   <button type="button" :aria-pressed="receiptRangeSelected()" :disabled="quickReceiptRange().from>quickReceiptRange().to" @click="chooseReceiptRange()">{{ uiText("本月") }}</button>
+   <button type="button" :aria-pressed="receiptRangeSelected('previous')" :disabled="quickReceiptRange('previous').from>quickReceiptRange('previous').to" @click="chooseReceiptRange('previous')">{{ uiText("上月") }}</button>
+   <button type="button" :aria-pressed="receiptRangeSelected('last6months')" :disabled="quickReceiptRange('last6months').from>quickReceiptRange('last6months').to" @click="chooseReceiptRange('last6months')">{{ uiText("近半年") }}</button>
   </div>
-  <label>{{ registration?'客户创建时间':'收款日期' }}<input v-model="displayFrom" type="date" required :min="comparisonRange?.from ?? availableStart" :max="displayTo"></label><span>—</span><input v-model="displayTo" :aria-label="registration?'客户创建结束日期':'收款结束日期'" type="date" required :min="displayFrom" :max="availableEnd">
-  <label>业务部门<select v-model="department" @change="filterQuery.schedule()" aria-label="业务部门" :disabled="busy||!departmentChoices.length"><option v-if="!departmentChoices.length" :value="department">{{ initialDepartmentLabel }}</option><option v-for="d in departmentChoices" :key="d.id" :value="d.id">{{ d.name }}</option></select></label>
-  <label v-if="!monetary&&!registration">订单类型<select v-model="entity" @change="filterQuery.schedule()" aria-label="订单类型"><option value="fulfillment">履约订单</option><option value="stock">备货订单</option></select></label>
-  <label v-if="!registration">仓库<select v-model="warehouse" @change="filterQuery.schedule()" aria-label="仓库"><option value="">全部</option><option v-for="w in warehouseChoices" :key="w.id" :value="w.id">{{ warehouseName(w.name || w.id) }}</option></select></label>
-  <label>对比<select v-model="comparison" aria-label="对比方式" :disabled="busy" @change="chooseComparison"><option value="">不对比</option><option value="week">周环比</option><option value="month">月环比</option></select></label>
-  <label v-if="comparison">选择{{ comparison==='week'?'周':'月份' }}<input v-model="comparisonAnchor" type="date" aria-label="对比周期日期" :min="availableStart" :max="availableEnd" @change="chooseComparison"></label>
-  <button :disabled="busy">查询</button>
- </form><p v-if="error && result" class="ov-note" role="alert">查询未完成，当前显示上次查询结果。</p>
- <div class="analysis-controls"><label>展示维度<select v-model="dimension" aria-label="展示维度"><option v-for="d in dimensions" :key="d.id" :value="d.id">{{ d.name }}</option></select></label><label v-if="!monetary&&!registration">指标<select v-model="metric"><option value="orders">订单数</option><option value="quantity">商品件数</option></select></label><span v-if="displayedTotals">{{ (registration?displayedTotals.registrationCount??displayedTotals.orderCount:displayedTotals.orderCount).toLocaleString() }} {{ registration?'位注册客户':'笔' }} · {{ registration?'按档案创建时间统计':monetary?'按收款业绩统计':'按收款日期统计' }}</span><button v-if="detailTargets.length" type="button" class="trend-open" :disabled="busy" @click="openTrend(detailTargets[0])">{{customerPersonView?'客户贡献':'趋势明细'}}</button></div>
- <div v-if="monetary&&incomeTotals.length" class="income-total"><span>收款合计</span><strong v-for="total in incomeTotals" :key="total.currency">{{ total.currency==='USD'?usd(Number(total.amount)):`${total.currency} ${Number(total.amount).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})}` }}</strong></div>
+  <label>{{ registration?uiText('客户创建时间'):uiText('收款日期') }}<input v-model="displayFrom" type="date" required :min="comparisonRange?.from ?? availableStart" :max="displayTo"></label><span>—</span><input v-model="displayTo" :aria-label="registration?uiText('客户创建结束日期'):uiText('收款结束日期')" type="date" required :min="displayFrom" :max="availableEnd">
+  <label>{{ uiText("业务部门") }}<select v-model="department" @change="filterQuery.schedule()" :aria-label='uiText("业务部门")' :disabled="busy||!departmentChoices.length"><option v-if="!departmentChoices.length" :value="department">{{ initialDepartmentLabel }}</option><option v-for="d in departmentChoices" :key="d.id" :value="d.id">{{ uiText(d.name) }}</option></select></label>
+  <label v-if="!monetary&&!registration">{{ uiText("订单类型") }}<select v-model="entity" @change="filterQuery.schedule()" :aria-label='uiText("订单类型")'><option value="fulfillment">{{ uiText("履约订单") }}</option><option value="stock">{{ uiText("备货订单") }}</option></select></label>
+  <label v-if="!registration">{{ uiText("仓库") }}<select v-model="warehouse" @change="filterQuery.schedule()" :aria-label='uiText("仓库")'><option value="">{{ uiText("全部") }}</option><option v-for="w in warehouseChoices" :key="w.id" :value="w.id">{{ warehouseName(w.name || w.id) }}</option></select></label>
+  <label>{{ uiText("对比") }}<select v-model="comparison" :aria-label='uiText("对比方式")' :disabled="busy" @change="chooseComparison"><option value="">{{ uiText("不对比") }}</option><option value="week">{{ uiText("周环比") }}</option><option value="month">{{ uiText("月环比") }}</option></select></label>
+  <label v-if="comparison">{{ uiText("选择") }}{{ comparison==='week'?uiText('周'):uiText('月份') }}<input v-model="comparisonAnchor" type="date" :aria-label='uiText("对比周期日期")' :min="availableStart" :max="availableEnd" @change="chooseComparison"></label>
+  <button :disabled="busy">{{ uiText("查询") }}</button>
+ </form><p v-if="error && result" class="ov-note" role="alert">{{ uiText("查询未完成，当前显示上次查询结果。") }}</p>
+ <div class="analysis-controls"><label>{{ uiText("展示维度") }}<select v-model="dimension" :aria-label='uiText("展示维度")'><option v-for="d in dimensions" :key="d.id" :value="d.id">{{ uiText(d.name) }}</option></select></label><label v-if="!monetary&&!registration">{{ uiText("指标") }}<select v-model="metric"><option value="orders">{{ uiText("订单数") }}</option><option value="quantity">{{ uiText("商品件数") }}</option></select></label><span v-if="displayedTotals">{{ (registration?displayedTotals.registrationCount??displayedTotals.orderCount:displayedTotals.orderCount).toLocaleString() }} {{ registration?uiText('位注册客户'):uiText('笔') }} · {{ registration?uiText('按档案创建时间统计'):monetary?uiText('按收款业绩统计'):uiText('按收款日期统计') }}</span><button v-if="detailTargets.length" type="button" class="trend-open" :disabled="busy" @click="openTrend(detailTargets[0])">{{customerPersonView?uiText('客户贡献'):uiText('趋势明细')}}</button></div>
+ <div v-if="monetary&&incomeTotals.length" class="income-total"><span>{{ uiText("收款合计") }}</span><strong v-for="total in incomeTotals" :key="total.currency">{{ total.currency==='USD'?usd(Number(total.amount)):`${total.currency} ${Number(total.amount).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})}` }}</strong></div>
  <ComparisonSummary v-if="displayedComparison" :comparison="displayedComparison" :metric="monetary?'amount':registration?'count':metric==='quantity'?'quantity':'count'"/>
  <p v-if="error" role="alert">{{ error }}</p>
- <div v-if="groupedSalespeople&&hasData" class="revenue-legend"><span><i class="department-swatch"/>部门汇总</span><span><i class="person-swatch"/>业务员</span></div>
- <div class="chart" :class="{'grouped-revenue':groupedSalespeople||comparisonPeople}" :aria-busy="busy"><EChart v-if="hasData" :option="option" :style="comparisonPeople?{minWidth:`${Math.max(600, (option.xAxis as {data:unknown[]}).data.length*85)}px`}:salespersonChart?{minWidth:`${salespersonChart.minWidth}px`}:undefined" :label="title" :can-export="false" @select="selectChart"/><p v-else class="empty">{{ busy?'正在查询…':monetary&&result?.missingCurrencyCount?'订单结算币种待补齐，暂不汇总业绩金额':error?'暂不可用':'所选范围暂无可展示数据' }}</p></div>
- <p v-if="displayedTotals" class="note">{{ registration&&displayedTotals.missingCreatedAtCount?`${displayedTotals.missingCreatedAtCount.toLocaleString()} 位客户缺少创建时间，未计入。`:'' }}<span v-if="!registration&&displayedTotals.missingPaidAtCount" class="payment-date-note" title="按收款日期统计；缺日期记录不限定所选付款期间。"><template v-if="displayedTotals.missingPaidAtBreakdown"><span v-if="displayedTotals.missingPaidAtBreakdown.unpaid">未收款 {{ displayedTotals.missingPaidAtBreakdown.unpaid.toLocaleString('zh-CN') }} 笔未计入。 </span><span v-if="paymentDateWarning" class="payment-date-warning">{{ paymentDateWarning }}，未计入。 </span></template><template v-else>{{ displayedTotals.missingPaidAtCount.toLocaleString() }} 笔无收款日期，未计入。 </template></span>{{ monetary&&displayedTotals.missingCurrencyCount?`${displayedTotals.missingCurrencyCount.toLocaleString()} 笔缺少币种，未计入金额。`:'' }}{{ categoriesTruncated?'仅显示前 20 项。':'' }}</p>
+ <div v-if="groupedSalespeople&&hasData" class="revenue-legend"><span><i class="department-swatch"/>{{ uiText("部门汇总") }}</span><span><i class="person-swatch"/>{{ uiText("业务员") }}</span></div>
+ <div class="chart" :class="{'grouped-revenue':groupedSalespeople||comparisonPeople}" :aria-busy="busy"><EChart v-if="hasData" :option="option" :style="comparisonPeople?{minWidth:`${Math.max(600, (option.xAxis as {data:unknown[]}).data.length*85)}px`}:salespersonChart?{minWidth:`${salespersonChart.minWidth}px`}:undefined" :label="title" :can-export="false" @select="selectChart"/><p v-else class="empty">{{ busy?uiText('正在查询…'):monetary&&result?.missingCurrencyCount?uiText('订单结算币种待补齐，暂不汇总业绩金额'):error?uiText('暂不可用'):uiText('所选范围暂无可展示数据') }}</p></div>
+ <p v-if="displayedTotals" class="note">{{ registration&&displayedTotals.missingCreatedAtCount?`${displayedTotals.missingCreatedAtCount.toLocaleString()}${uiText(" 位客户缺少创建时间，未计入。")}`:'' }}<span v-if="!registration&&displayedTotals.missingPaidAtCount" class="payment-date-note" :title='uiText("按收款日期统计；缺日期记录不限定所选付款期间。")'><template v-if="displayedTotals.missingPaidAtBreakdown"><span v-if="displayedTotals.missingPaidAtBreakdown.unpaid">{{ uiText("未收款") }} {{ displayedTotals.missingPaidAtBreakdown.unpaid.toLocaleString('zh-CN') }} {{ uiText("笔未计入。") }} </span><span v-if="paymentDateWarning" class="payment-date-warning">{{ paymentDateWarning }}{{ uiText("，未计入。") }} </span></template><template v-else>{{ displayedTotals.missingPaidAtCount.toLocaleString() }} {{ uiText("笔无收款日期，未计入。") }} </template></span>{{ monetary&&displayedTotals.missingCurrencyCount?`${displayedTotals.missingCurrencyCount.toLocaleString()}${uiText(" 笔缺少币种，未计入金额。")}`:'' }}{{ categoriesTruncated?uiText('仅显示前 20 项。'):'' }}</p>
 <CustomerContributionDialog v-if="selectedContribution" :target="selectedContribution.target" :targets="contributionTargets" :query="selectedContribution.query" :scope="trendScope" @close="selectedContribution=undefined" @select="selectedContribution.target=$event"/>
 <AnalyticsTrendDialog v-if="selectedTrend" :title="title" :target="selectedTrend.target" :targets="availableTrendTargets" :query="selectedTrend.query" :metric="trendMetric" :metric-label="trendMetricLabel" :scope="trendScope" @close="selectedTrend=undefined" @select="selectedTrend.target=$event"/>
 </section>

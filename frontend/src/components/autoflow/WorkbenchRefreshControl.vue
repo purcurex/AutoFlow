@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isMobileQueryMode } from '@/mobile/query-mode'
 import { computed, inject } from 'vue'
 import { workbenchRefreshActions } from '@/composables/useWorkbenchRefresh'
 import { workbenchRefreshTarget } from '@/composables/workbenchRefreshTarget'
@@ -8,7 +9,7 @@ import { RefreshCw } from 'lucide-vue-next'
 defineProps<{ busy?: boolean; disabled?: boolean; offline?: boolean; refreshedAt?: string | null }>()
 const emit=defineEmits<{ refresh: [] }>()
 const actions=inject(workbenchRefreshActions,undefined)
-function refresh(){emit('refresh');void actions?.request()}
+function refresh(){emit('refresh');if(!isMobileQueryMode())void actions?.request()}
 const { locale } = useI18n()
 const target = inject(workbenchRefreshTarget, undefined)
 const refreshTarget = computed(() => target?.value ?? null)

@@ -280,7 +280,7 @@ export class CollectedWorkbenchService {
   if(actual.signature!==expected.signature)throw new ConflictException({code:'local_data_changed',message})
  }
  private async context(userId:string,role?:WorkbenchRole,query:Row={},managerAnalytics=false,syncAccess=false){
-  const user=await this.users.findById(userId)
+  const user=await this.users.findById(userId,this.snapshots.reader?.manager)
   if(!user||user.accountDisabled)throw new UnauthorizedException()
   const business=businessScope(user)
   if(business.role==='none')throw new ForbiddenException()
@@ -327,7 +327,7 @@ export class CollectedWorkbenchService {
   if(!this.enabled||this.config.get<string>('WORKBENCH_READ_MODE')!=='local')return {cacheable:false}
   const c=await this.context(userId)
   const authorizationVersion=createHash('sha256').update(JSON.stringify([c.user.id,c.user.sessionVersion,c.user.role,c.user.dataDisplayScope,effectiveWorkbenchRoles(c.user),businessScope(c.user),c.org.version,c.org.employeeIds,c.user.chartPermissions,c.batch.id,c.batch.tenant_id,c.batch.company_id,c.batch.workspace_owner_id])).digest('hex')
-  const version=createHash('sha256').update(JSON.stringify(['chart-grants-v12-published-local-read',authorizationVersion,localReadVersion(c.batch)])).digest('hex')
+  const version=createHash('sha256').update(JSON.stringify(['chart-grants-v12-published-local-read','paid-zero-date-warning-v1',authorizationVersion,localReadVersion(c.batch)])).digest('hex')
   return {cacheable:true,version,authorizationVersion}
  }
  async freightAnalytics(userId:string,query:LocalFreightQueryDto):Promise<Row>{
@@ -474,7 +474,11 @@ export class CollectedWorkbenchService {
   if(revenue&&(stockCapture?.companyId!==c.batch.company_id||stockCapture?.coverage!=='full_company_scan'||!Number.isFinite(Date.parse(stockCapture?.capturedAt))))throw new ServiceUnavailableException({code:'local_stock_analytics_capture_unavailable',message:'Local stock analytics capture is unavailable'})
   if(capture?.companyId!==c.batch.company_id||capture.coverage!==(registrations?'company_creation_window':'full_company_scan')||!Number.isFinite(Date.parse(capture.capturedAt)))throw new ServiceUnavailableException({code:'local_analytics_capture_unavailable',message:registrations?'客户档案尚未完成本地采集，注册统计暂时留空。':'Local analytics capture is unavailable'})
   if(registrations&&(!verifiedCustomerRegistrationScope(capture.scopeProof,{companyId:c.batch.company_id,tenantId:c.batch.tenant_id})||capture.connectionProof?.basis!=='authenticated_connection_context'||capture.connectionProof.tenantId!==c.batch.tenant_id||capture.connectionProof.companyId!==c.batch.company_id||!capture.connectionProof.userId))throw new ServiceUnavailableException({code:'local_analytics_capture_unavailable',message:'客户档案采集范围尚未核验，注册统计暂时留空。'})
-  const periods=query.comparison?comparisonWindows(query.comparison,query.to,revenue&&stockCapture.capturedAt<capture.capturedAt?stockCapture.capturedAt:capture.capturedAt):undefined
+  // Completed order projection advances analytics beyond the initial full capture.
+  // Pending/incomplete publication must keep the prior baseline timestamp.
+  const entityAsOf=entity==='fulfillment'?publishedTimestampTime(c.batch.metadata?.timestampSync,capture.capturedAt,['hzkj_orders']):capture.capturedAt
+  const analyticsAsOf=revenue&&Date.parse(stockCapture.capturedAt)<Date.parse(entityAsOf)?stockCapture.capturedAt:entityAsOf
+  const periods=query.comparison?comparisonWindows(query.comparison,query.to,analyticsAsOf):undefined
   if(periods)window=periods.current
   if(registrations&&(!Number.isFinite(Date.parse(capture.start))||!Number.isFinite(Date.parse(capture.end))||Date.parse(capture.start)>Date.parse(window.start)||Date.parse(capture.end)<Date.parse(window.end)))throw new ServiceUnavailableException({code:'registration_window_not_captured',message:'Local registration capture does not cover the requested creation-time window'})
   const directory=manager?.directory??c.org
@@ -508,7 +512,7 @@ export class CollectedWorkbenchService {
   return {...current,...(query.chartId==='customer_orders'?{customerContributionTargets}:{}),...(periods?{comparison:{...periods,available:previousCovered&&!!previous,previousData:previous??null,
    metrics:previousCovered&&previous?comparisonMetrics(current,previous,query.chartId):[],
    ...mixed&&result.previousDepartmentSummary?{departmentMetrics:comparisonMetrics(result.departmentSummary,result.previousDepartmentSummary,query.chartId)}:{}}}:{}),
-   departments,defaultDepartmentId,selectedDepartmentId,...manager?{personalDepartmentId:manager.personalDepartmentId}:{},window,chartId:query.chartId,summaryOnly:scope.summaryOnly||!!trend&&trend.dimension==='department'&&!!manager&&trend.id!==manager.personalDepartmentId,source:'local',asOf:revenue&&stockCapture.capturedAt<capture.capturedAt?stockCapture.capturedAt:capture.capturedAt,
+   departments,defaultDepartmentId,selectedDepartmentId,...manager?{personalDepartmentId:manager.personalDepartmentId}:{},window,chartId:query.chartId,summaryOnly:scope.summaryOnly||!!trend&&trend.dimension==='department'&&!!manager&&trend.id!==manager.personalDepartmentId,source:'local',asOf:analyticsAsOf,
    amountBasis:registrations?null:revenue?'paid_fulfillment_plus_full_stock':'order_amount',timeBasis:registrations?'customer_created_at':'customer_paid_at',canExport:false,canViewDetails:false}
 
  }
@@ -758,9 +762,9 @@ export class CollectedWorkbenchService {
    const facts:Row[]=items.length?await reader.query(`SELECT source_id,${persistedExceptionDisplaySql()} AS display,raw FROM hz_fop_collected_orders WHERE batch_id=$1 AND source_id=ANY($2::text[]) AND ($3::text[] IS NULL OR owner_employee_id=ANY($3::text[]))`,[c.batch.id,items.map((r:Row)=>r.orderId).filter(Boolean),c.filter.employeeIds]):[]
    const orderLabels=new Map(facts.map(r=>[r.source_id,{...orderDocumentType(r.raw),exception:withOrderBusinessStatus(r.display,r.raw,c.batch.company_id,{persistedExceptions:true}).exception}]))
    this.assertReadContext(await this.context(userId,'procurement',query),c,'Local permission or batch changed; reload')
-   return{...meta,group:{...group,rows:undefined},items:items.map((r:Row)=>({...r,...(orderLabels.get(r.orderId)??{orderTypeCode:null,orderTypeName:null,exception:null})})),total:group.rows.length}
+   return{...meta,group:(await this.productDisplay(c.batch.id,[{...group,rows:undefined}],'previewLines',reader))[0],items:items.map((r:Row)=>({...r,...(orderLabels.get(r.orderId)??{orderTypeCode:null,orderTypeName:null,exception:null})})),total:group.rows.length}
   }
-  return{...meta,items:query.projection==='count'?[]:all.slice((page-1)*pageSize,page*pageSize).map(g=>({...g,rows:undefined})),total:all.length,totals:{groupCount:all.length,purchaseCount:all.filter(g=>g.kind==='purchase').length,orderCount:new Set(all.flatMap(g=>g.rows.map((r:Row)=>r.orderId))).size,uncreatedCount:all.filter(g=>g.kind==='uncreated').length,pendingQuantity:null}}
+  return{...meta,items:query.projection==='count'?[]:await this.productDisplay(c.batch.id,all.slice((page-1)*pageSize,page*pageSize).map(g=>({...g,rows:undefined})),'previewLines',reader),total:all.length,totals:{groupCount:all.length,purchaseCount:all.filter(g=>g.kind==='purchase').length,orderCount:new Set(all.flatMap(g=>g.rows.map((r:Row)=>r.orderId))).size,uncreatedCount:all.filter(g=>g.kind==='uncreated').length,pendingQuantity:null}}
  }
  private async exportPurchaseGroups(userId:string,query:Row,version:number):Promise<Buffer>{
   const c=await this.context(userId,'procurement',query);if((c.user.sessionVersion??0)!==version)throw new UnauthorizedException('Session expired')

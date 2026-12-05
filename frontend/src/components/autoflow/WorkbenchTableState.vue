@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import { uiText } from '@/i18n/ui-text'
 import { useI18n } from 'vue-i18n'
 defineProps<{ columns: number; loading?: boolean; error?: string; message?: string }>()
 const { locale } = useI18n()
 </script>
 <template>
   <tr class="workbench-state-row"><td :colspan="columns"><div class="workbench-table-state" :role="error ? 'alert' : 'status'">
-    <span>{{ error || (loading ? String(locale).startsWith('zh') ? '正在查询…' : 'Loading…' : message) }}</span><slot />
+    <span>{{ error || (loading ? String(locale).startsWith('zh') ? uiText('正在查询…') : 'Loading…' : message) }}</span><slot />
   </div></td></tr>
 </template>
 <style scoped>

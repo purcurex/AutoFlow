@@ -155,8 +155,8 @@ it('accepts proven collected outbound completion without fabricating unrelated a
   expect(matchesFopQueue({ ...row, sourceOutboundStatus: '0' }, 'shipping')).toBe(false)
 })
 
-it.each(['refunded','voided','expired','unpaid'])('excludes source payment %s from unpaid',sourcePaymentStatus=>{
- expect(matchesFopQueue({...mockFopOrders[0]!,cancelled:false,paymentStatus:'unpaid',sourcePaymentStatus},'unpaid')).toBe(false)
+it.each(['refunded','voided','expired','unpaid'])('keeps unpaid orders regardless of source payment %s',sourcePaymentStatus=>{
+ expect(matchesFopQueue({...mockFopOrders[0]!,cancelled:false,paymentStatus:'unpaid',sourcePaymentStatus},'unpaid')).toBe(true)
 })
 it.each(['paid','pending','partially_refunded',null])('keeps source payment %s in unpaid',sourcePaymentStatus=>{
  expect(matchesFopQueue({...mockFopOrders[0]!,cancelled:false,paymentStatus:'unpaid',sourcePaymentStatus},'unpaid')).toBe(true)

@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { uiLocale } from '@/i18n/ui-text'
 import { computed } from 'vue'
 import { channelNameParts } from '@/utils/logistics-channel-text'
 
-const props = defineProps<{ name?: string | null }>()
-const parts = computed(() => channelNameParts(props.name?.trim() || '—'))
+const props = defineProps<{ name?: string | null; code?: string | null; actual?: boolean }>()
+const parts = computed(() => channelNameParts((uiLocale() === 'zh-CN' || !props.actual ? props.name : props.code)?.trim() || '—'))
 </script>
 
 <template>

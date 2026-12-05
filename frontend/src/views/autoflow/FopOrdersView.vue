@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import { isMobileQueryMode } from '@/mobile/query-mode'
+const mobileReadOnly=isMobileQueryMode()
+import { isMobilePath } from '@/mobile/navigation'
+import { salespersonName } from '@/utils/business-display'
+import { uiText } from '@/i18n/ui-text'
 import { useLocalQueryDisplay } from '@/composables/useLocalQueryDisplay'
 import LocalQueryNotice from '@/components/autoflow/LocalQueryNotice.vue'
 import OrderTypeLabel from '@/components/autoflow/OrderTypeLabel.vue'
@@ -162,7 +167,7 @@ const filterStatusHeading = computed(() => taskStatusHeading(queue.value ?? '')[
 const statusHeading = computed(() => queue.value === 'procurement' ? text('采购状态', 'Purchase status') : queue.value === 'shipping' ? text('出库状态', 'Outbound status') : completed.value ? queue.value === 'dispatch' ? text('履约状态', 'Fulfillment status') : queue.value === 'allocation_review' ? text('审核状态', 'Approval status') : text('完成状态', 'Completion status') : taskStatusHeading(queue.value ?? '')[zh.value ? 0 : 1])
 const pendingOutbound = computed(() => queue.value === 'shipping' && !completed.value)
 const hasStatus = computed(() => completed.value ? queue.value !== 'review' : statusOptions.value.length > 0)
-function exceptionReason(order: FopOrder): string { return order.exception?.reason || '' }
+function exceptionReason(order: FopOrder): string { return uiText(order.exception?.reason || '') }
 function statusLabel(order: FopOrder) {
   if (queue.value === 'exceptions' && order.dataQuality?.readOnly && !order.exception?.type) return text('待核查', 'Needs review')
   return taskStatusLabel(getTaskStatus(order, queue.value ?? ''), queue.value ?? '')[zh.value ? 0 : 1] }
@@ -186,7 +191,7 @@ const departmentId = computed(() => typeof route.query.departmentId === 'string'
 const departments = computed(() => data.value?.departments ?? [])
 const ownerId = computed(() => typeof route.query.ownerId === 'string' ? route.query.ownerId : '')
 const warehouseCode = computed(() => route.query.warehouseCode === 'HZ' || route.query.warehouseCode === 'SZ' ? route.query.warehouseCode : '')
-const selectedOwnerName = computed(() => data.value?.salespeople?.find(person => person.id === ownerId.value)?.name ?? text('指定业务员', 'Selected salesperson'))
+const selectedOwnerName = computed(() => salespersonName(data.value?.salespeople?.find(person => person.id === ownerId.value)?.name) )
 const recipientOrderId = ref<string>()
 const recipientOrder = computed(() => data.value?.items.find(order => order.id === recipientOrderId.value && order.shippingRecipient))
 watch(recipientOrder, order => { if (!order) recipientOrderId.value = undefined })
@@ -510,7 +515,7 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
         <div class="list-toolbar workbench-filter-toolbar">
           <div class="workbench-inline-actions"><slot name="heading-actions" /><WorkbenchRefreshControl :busy="busy" :disabled="busy || !queue || !online" :refreshed-at="data?.refreshedAt" :offline="!online" @refresh="load(false, false, true)" /></div>
           <div class="query-controls workbench-filter-main">
-            <form class="search-form workbench-filter-search" @submit.prevent="submitSearch"><label class="search-field workbench-search-field"><Search :size="16" /><input v-model="search" type="search" @input="clearSearchIfEmpty" :aria-label="text('搜索履约订单', 'Search fulfillment orders')" :placeholder="searchPlaceholder" :title="searchHint" /></label><button class="workbench-button workbench-primary" :disabled="busy || !queue">{{ text('查询', 'Search') }}</button></form>
+            <form class="search-form workbench-filter-search" @submit.prevent="submitSearch"><label class="search-field workbench-search-field"><Search :size="16" /><input v-model="search" type="search" @input="clearSearchIfEmpty" :aria-label="text('搜索履约订单', 'Search fulfillment orders')" :placeholder="mobileReadOnly ? text('订单 / 客户 / SKU','Order / customer / SKU') : searchPlaceholder" :title="searchHint" /></label><button class="workbench-button workbench-primary" :disabled="busy || !queue">{{ text('查询', 'Search') }}</button></form>
 
           <label v-if="['review', 'dispatch'].includes(queue ?? '') && completed" class="department-filter"><span>{{ queue === 'dispatch' ? text('出库状态', 'Outbound status') : text('履约进度', 'Fulfillment progress') }}</span><select class="workbench-filter-select" :value="fulfillmentStage || ''" :disabled="busy" :aria-label="queue === 'dispatch' ? text('出库状态', 'Outbound status') : text('履约进度', 'Fulfillment progress')" @change="navigate({ fulfillmentStage: ($event.target as HTMLSelectElement).value || undefined, page: 1 })"><option value="">{{ text('全部', 'All') }}</option><option v-for="[value, cn, en] in progressFilterOptions" :key="value" :value="value">{{ text(cn, en) }}</option></select></label>
           <label v-if="approvalQueue" class="department-filter"><span>{{ text('单据状态', 'Document status') }}</span><select class="workbench-filter-select" :value="billStatus || ''" :disabled="busy" :aria-label="text('单据状态', 'Document status')" @change="navigate({ billStatus: ($event.target as HTMLSelectElement).value || undefined, page: 1 })"><option value="">{{ text('全部', 'All') }}</option><option value="A">{{ text('暂存', 'Draft') }}</option><option value="B">{{ text('已提交', 'Submitted') }}</option></select></label>
@@ -523,7 +528,7 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
               </select>
             </label>
           <label v-if="showProcurementSourceFilter" class="department-filter"><span>{{ text('采购来源', 'Procurement source') }}</span><select class="workbench-filter-select" :value="procurementSource || ''" :disabled="busy" :aria-label="text('采购来源', 'Procurement source')" @change="navigate({ procurementSource: ($event.target as HTMLSelectElement).value || undefined, page: 1 })"><option value="">{{ text('全部来源', 'All sources') }}</option><option value="full_payment">{{ text('全款备货', 'Fully paid stock') }}</option><option value="deposit">{{ text('押金备货', 'Deposit stock') }}</option><option value="direct">{{ text('直接采购', 'Direct purchase') }}</option></select></label>
-          <label class="department-filter"><span>{{ text('业务部门', 'Business department') }}</span><select class="workbench-filter-select" :value="departmentId" :disabled="busy || !queue" :aria-label="text('业务部门', 'Business department')" @change="navigate({ departmentId: ($event.target as HTMLSelectElement).value || undefined, ownerId: undefined, page: 1 })"><option :value="defaultDepartmentValue(departments, departmentId)">{{ defaultDepartmentLabel }}</option><option v-if="departmentId && !departments.some(item => item.id === departmentId)" :value="departmentId" disabled>{{ text('所选业务部门', 'Selected business department') }}</option><option v-for="department in departmentOptions(departments)" :key="department.id" :value="department.id">{{ department.name }}</option></select></label>
+          <label class="department-filter"><span>{{ text('业务部门', 'Business department') }}</span><select class="workbench-filter-select" :value="departmentId" :disabled="busy || !queue" :aria-label="text('业务部门', 'Business department')" @change="navigate({ departmentId: ($event.target as HTMLSelectElement).value || undefined, ownerId: undefined, page: 1 })"><option :value="defaultDepartmentValue(departments, departmentId)">{{ defaultDepartmentLabel }}</option><option v-if="departmentId && !departments.some(item => item.id === departmentId)" :value="departmentId" disabled>{{ text('所选业务部门', 'Selected business department') }}</option><option v-for="department in departmentOptions(departments)" :key="department.id" :value="department.id">{{ uiText(department.name) }}</option></select></label>
           <label class="department-filter warehouse-filter"><span>{{ text('发货仓库', 'Shipping warehouse') }}</span><select class="workbench-filter-select" :value="warehouseCode" :disabled="busy || !queue" :aria-label="text('发货仓库', 'Shipping warehouse')" @change="navigate({ warehouseCode: ($event.target as HTMLSelectElement).value || undefined, page: 1 })"><option value="">{{ text('全部', 'All') }}</option><option value="HZ">{{ 'HangZhou' }}</option><option value="SZ">{{ 'ShenZhen' }}</option></select></label>
           <label v-if="queue === 'review'" class="department-filter"><span>{{ text('发货国家', 'Shipping country') }}</span>
               <select class="workbench-filter-select" :value="shippingCountryCode" :disabled="busy" :aria-label="text('发货国家', 'Shipping country')" @change="navigate({ shippingCountryCode: ($event.target as HTMLSelectElement).value || undefined, page: 1 })">
@@ -547,10 +552,10 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
           </div>
         </div>
         <WorkbenchListActions :selected-count="selectedOrders.length" @clear="selectedOrders = []">
-          <button v-if="approvalQueue" type="button" class="workbench-button workbench-primary" data-testid="open-approval" :disabled="busy || !online || !hasApprovableSelection || !data || !!approvalOrderIds" :title="queue === 'allocation_review' ? text('审核发运单制作已完成的配货单', 'Approve allocations with completed dispatch preparation') : undefined" @click="openApproval">{{ text('审核', 'Approve') }}</button>
+          <button v-if="approvalQueue && !isMobilePath(route.path)" type="button" class="workbench-button workbench-primary" data-testid="open-approval" :disabled="busy || !online || !hasApprovableSelection || !data || !!approvalOrderIds" :title="queue === 'allocation_review' ? text('审核发运单制作已完成的配货单', 'Approve allocations with completed dispatch preparation') : undefined" @click="openApproval">{{ text('审核', 'Approve') }}</button>
           <button v-if="!completed && (queue === 'allocation' || queue === 'shipping')" type="button" class="workbench-button" data-testid="open-inventory" :disabled="busy || !online || !data" @click="inventoryOrderIds = [...selectedOrders]"><PackageSearch :size="15" />{{ text('查询即时库存', 'Current inventory') }}</button>
           <ProductExpansionButton :expanded="allProductsExpanded" :disabled="busy || !hasExpandableProducts" @toggle="toggleAllProducts" />
-          <template #pagination><WorkbenchPagination :page="page" :page-size="pageSize" :pages="pageCount" :disabled="busy || !data" @page="navigate({ page: $event })" @page-size="navigate({ pageSize: $event, page: 1 })" /></template>
+          <template #pagination><WorkbenchPagination :total="data?.total" :page="page" :page-size="pageSize" :pages="pageCount" :disabled="busy || !data" @page="navigate({ page: $event })" @page-size="navigate({ pageSize: $event, page: 1 })" /></template>
         </WorkbenchListActions>
         <p v-if="exportFeedback" class="export-feedback workbench-feedback" :class="{ 'export-error': exportFailed }" :role="exportFailed ? 'alert' : 'status'">{{ exportFeedback }}</p>
         <div v-if="procurementStage && taskStatus" class="exact-filter legacy-status-filter"><span>{{ text('原采购筛选', 'Legacy purchase filter') }}：{{ procurementStageLabels[procurementStage][zh ? 0 : 1] }}</span><button :disabled="busy" :aria-label="text('清除原采购状态筛选', 'Clear legacy purchase status filter')" @click="navigate({ procurementStage: undefined, page: 1 })">{{ text('清除', 'Clear') }}</button></div>
@@ -559,7 +564,7 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
         <p v-if="error && !queue" class="state-message error-message" role="alert">{{ error }}</p>
         <template v-if="queue">
           <div class="compact-list-controls">
-            <label><input type="checkbox" class="order-checkbox" :checked="pageSelected" :indeterminate="!!selectedOrders.length && !pageSelected" :disabled="busy || !data?.items?.length" :aria-label="text('选择本页全部订单', 'Select current page')" @change="togglePage(($event.target as HTMLInputElement).checked)" />{{ text('订单编号', 'Order number') }}</label>
+            <label><input v-if="!mobileReadOnly" type="checkbox" class="order-checkbox" :checked="pageSelected" :indeterminate="!!selectedOrders.length && !pageSelected" :disabled="busy || !data?.items?.length" :aria-label="text('选择本页全部订单', 'Select current page')" @change="togglePage(($event.target as HTMLInputElement).checked)" />{{ text('订单编号', 'Order number') }}</label>
             <button v-if="queue !== 'unpaid'" class="compact-payment-sort" :disabled="busy" :aria-label="`${text('按收款日期排序', 'Sort payment date')}：${sortHint}`" @click="sortPayment()">{{ text('收款日期', 'Payment date') }}<component :is="sortBy !== 'paidAt' ? ArrowUpDown : paidAtOrder === 'asc' ? ArrowUp : ArrowDown" :size="13" /></button>
             <button v-if="timeSortField" class="compact-consumer-sort" :disabled="busy" :aria-label="`${createdTimeLabel}：${consumerSortHint}`" @click="sortStatus(timeSortField)">{{ createdTimeLabel }}<component :is="sortDirection(timeSortField) === 'asc' ? ArrowUp : sortDirection(timeSortField) === 'desc' ? ArrowDown : ArrowUpDown" :size="13" /></button>
             <button v-if="extraConsumerTime" class="compact-consumer-payment-sort" :disabled="busy" @click="sortStatus('consumerPaidAt')">{{ text('客户付款时间', 'Customer payment time') }}<component :is="sortDirection('consumerPaidAt') === 'desc' ? ArrowDown : ArrowUp" :size="13" /></button>
@@ -569,7 +574,7 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
             <table v-task-table-layout class="workbench-task-table">
 
               <thead><tr>
-                <th class="order-cell"><input type="checkbox" class="order-checkbox" :checked="pageSelected" :indeterminate="!!selectedOrders.length && !pageSelected" :disabled="busy || !data?.items?.length" :aria-label="text('全选当前页订单', 'Select all orders on this page')" @change="togglePage(($event.target as HTMLInputElement).checked)" />{{ text('订单编号', 'Order number') }}</th>
+                <th class="order-cell"><input v-if="!mobileReadOnly" type="checkbox" class="order-checkbox" :checked="pageSelected" :indeterminate="!!selectedOrders.length && !pageSelected" :disabled="busy || !data?.items?.length" :aria-label="text('全选当前页订单', 'Select all orders on this page')" @change="togglePage(($event.target as HTMLInputElement).checked)" />{{ text('订单编号', 'Order number') }}</th>
                 <th class="product-cell">{{ text('商品图片 / 商品信息', 'Product image / details') }}</th>
                 <th class="shopify-cell">{{ text('Shopify 单号', 'Shopify order') }}</th><th class="amount-cell">{{ text('订单金额', 'Order amount') }}</th>
                 <th :title="text('订单收货国家', 'Delivery destination country')">Customer</th>
@@ -590,7 +595,7 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
               </tr></thead>
               <tbody :inert="busy || !!error"><tr v-for="order in data?.items" :key="order.id" class="order-record" :style="{ '--detail-rows': Math.ceil((columnCount - 2 + (showDispatchNumbers ? 1 : 0) + (queue === 'allocation_review' || queue === 'dispatch' || queue === 'shipping' ? 1 : 0)) / 4) }">
                 <td class="order-cell" :data-label="text('订单编号', 'Order number')">
-                  <input v-model="selectedOrders" type="checkbox" class="order-checkbox" :value="order.id" :disabled="busy" :aria-label="`${text('选择订单', 'Select order')} ${order.orderNumber}`" />
+                  <input v-if="!mobileReadOnly" v-model="selectedOrders" type="checkbox" class="order-checkbox" :value="order.id" :disabled="busy" :aria-label="`${text('选择订单', 'Select order')} ${order.orderNumber}`" />
                   <span class="order-identity">
                   <button type="button" class="copy-order" :aria-label="`${text('复制订单编号', 'Copy order number')} ${order.orderNumber}`" :title="order.orderNumber" @click="copyOrderValue(order, 'orderNumber')"><strong>{{ order.orderNumber }}</strong><Check v-if="copiedValue === `orderNumber:${order.id}`" :size="14" /><Copy v-else :size="14" /></button>
 <OrderTypeLabel v-if="order.documentKind !== 'stock_order'" :code="order.orderTypeCode" :name="order.orderTypeName" />
@@ -641,10 +646,10 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
                 <td v-if="queue === 'unpaid'" class="logistics-channel-cell" :data-label="text('自定义物流渠道', 'Custom logistics channel')"><LogisticsChannelName :name="order.customLogisticsChannelName" /></td>
                 <td v-if="queue === 'dispatch'" class="logistics-info-cell" :data-label="text('物流渠道 / 跟踪号', 'Channel / Tracking number')"><OrderLogisticsInfo show-all-tracking :groups="order.logisticsInfo" /></td>
                 <td v-if="queue === 'shipping'" class="tracking-cell" :data-label="text('物流渠道 / 跟踪号', 'Channel / Tracking number')"><OrderLogisticsInfo show-all-tracking :groups="order.logisticsInfo" /></td>
-                <td class="salesperson-cell" :data-label="text('业务员', 'Salesperson')"><span class="salesperson-name" :title="order.owner?.name || order.salesperson">{{ order.owner?.name || order.salesperson || '—' }}</span><RouterLink v-if="order.department" class="salesperson-department" :title="order.department.name" :to="{ name: 'Organization', query: { node: order.department.id } }">{{ order.department.name }}</RouterLink><span v-else class="salesperson-department">—</span></td>
+                <td class="salesperson-cell" :data-label="text('业务员', 'Salesperson')"><span class="salesperson-name" :title="salespersonName(order.owner?.name || order.salesperson)">{{ salespersonName(order.owner?.name || order.salesperson || '—') }}</span><RouterLink v-if="order.department" class="salesperson-department" :title="uiText(order.department.name)" :to="{ name: 'Organization', query: { node: order.department.id } }">{{ uiText(order.department.name) }}</RouterLink><span v-else class="salesperson-department">—</span></td>
                 <td class="workbench-date-cell" v-if="extraConsumerTime" :data-label="text('客户付款时间', 'Customer payment time')">{{ formatDate(order.paidAt ?? null) }}</td>
                 <td class="workbench-date-cell" v-if="showEventTime" :data-label="createdTimeLabel" :title="createdTimeHint">{{ formatDate(orderTime(order)) }}</td>
-                <td v-if="queue === 'procurement_shipping'" class="follow-up-cell" :data-label="text('操作', 'Action')"><button type="button" class="follow-up-order" :disabled="!online" :aria-label="`${text('催办', 'Follow up')} ${order.orderNumber}`" @click="followUpOrder = { id: order.id, orderNumber: order.orderNumber }"><MessageCircle :size="14" />{{ text('催办', 'Follow up') }}</button></td>
+                <td v-if="!mobileReadOnly && queue === 'procurement_shipping'" class="follow-up-cell" :data-label="text('操作', 'Action')"><button type="button" class="follow-up-order" :disabled="!online" :aria-label="`${text('催办', 'Follow up')} ${order.orderNumber}`" @click="followUpOrder = { id: order.id, orderNumber: order.orderNumber }"><MessageCircle :size="14" />{{ text('催办', 'Follow up') }}</button></td>
               </tr><WorkbenchTableState v-if="!data?.items?.length" :columns="columnCount" :loading="busy" :error="error" :message="unavailable ? text('清单所需的单据数据尚未齐全，暂时无法查询。', 'Required document data is incomplete.') : text('暂无符合条件的订单，请调整搜索条件或切换清单。', 'No matching orders. Adjust your search or select another queue.')"><button v-if="error" class="workbench-button" :disabled="busy" @click="load()">{{ text('重试', 'Retry') }}</button></WorkbenchTableState></tbody>
               <TableTotals>
                 <th scope="row">{{ text('筛选合计', 'Filtered total') }} · {{ unavailable ? '—' : data?.totals?.orderCount.toLocaleString() ?? '—' }} {{ text('笔订单', 'orders') }}</th>

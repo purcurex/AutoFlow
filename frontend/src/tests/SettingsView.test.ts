@@ -14,6 +14,19 @@ vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 afterEach(() => vi.restoreAllMocks())
 
 describe('personal settings after business record retirement', () => {
+  it('renders account and appearance controls directly on the mobile Me page', async () => {
+    const wrapper = mount(SettingsView, { props: { mobile: true }, global: {
+      plugins: [createPinia(), i18n],
+      stubs: { AppLayout: { template: '<div><slot /></div>' }, AvatarPicker: true, LanguageSwitch: true },
+    } })
+    await flushPromises()
+    expect(wrapper.find('h1').text()).toBe('我的')
+    expect(wrapper.text()).toContain('保存更改')
+    expect(wrapper.text()).toContain('界面偏好')
+    expect(wrapper.find('a[href="/m/settings"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toMatch(/演示角色|界面状态|个人数据|部门数据/)
+    wrapper.unmount()
+  })
   it('keeps profile and appearance available without querying or offering retired records', async () => {
     const get = vi.spyOn(api, 'get').mockResolvedValue([])
     const wrapper = mount(SettingsView, { global: {

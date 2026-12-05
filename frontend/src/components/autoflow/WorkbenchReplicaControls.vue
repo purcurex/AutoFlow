@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { createRequestId } from '@/utils/request-id'
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { routeLocationKey, routerKey } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -65,7 +66,7 @@ async function initialize() {
     if (!bootstrapRequest.value) {
       const configured = await configureWorkbenchReplica(controller.signal)
       if (!current(ticket, session)) return
-      bootstrapRequest.value = { companyId: configured.companyId, requestKey: crypto.randomUUID() }
+      bootstrapRequest.value = { companyId: configured.companyId, requestKey: createRequestId() }
     }
     // Only this explicit invocation performs bounded continuation. No mount/timer retries.
     for (let step = 0; step < 100 && current(ticket, session); step++) {
@@ -94,7 +95,7 @@ async function synchronize(trigger: 'manual' | 'navigation' = 'manual') {
   cancel(); const ticket = generation, session = captureSession()
   controller = new AbortController(); syncing.value = true; activeTrigger = trigger; feedback.value = ''; feedbackError.value = false
   try {
-    let job = await requestWorkbenchReplicaSync(crypto.randomUUID(), controller.signal, trigger)
+    let job = await requestWorkbenchReplicaSync(createRequestId(), controller.signal, trigger)
     // Observe only this navigation/manual receipt, for at most one minute.
     for (let attempt = 0; current(ticket, session); attempt++) {
       if (job.state === 'skipped') return

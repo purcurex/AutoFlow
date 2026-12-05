@@ -156,7 +156,7 @@ it.each(['dispatch','shipping'])('exports %s actual logistics with typed trackin
 it.each([1,2])('uses the captured fulfillment actual Chinese channel without guessing across %s dispatch groups',async count=>{
  const {service,db}=setup();const original=db.query.getMockImplementation()!
  db.query.mockImplementation(async(sql,params)=>{
-  if(sql.startsWith('WITH candidates AS MATERIALIZED')||sql.startsWith('WITH stock_exception_rows AS MATERIALIZED'))return [{total:1,quantity:null,countries:[],rows:[{raw:{hzkj_logistics_channel:{name:'云途德国专线',number:'YT-DE'}},display:{id:'1',items:[],logisticsInfo:Array.from({length:count},(_,i)=>({channelName:null,trackingNumbers:[{type:'full',number:'00'+i}]}))}}]}] as any
+  if(sql.startsWith('WITH candidates AS MATERIALIZED')||sql.startsWith('WITH stock_exception_rows AS MATERIALIZED'))return [{total:1,quantity:null,countries:[],rows:[{raw:{hzkj_logistics_channel:{name:'云途德国专线',number:'LC000001',hzkj_channel_code:'YT-DE'}},display:{id:'1',items:[],logisticsInfo:Array.from({length:count},(_,i)=>({channelName:null,trackingNumbers:[{type:'full',number:'00'+i}]}))}}]}] as any
   return original(sql,params)
  })
  const result=await service.orders('admin',{queue:'dispatch',completed:true},'dispatch')
@@ -260,7 +260,7 @@ it.each([
  expect(sheet.getRow(2).getCell(2).value).toBe(title)
 })
 
-it('purchase headers avoid product hydration; expanded rows hydrate only their page',async()=>{
+it('purchase previews hydrate only their page; expanded rows hydrate only their detail page',async()=>{
  const {service,db}=setup()
  const context:any={batch:{id:'b',company_id:'c',metadata:{entityCaptures:{procurement_groups:{companyId:'c'}}}},filter:{employeeIds:null},org:{nodes:[],employees:[],members:[],departments:[]},signature:'v1'}
  jest.spyOn(service as any,'context').mockResolvedValue(context)
@@ -269,7 +269,8 @@ it('purchase headers avoid product hydration; expanded rows hydrate only their p
  db.query.mockImplementation(async sql=>sql.includes('hz_fop_collected_entities')?[{display:{id:'p',kind:'purchase',stage:'supplier_pending',purchase:{payment:'paid'},rows:Array.from({length:25},(_,i)=>({orderId:String(i),lines:[],ownerEmployeeId:'e'}))}}] as any:[])
  const query={queue:'procurement_shipping',page:1,pageSize:10}
  await service.purchaseGroups('admin',query)
- expect(hydrate).not.toHaveBeenCalled()
+ expect(hydrate).toHaveBeenCalledWith('b',expect.any(Array),'previewLines',expect.objectContaining({query:expect.any(Function)}))
+ hydrate.mockClear()
  await service.purchaseGroups('admin',query,'p')
  expect(hydrate).toHaveBeenCalledWith('b',expect.arrayContaining([expect.objectContaining({orderId:'0'})]),'lines',expect.objectContaining({query:expect.any(Function)}))
  expect((hydrate.mock.calls[0][1] as any[]).length).toBe(10)

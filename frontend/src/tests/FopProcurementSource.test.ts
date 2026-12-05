@@ -184,7 +184,17 @@ describe('SKU procurement sources', () => {
     await wrapper.get('.procurement-source-summary').trigger('click')
     expect(wrapper.get('dialog .source-demand').text()).toContain('SKU需求数量10')
   })
-  it.each(['procurement', 'procurement_shipping'])('applies and clears the source filter in %s without changing main columns', async queue => {
+  it('removes the retired procurement source filter and cleans legacy URLs', async () => {
+    const { wrapper, router } = await setup(source, 'procurement')
+    const headers = wrapper.findAll('thead th').map(node => node.text())
+    await router.push({ query: { queue: 'procurement', procurementSource: 'deposit', page: '2', search: 'SKU-001' } })
+    await flushPromises()
+    expect(wrapper.find('select[aria-label="采购来源"]').exists()).toBe(false)
+    expect(router.currentRoute.value.query).toMatchObject({ queue: 'procurement', page: '1', search: 'SKU-001' })
+    expect(router.currentRoute.value.query.procurementSource).toBeUndefined()
+    expect(wrapper.findAll('thead th').map(node => node.text())).toEqual(headers)
+  })
+  it.each(['procurement_shipping'])('applies and clears the source filter in %s without changing main columns', async queue => {
     const { wrapper, router } = await setup(source, queue)
     const headers = wrapper.findAll('thead th').map(node => node.text())
     const filter = wrapper.get('select[aria-label="采购来源"]')

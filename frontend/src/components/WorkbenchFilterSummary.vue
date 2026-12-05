@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText } from '@/i18n/ui-text'
 import { warehouseName } from '@/utils/warehouse'
 import { workbenchTimeRange } from '@/utils/workbench-time-range'
 import { rmaTypeLabels } from '@/api/rma-orders'
@@ -40,7 +41,7 @@ const summaryParts = computed(() => {
   if (props.queue === 'progress') return [`${text('订单编号', 'Order number')}：${val('number') || text('未输入', 'Not entered')}`]
   if (analysis.value) return [analysis.value.scope]
   const parts = [
-    `${text('业务部门', 'Department')}：${val('departmentId') ? props.labels?.[val('departmentId')] ?? text('所选部门', 'Selected department') : defaultDepartmentLabel.value}`,
+    `${text('业务部门', 'Department')}：${val('departmentId') ? uiText(props.labels?.[val('departmentId')] ?? text('所选部门', 'Selected department')) : defaultDepartmentLabel.value}`,
     `${props.queue === 'purchase_returns' ? text('出库仓库', 'Outbound warehouse') : (stock.value || props.queue === 'receipt_notices') ? text('收货仓库', 'Receiving warehouse') : text('发货仓库', 'Shipping warehouse')}：${val('warehouseCode') ? warehouseName(val('warehouseCode')) : text('全部', 'All')}`,
   ]
   if (val('ownerId')) parts.push(`${text('业务员', 'Salesperson')}：${props.labels?.[val('ownerId')] ?? text('所选业务员', 'Selected salesperson')}`)

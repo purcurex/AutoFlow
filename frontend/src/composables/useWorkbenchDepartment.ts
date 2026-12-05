@@ -1,3 +1,4 @@
+import { uiText } from '@/i18n/ui-text'
 import { computed, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useWorkbenchAccess } from './useWorkbenchAccess'
@@ -19,8 +20,8 @@ export function useWorkbenchDepartment(labels?: Ref<Record<string, string>>) {
   const defaultDepartmentLabel = computed(() => {
     const zh = String(locale.value).startsWith('zh')
     const role = access?.value?.businessRole
-    if (role !== 'salesperson' && role !== 'department_manager') return zh ? '营销中心' : 'Marketing Center'
-    return ownDepartment.value?.name || (zh ? '本部门' : 'My department')
+    if (role !== 'salesperson' && role !== 'department_manager') return uiText('营销中心')
+    return uiText(ownDepartment.value?.name || (zh ? '本部门' : 'My department'))
   })
   const departmentOptions = (rows: readonly Department[] | undefined) => (rows ?? [])
     .filter(row => departmentNames.includes(row.name) && row.name !== '营销中心' && row.id !== ownDepartment.value?.id && row.name !== ownDepartment.value?.name)

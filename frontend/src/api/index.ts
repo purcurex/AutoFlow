@@ -1,4 +1,5 @@
-﻿import axios from 'axios'
+import { isMobileQueryMode } from '@/mobile/query-mode'
+import axios from 'axios'
 import { clearWorkbenchCounts } from '@/utils/workbench-counts'
 import { useUserStore } from '@/stores/user'
 import { assertCurrentSession, captureSession, isCurrentSession, StaleSessionError } from '@/utils/session'
@@ -24,6 +25,7 @@ const api = axios.create({
 
 api.interceptors.request.use((config) => {
   config.sessionEpoch = captureSession()
+  if (isMobileQueryMode()) config.headers.set('X-HyperZone-Client', 'mobile')
   return config
 }, undefined, { synchronous: true })
 
@@ -41,7 +43,8 @@ api.interceptors.response.use(
     if (error.response?.status === 401 && error.config?.url !== '/auth/login') {
       const userStore = useUserStore()
       userStore.clearSession()
-      window.location.href = '/login'
+      const mobile = /^\/m(?:\/|$)/.test(window.location.pathname)
+      window.location.href = mobile ? `/m/login?redirect=${encodeURIComponent(window.location.pathname + window.location.search)}` : '/login'
     }
     const body = error.response?.data
     return Promise.reject(body && typeof body === 'object' ? { ...body, statusCode: body.statusCode ?? error.response.status } : body || error)

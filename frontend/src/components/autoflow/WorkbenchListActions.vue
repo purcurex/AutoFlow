@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { isMobileQueryMode } from '@/mobile/query-mode'
+const mobileReadOnly=isMobileQueryMode()
 import { useI18n } from 'vue-i18n'
 defineProps<{ selectedCount: number }>()
 defineEmits<{ clear: [] }>()
@@ -7,13 +9,13 @@ const { locale } = useI18n()
 
 <template>
   <div class="workbench-list-actions">
-    <slot />
-    <div class="workbench-selection-controls">
+    <slot v-if="!mobileReadOnly" />
+    <div v-if="!mobileReadOnly" class="workbench-selection-controls">
       <span class="workbench-selection-summary">{{ String(locale).startsWith('zh') ? `已选 ${selectedCount} 笔 · 全选仅选当前页` : `${selectedCount} selected · Select all on this page` }}</span>
       <button type="button" class="workbench-clear-selection" :style="{ visibility: selectedCount ? 'visible' : 'hidden' }" :disabled="!selectedCount" :tabindex="selectedCount ? 0 : -1" :aria-hidden="!selectedCount" @click="$emit('clear')">{{ String(locale).startsWith('zh') ? '清空' : 'Clear' }}</button>
     </div>
     <div v-if="$slots.pagination" class="workbench-list-pagination"><slot name="pagination" /></div>
-    <div v-if="$slots.export" class="workbench-list-export"><slot name="export" /></div>
+    <div v-if="!mobileReadOnly && $slots.export" class="workbench-list-export"><slot name="export" /></div>
   </div>
 </template>
 

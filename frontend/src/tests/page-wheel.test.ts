@@ -1,6 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import AppLayout from '@/components/layout/AppLayout.vue'
+vi.mock('vue-router', () => ({ useRoute: () => ({ path: '/dashboard' }) }))
 vi.mock('@/stores', () => ({ useUserStore: () => ({ isLoggedIn: false }) }))
 vi.mock('@/components/layout/Sidebar.vue', () => ({ default: { template: '<aside />' } }))
 vi.mock('@/components/layout/Header.vue', () => ({ default: { template: '<header />' } }))

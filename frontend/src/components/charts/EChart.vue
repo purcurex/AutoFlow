@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { uiText } from '@/i18n/ui-text'
+import { isMobileQueryMode } from '@/mobile/query-mode'
+import { mobileChartPage } from '@/mobile/chart-layout'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useChartCapabilities } from '@/composables/useChartAccess'
 import { useTheme } from '@/composables/useTheme'
@@ -12,7 +15,7 @@ use([BarChart, LineChart, AriaComponent, DataZoomComponent, GridComponent, Legen
 const props = withDefaults(defineProps<{ option: EChartsCoreOption; label: string; canExport?: boolean; logisticsColors?: boolean }>(), { canExport: undefined })
 const { canExport: inheritedExport } = useChartCapabilities()
 const { isDark, palette } = useTheme()
-const allowExport = computed(() => props.canExport ?? inheritedExport.value)
+const allowExport = computed(() => !isMobileQueryMode() && (props.canExport ?? inheritedExport.value))
 export interface ChartClick { seriesId?: string; seriesIndex?:number; dataIndex?: number; name?: string }
 export interface ChartZoom { start?: number; end?: number; startValue?: number; endValue?: number; batch?: ChartZoom[] }
 const emit = defineEmits<{ select: [event: ChartClick]; zoom: [event: ChartZoom] }>()
@@ -20,6 +23,8 @@ defineExpose({ zoom: (event: ChartZoom) => {
   chart?.dispatchAction({ ...(event.batch?.[0] ?? event), type: 'dataZoom' }, { silent: true })
   rememberRange()
 } })
+const mobile=isMobileQueryMode(), mobilePage=ref(0)
+const pageWindow=computed(()=>mobileChartPage(props.option,mobilePage.value))
 const element = ref<HTMLDivElement>()
 let chart: EChartsType | undefined
 let observer: ResizeObserver | undefined
@@ -34,7 +39,8 @@ function rememberRange() {
 }
 function renderOption(preserveRange = false, styleOnly = false) {
   if (!chart) return
-  const raw = props.option.dataZoom
+  const source=mobile?pageWindow.value.option:props.option
+  const raw = source.dataZoom
   const sliders = (Array.isArray(raw) ? raw : raw ? [raw] : [])
     .filter(item => item.type !== 'inside')
     .map((item, index) => ({
@@ -49,8 +55,8 @@ function renderOption(preserveRange = false, styleOnly = false) {
     if (!allowExport.value) { delete feature.saveAsImage; delete feature.dataView }
     return { ...item, feature }
   }
-  const toolbox = props.option.toolbox
-  const themed = applyChartTheme({ ...props.option, ...(toolbox ? { toolbox: Array.isArray(toolbox) ? toolbox.map(filterToolbox) : filterToolbox(toolbox) } : {}), dataZoom: sliders }, isDark.value, palette.value, props.logisticsColors)
+  const toolbox = source.toolbox
+  const themed = applyChartTheme({ ...source, ...(toolbox ? { toolbox: Array.isArray(toolbox) ? toolbox.map(filterToolbox) : filterToolbox(toolbox) } : {}), dataZoom: sliders }, isDark.value, palette.value, props.logisticsColors)
   if (styleOnly) {
     // Recolor the existing scene; preserve legend selection and avoid entry animations.
     const current = chart.getOption()
@@ -100,8 +106,10 @@ onMounted(() => {
 })
 watch([() => props.option, allowExport, isDark, palette, () => props.logisticsColors], ([option, access, dark, color, logistics], [previousOption, previousAccess, previousDark, previousColor, previousLogistics]) => {
   const styleOnly = option === previousOption && access === previousAccess && (dark !== previousDark || color !== previousColor || logistics !== previousLogistics)
+  if(option!==previousOption)mobilePage.value=0
   renderOption(styleOnly, styleOnly)
 })
+function turnPage(delta:number){mobilePage.value=Math.max(0,Math.min(pageWindow.value.pages-1,mobilePage.value+delta));renderOption()}
 onBeforeUnmount(() => {
   observer?.disconnect()
   if (frame !== undefined) cancelAnimationFrame(frame)
@@ -113,5 +121,20 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="element" data-chart-tooltip-boundary class="h-full min-h-64 w-full min-w-0" role="img" :aria-label="label" @pointerdown.capture="startDrag" />
+  <div class="h-full min-h-64 w-full min-w-0 chart-frame" :class="{'mobile-chart-frame':mobile}">
+   <div ref="element" data-chart-tooltip-boundary class="chart-canvas" role="img" :aria-label="label" @pointerdown.capture="startDrag" />
+   <nav v-if="mobile&&pageWindow.pages>1" class="mobile-chart-pager" :aria-label="`${label} · ${uiText('图表分页')}`">
+    <button :disabled="mobilePage===0" @click="turnPage(-1)" :aria-label="uiText('上一组数据')">{{ uiText('上一组') }}</button>
+    <span aria-live="polite">{{pageWindow.start+1}}–{{pageWindow.end+1}} / {{pageWindow.count}}</span>
+    <button :disabled="mobilePage>=pageWindow.pages-1" @click="turnPage(1)" :aria-label="uiText('下一组数据')">{{ uiText('下一组') }}</button>
+   </nav>
+  </div>
 </template>
+
+<style scoped>
+.chart-frame{display:flex;flex-direction:column}.chart-canvas{flex:1;min-height:0;width:100%}
+.mobile-chart-frame{min-width:0!important;max-width:100%;touch-action:pan-y}
+.mobile-chart-pager{display:flex;align-items:center;justify-content:center;gap:16px;padding:5px 0 0;font-size:11px;color:var(--color-text-secondary);flex-shrink:0}
+.mobile-chart-pager button{min-height:36px;padding:6px 12px;border:1px solid var(--color-border);border-radius:8px;color:var(--color-primary);background:var(--color-surface)}
+.mobile-chart-pager button:disabled{opacity:.4}
+</style>

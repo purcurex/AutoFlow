@@ -1,3 +1,4 @@
+import { uiText, uiError } from '@/i18n/ui-text'
 import api from './index'
 
 export interface OpportunityOption { value: string; label: string }
@@ -34,10 +35,10 @@ export const opportunitiesApi = {
 }
 export function opportunityError(error: unknown) {
   const e = error as { statusCode?: number; response?: { status?: number }; message?: string | string[] }
-  if (e?.statusCode === 409 || e?.response?.status === 409) return '商机已被其他操作更新，当前填写内容已保留。请先复制需要保留的内容，再重新加载后保存。'
-  return Array.isArray(e?.message) ? e.message.join('；') : e?.message || '操作失败，请重试。'
+  if (e?.statusCode === 409 || e?.response?.status === 409) return uiText('商机已被其他操作更新，当前填写内容已保留。请先复制需要保留的内容，再重新加载后保存。')
+  return uiError(Array.isArray(e?.message) ? e.message.join('; ') : e?.message || '操作失败，请重试。')
 }
-export const optionLabel = (options: OpportunityOption[], value: string | null | undefined) => options.find(item => item.value === value)?.label || value || '—'
+export const optionLabel = (options: OpportunityOption[], value: string | null | undefined) => uiText(options.find(item => item.value === value)?.label || value || '—')
 export function emptyOpportunity(): OpportunityFields {
   return { customerName: '', stage: null, dailyVolume: null, monthlyAmount: null, mainProducts: null, country: null, city: null, businessScope: null, whatsapp: null, storeUrl: null, registeredOn: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date()), currentFollowUp: null, nextFollowUpPlan: null, problemFeedback: null }
 }

@@ -1,7 +1,7 @@
 import { withCollectedOrderLogistics } from './collected-actual-channel'
 import { withCollectedActualChannel } from './collected-actual-channel'
 
-const raw = { hzkj_logistics_channel: { name: '云途德国专线', number: 'YT-DE' } }
+const raw = { hzkj_logistics_channel: { name: '云途德国专线', number: 'LC1', hzkj_channel_code: 'YT-DE' } }
 it('shows the actual channel before a shipment exists without inventing tracking', () => {
   expect(withCollectedActualChannel({ logisticsInfo: null }, raw).logisticsInfo).toEqual([
     { channelName: '云途德国专线', channelCode: 'YT-DE', trackingNumbers: [] },
@@ -22,8 +22,8 @@ it('does not borrow custom channel/provider names or stale order names after an 
 
 it('uses package actual channels before the legacy header without borrowing the provider or custom channel', () => {
   const result=withCollectedActualChannel({logisticsInfo:null},{...raw,hzkj_customer_channel:{name:'HZpacket Standard Electronics'},hzkj_logistics_info:[
-    {hzkj_combofield:'1',hzkj_channel:{name:{zh_CN:'万邦快线含电',en_US:'Wanb Express'},number:'WB',hzkj_logistics_providers:{name:'万邦'}}},
-    {hzkj_combofield:'2',hzkj_channel:{name:'云途标准专线',number:'YT'}},
+    {hzkj_combofield:'1',hzkj_channel:{name:{zh_CN:'万邦快线含电',en_US:'Wanb Express'},number:'LC1',hzkj_channel_code:'WB',hzkj_logistics_providers:{name:'万邦'}}},
+    {hzkj_combofield:'2',hzkj_channel:{name:'云途标准专线',number:'LC1',hzkj_channel_code:'YT'}},
   ]})
   expect(result.logisticsChannels).toEqual([{name:'万邦快线含电',code:'WB'},{name:'云途标准专线',code:'YT'}])
 })
@@ -33,13 +33,13 @@ it('keeps explicitly cleared package channels blank instead of restoring the hea
 it('does not assign package channels to unrelated dispatch groups by position', () => {
   const groups=[{channelName:null,trackingNumbers:[{type:'full',number:'001'}]}]
   const result=withCollectedActualChannel({logisticsInfo:groups},{hzkj_logistics_info:[
-    {hzkj_channel:{name:'渠道甲',number:'A'}},{hzkj_channel:{name:'渠道乙',number:'B'}},
+    {hzkj_channel:{name:'渠道甲',number:'LC1',hzkj_channel_code:'A'}},{hzkj_channel:{name:'渠道乙',number:'LC1',hzkj_channel_code:'B'}},
   ]})
   expect(result.logisticsInfo.map((g:any)=>[g.channelName,g.packageTrackingNumber])).toEqual([['渠道甲',null],['渠道乙',null]])
   expect(JSON.stringify(result.logisticsInfo)).not.toContain('001')
 })
 it('does not fall back to English when a package name has no Chinese translation', () => {
-  const result=withCollectedActualChannel({}, {hzkj_logistics_info:[{hzkj_channel:{name:{en_US:'Express'},number:'WB'}}]})
+  const result=withCollectedActualChannel({}, {hzkj_logistics_info:[{hzkj_channel:{name:{en_US:'Express'},number:'LC1',hzkj_channel_code:'WB'}}]})
   expect(result.logisticsChannels).toEqual([{name:null,code:'WB'}])
 })
 it('reads the actual queryOrderList channel alias rather than expecting only nested base data',()=>{
@@ -89,4 +89,8 @@ it('never overwrites current package facts, including an explicit empty array, w
  expect(withCollectedActualChannel(display,raw,'100000').trackingNumber).toBe('NEW')
  expect(withCollectedActualChannel(display,{...raw,hzkj_logistics_info:[]},'100000').logisticsInfo??[]).toEqual([])
  expect(withCollectedActualChannel(display,{...raw,hzkj_logistics_info:null},'100000').trackingNumber??null).toBeNull()
+})
+
+it('never substitutes the catalogue number for the actual channel code',()=>{
+ expect(withCollectedActualChannel({}, {hzkj_logistics_channel:{name:'渠道',number:'LC000001'}}).logisticsChannels).toEqual([{name:'渠道',code:null}])
 })

@@ -1,4 +1,6 @@
-import { defineComponent } from 'vue'
+import { isMobileQueryMode } from '@/mobile/query-mode'
+vi.mock('@/mobile/query-mode',()=>({isMobileQueryMode:vi.fn(()=>false)}))
+import { defineComponent, h } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { useAnalyticsRefresh } from '@/composables/useAnalyticsRefresh'
@@ -77,4 +79,18 @@ it('retries a temporary first-load failure without requiring an existing snapsho
  updates.failed(10000);await vi.advanceTimersByTimeAsync(9999);expect(refresh).not.toHaveBeenCalled()
  await vi.advanceTimersByTimeAsync(1);expect(refresh).toHaveBeenCalledTimes(1)
  wrapper.unmount()
+})
+
+it('pauses offscreen mobile chart revision checks and resumes on return',async()=>{
+ vi.mocked(isMobileQueryMode).mockReturnValue(true)
+ let intersect!:(entries:any[])=>void
+ const disconnect=vi.fn()
+ vi.stubGlobal('IntersectionObserver',class {constructor(callback:any){intersect=callback}observe(){}disconnect=disconnect})
+ const refresh=vi.fn().mockResolvedValue(undefined)
+ let updates!:ReturnType<typeof useAnalyticsRefresh>
+ const wrapper=mount(defineComponent({setup(){updates=useAnalyticsRefresh(refresh,()=>false,true);return()=>h('section')}}))
+ updates.updated({});intersect([{isIntersecting:false}]);await vi.advanceTimersByTimeAsync(120_000);expect(refresh).not.toHaveBeenCalled()
+ intersect([{isIntersecting:true}]);await vi.advanceTimersByTimeAsync(1000);expect(refresh).not.toHaveBeenCalled()
+ await vi.advanceTimersByTimeAsync(59_000);expect(refresh).toHaveBeenCalledOnce()
+ wrapper.unmount();expect(disconnect).toHaveBeenCalledOnce();vi.unstubAllGlobals();vi.mocked(isMobileQueryMode).mockReturnValue(false)
 })

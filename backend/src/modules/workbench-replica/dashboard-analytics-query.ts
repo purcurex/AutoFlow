@@ -104,6 +104,7 @@ export function dashboardAnalyticsQuery(o:DashboardAnalyticsOptions){
  AND ($7::text[] IS NULL OR warehouse_code=ANY($7)) AND ($8::text IS NULL OR currency=$8)
  ), undated AS (
  SELECT * FROM source WHERE paid_at IS NULL AND NOT sample_receipt_exempt
+ AND (receipt_status IS DISTINCT FROM '1' OR order_amount IS DISTINCT FROM 0)
  AND ($7::text[] IS NULL OR warehouse_code=ANY($7)) AND ($8::text IS NULL OR currency=$8)
  ), grouped AS (
  SELECT d.dimension,d.id,${o.contribution?'max(d.label) label':'d.label'},${money?'currency':'NULL::text'} currency,count(*)::int "orderCount",
@@ -121,6 +122,8 @@ export function dashboardAnalyticsQuery(o:DashboardAnalyticsOptions){
  'rows',${o.contribution?`coalesce((SELECT jsonb_agg(to_jsonb(g) ORDER BY g.amount::numeric DESC,g.id) FROM (SELECT * FROM grouped WHERE amount IS NOT NULL ORDER BY amount::numeric DESC,id LIMIT ${o.contribution.dimension==='department'?10:5}) g),'[]'::jsonb)`:`coalesce((SELECT jsonb_agg(to_jsonb(g) ORDER BY dimension,id,currency) FROM grouped g),'[]'::jsonb)`},
  ${o.contribution?"'customerCount',(SELECT count(*)::int FROM grouped),":''}
  'orderCount',(SELECT count(*)::int FROM filtered),
+ ${money?`'fulfillmentOrderCount',(SELECT count(*)::int FROM filtered WHERE entity_type='fulfillment'),
+ 'fullStockAmount',(SELECT CASE WHEN count(order_amount)=count(*) THEN coalesce(sum(order_amount),0)::text END FROM filtered WHERE entity_type='stock'),`:''}
  'totalQuantity',(SELECT CASE WHEN count(quantity)=count(*) THEN coalesce(sum(quantity),0)::text END FROM filtered),
  'amountsByCurrency',${money?`coalesce((SELECT jsonb_agg(t ORDER BY t.currency) FROM (SELECT currency,sum(order_amount)::text amount,count(*)::int "orderCount" FROM filtered WHERE currency IS NOT NULL AND order_amount IS NOT NULL GROUP BY currency) t),'[]'::jsonb)`:"'[]'::jsonb"},
  'currencyBasis','source_or_confirmed_fulfillment_usd_2026_11_15',

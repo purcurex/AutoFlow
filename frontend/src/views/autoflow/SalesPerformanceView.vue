@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText } from '@/i18n/ui-text'
 import ChartUpdateStatus from '@/components/charts/ChartUpdateStatus.vue'
 import { peekAnalyticsQuery } from '@/utils/analytics-cache'
 import { isWorkbenchScopeError } from '@/api/workbench-dashboard'
@@ -125,12 +126,12 @@ onBeforeUnmount(() => { off(); clear() })
     <header class="ov-header">
       <div class="ov-heading"><h2><ChartNoAxesCombined :size="19" />{{ t('个人收款与毛利', 'Personal receipts and profit') }}</h2><ChartUpdateStatus :locale="String(locale)" :busy="busy" :as-of="data?.asOf" /></div>
       <form class="ov-filters" @submit.prevent="applyFilters(true)">
-        <label>{{ t('开始日期', 'Start date') }}<input v-model="from" type="date" :min="BUSINESS_START_DATE" :max="to || today" aria-label="开始日期" required></label>
-        <label>{{ t('结束日期', 'End date') }}<input v-model="to" type="date" :min="from || BUSINESS_START_DATE" :max="today" aria-label="结束日期" required></label>
-        <label v-if="canSelectOwner" class="performance-owner-filter">{{ t('业务员', 'Salesperson') }}<select ref="ownerSelect" :value="ownerId || data?.selectedOwner?.id || ''" :disabled="busy" aria-label="业务员" @change="ownerId = ($event.target as HTMLSelectElement).value"><option v-if="!data?.selectedOwner && !ownerId" value="" disabled>{{ t('请选择业务员', 'Select a salesperson') }}</option><option value="all">{{ t('全部', 'All') }}</option><option v-for="owner in owners" :key="owner.id" :value="owner.id">{{ owner.name }}</option></select></label>
-        <label>{{ t('时间轴', 'Timeline') }}<select v-model="grain" aria-label="统计粒度"><option value="month">{{ t('按月', 'Monthly') }}</option><option value="week">{{ t('按周', 'Weekly') }}</option><option value="day">{{ t('按天', 'Daily') }}</option></select></label>
+        <label>{{ t('开始日期', 'Start date') }}<input v-model="from" type="date" :min="BUSINESS_START_DATE" :max="to || today" :aria-label='uiText("开始日期")' required></label>
+        <label>{{ t('结束日期', 'End date') }}<input v-model="to" type="date" :min="from || BUSINESS_START_DATE" :max="today" :aria-label='uiText("结束日期")' required></label>
+        <label v-if="canSelectOwner" class="performance-owner-filter">{{ t('业务员', 'Salesperson') }}<select ref="ownerSelect" :value="ownerId || data?.selectedOwner?.id || ''" :disabled="busy" :aria-label='uiText("业务员")' @change="ownerId = ($event.target as HTMLSelectElement).value"><option v-if="!data?.selectedOwner && !ownerId" value="" disabled>{{ t('请选择业务员', 'Select a salesperson') }}</option><option value="all">{{ t('全部', 'All') }}</option><option v-for="owner in owners" :key="owner.id" :value="owner.id">{{ owner.name }}</option></select></label>
+        <label>{{ t('时间轴', 'Timeline') }}<select v-model="grain" :aria-label='uiText("统计粒度")'><option value="month">{{ t('按月', 'Monthly') }}</option><option value="week">{{ t('按周', 'Weekly') }}</option><option value="day">{{ t('按天', 'Daily') }}</option></select></label>
         <button class="ov-primary" type="submit" :disabled="busy">{{ t('查询', 'Apply') }}</button>
-      </form><p v-if="error && data" class="ov-note" role="alert">查询未完成，当前显示上次查询结果。</p>
+      </form><p v-if="error && data" class="ov-note" role="alert">{{ uiText("查询未完成，当前显示上次查询结果。") }}</p>
     </header>
     <div class="ov-body">
       <p v-if="dateError" class="ov-error" role="alert">{{ dateError }}</p>

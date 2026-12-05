@@ -7,6 +7,7 @@ import LogisticsChannelName from './LogisticsChannelName.vue'
 
 const props = defineProps<{ customChannel?: string | null; channels?: LogisticsChannel[] | null; groups?: LogisticsInfo[] | null; showTracking?: boolean; missingTrackingText?: string }>()
 const { locale } = useI18n()
+const actualCodes = computed(() => [...new Set(props.channels?.map(channel => channel.code?.trim()).filter(Boolean))].join(' / ') || '—')
 const actualNames = computed(() => [...new Set(props.channels?.map(channel => channel.name?.trim()).filter(Boolean))].join(' / ') || '—')
 </script>
 
@@ -14,7 +15,7 @@ const actualNames = computed(() => [...new Set(props.channels?.map(channel => ch
   <div class="review-channels">
     <LogisticsChannelName class="custom-channel-name" :name="customChannel" />
     <OrderLogisticsInfo v-if="showTracking" :groups="groups" :channels="channels" :missing-tracking-text="missingTrackingText ?? (String(locale).startsWith('zh') ? '尚未获取' : 'Not yet obtained')" />
-    <LogisticsChannelName v-else class="actual-channel-name" :name="actualNames" />
+    <LogisticsChannelName v-else class="actual-channel-name" :name="actualNames" :code="actualCodes" actual />
   </div>
 </template>
 

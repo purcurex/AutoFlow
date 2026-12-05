@@ -61,3 +61,30 @@ describe('global downward selects', () => {
     select.click(); expect(document.querySelector('[role=listbox]')).toBeNull()
   })
 })
+
+it('uses a styled mobile menu, preserves v-model and prevents the native touch picker',async()=>{
+ const wrapper=mount({data:()=>({value:'customer',changes:0}),template:'<div class="mobile-app"><select v-model="value" @change="changes++" aria-label="展示维度"><option value="customer">客户</option><option value="month">月度趋势</option></select><output>{{value}}/{{changes}}</output></div>'},{attachTo:document.body})
+ dispose=installSelectDropdowns(wrapper.element as HTMLElement)
+ const select=wrapper.get('select'), event=new Event('pointerdown',{bubbles:true,cancelable:true})
+ Object.defineProperty(event,'pointerType',{value:'touch'});select.element.dispatchEvent(event)
+ expect(event.defaultPrevented).toBe(true)
+ await select.trigger('click')
+ expect(document.querySelector('.app-select-menu-mobile')).not.toBeNull()
+ expect(select.element.style.getPropertyValue('--mobile-select-width')).toBe('59px')
+ ;(document.querySelector('[role=option][data-index="1"]') as HTMLElement).click()
+ await flushPromises();expect(wrapper.get('output').text()).toBe('month/1')
+ expect(select.element.style.getPropertyValue('--mobile-select-width')).toBe('83px')
+ expect(document.querySelector('[role=listbox]')).toBeNull();wrapper.unmount()
+})
+
+it('sizes mobile controls from measured text plus rendered padding and borders',async()=>{
+ const root=document.createElement('div');root.className='mobile-app'
+ root.innerHTML='<select style="font-size:12px;padding:4px 22px 4px 7px;border:1px solid"><option>注册日期</option><option>业务部门</option></select>'
+ document.body.append(root)
+ const measure=vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockImplementation(function(this:HTMLElement){return {width:this.tagName==='SPAN'?48:0,height:30,top:0,bottom:30,left:0,right:0,x:0,y:0,toJSON(){}} as DOMRect})
+ try {
+  dispose=installSelectDropdowns(root)
+  expect(root.querySelector('select')!.style.getPropertyValue('--mobile-select-width')).toBe('83px')
+  expect(83-22-7-2).toBeGreaterThanOrEqual(48)
+ } finally {measure.mockRestore()}
+})

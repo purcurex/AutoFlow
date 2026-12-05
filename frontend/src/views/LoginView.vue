@@ -27,7 +27,7 @@ async function handleLogin() {
   try {
     await userStore.login(email.value, password.value)
     const target = route.query.redirect
-    const redirect = typeof target === 'string' && target.startsWith('/') && !target.startsWith('//') && target !== '/' ? target : '/dashboard'
+    const redirect = typeof target === 'string' && target.startsWith('/') && !target.startsWith('//') && target !== '/' ? target : route.path.startsWith('/m/') ? '/m' : '/dashboard'
     await router.replace(redirect)
   } catch (err: unknown) {
     error.value = (err as { message?: string }).message || t('auth.loginFailed')

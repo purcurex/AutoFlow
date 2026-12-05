@@ -4,10 +4,12 @@ import { NestExpressApplication } from '@nestjs/platform-express'
 import { join } from 'path'
 import type { NextFunction, Request, Response } from 'express'
 import helmet from 'helmet'
+import { mobileQueryMiddleware } from './common/mobile-query-context'
 import { AppModule } from './app.module'
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule)
+  app.use(mobileQueryMiddleware)
   app.enableShutdownHooks(['SIGTERM', 'SIGINT'])
   const isProduction = process.env.NODE_ENV === 'production'
   const backendRoot = isProduction ? join(__dirname, '..', '..') : join(__dirname, '..')

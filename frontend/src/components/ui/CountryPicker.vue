@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { uiText } from '@/i18n/ui-text'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
-import { COMMON_COUNTRY_CODES, findCountry, searchCountries } from '@/utils/countries'
+import { COMMON_COUNTRY_CODES, findCountry, searchCountries, countryLabel } from '@/utils/countries'
 const props=withDefaults(defineProps<{modelValue?:string|null;selected?:string[];multiple?:boolean;disabled?:boolean;placeholder?:string;label?:string;clearable?:boolean}>(),{selected:()=>[],placeholder:'请选择国家',label:'国家',clearable:true})
 const emit=defineEmits<{'update:modelValue':[value:string];'update:selected':[value:string[]]}>()
 const root=ref<HTMLElement>(),trigger=ref<HTMLButtonElement>(),panel=ref<HTMLElement>(),searchInput=ref<HTMLInputElement>()
@@ -19,16 +20,16 @@ onBeforeUnmount(()=>{document.removeEventListener('pointerdown',outside);window.
 </script>
 <template>
  <div ref="root" class="country-picker">
-  <div v-if="multiple" class="country-shortcuts"><button v-for="country in shortcuts" :key="country.code" type="button" class="country-chip" :class="{chosen:selected.includes(country.code)}" :aria-label="`${country.name} ${country.code}`" :aria-pressed="selected.includes(country.code)" :title="country.name" :disabled="disabled" @click="choose(country.code)"><img :src="country.flagUrl" alt="" />{{country.code}}</button></div>
-  <button ref="trigger" type="button" role="combobox" class="country-trigger input" :aria-label="label" :aria-expanded="open" :aria-controls="listId" aria-haspopup="listbox" :disabled="disabled" @click="toggle" @keydown.down.prevent="!open&&toggle()">
-   <template v-if="multiple">更多国家</template><template v-else-if="selectedCountry"><img :src="selectedCountry.flagUrl" alt="" />{{selectedCountry.code}}</template><template v-else>{{modelValue||placeholder}}</template><span class="country-chevron" aria-hidden="true">⌄</span>
+  <div v-if="multiple" class="country-shortcuts"><button v-for="country in shortcuts" :key="country.code" type="button" class="country-chip" :class="{chosen:selected.includes(country.code)}" :aria-label="`${countryLabel(country.code)} ${country.code}`" :aria-pressed="selected.includes(country.code)" :title="countryLabel(country.code)" :disabled="disabled" @click="choose(country.code)"><img :src="country.flagUrl" alt="" />{{country.code}}</button></div>
+  <button ref="trigger" type="button" role="combobox" class="country-trigger input" :aria-label="uiText(label)" :aria-expanded="open" :aria-controls="listId" aria-haspopup="listbox" :disabled="disabled" @click="toggle" @keydown.down.prevent="!open&&toggle()">
+   <template v-if="multiple">{{ uiText("更多国家") }}</template><template v-else-if="selectedCountry"><img :src="selectedCountry.flagUrl" alt="" />{{selectedCountry.code}}</template><template v-else>{{modelValue||uiText(placeholder)}}</template><span class="country-chevron" aria-hidden="true">⌄</span>
   </button>
   <Teleport to="body"><div v-if="open" ref="panel" class="country-popover" :style="position" @keydown="key">
-   <input ref="searchInput" v-model="search" type="search" class="input country-search" placeholder="搜索二字码 / 中文名" aria-label="搜索国家" :aria-controls="listId" :aria-activedescendant="matches.length?`${listId}-${active}`:undefined" @input="active=0" />
-   <div :id="listId" class="country-options" role="listbox" :aria-label="label" :aria-multiselectable="multiple||undefined">
-    <button v-if="!multiple&&clearable&&!search" type="button" class="country-clear" @click="choose('')">{{placeholder}}</button>
-    <button v-for="(country,index) in matches" :id="`${listId}-${index}`" :key="country.code" type="button" role="option" class="country-option" :data-index="index" :class="{focused:index===active}" :aria-label="`${country.name} ${country.code}`" :aria-selected="multiple?selected.includes(country.code):selectedCountry?.code===country.code" :title="country.name" @click="choose(country.code)"><img :src="country.flagUrl" alt="" /><span>{{country.code}}</span><span v-if="multiple&&selected.includes(country.code)" class="country-check">✓</span></button>
-   </div><p v-if="!matches.length" class="country-empty">未找到匹配国家</p><div class="country-count">{{matches.length}} 个国家及地区</div>
+   <input ref="searchInput" v-model="search" type="search" class="input country-search" :placeholder='uiText("搜索二字码 / 中文名")' :aria-label='uiText("搜索国家")' :aria-controls="listId" :aria-activedescendant="matches.length?`${listId}-${active}`:undefined" @input="active=0" />
+   <div :id="listId" class="country-options" role="listbox" :aria-label="uiText(label)" :aria-multiselectable="multiple||undefined">
+    <button v-if="!multiple&&clearable&&!search" type="button" class="country-clear" @click="choose('')">{{uiText(placeholder)}}</button>
+    <button v-for="(country,index) in matches" :id="`${listId}-${index}`" :key="country.code" type="button" role="option" class="country-option" :data-index="index" :class="{focused:index===active}" :aria-label="`${countryLabel(country.code)} ${country.code}`" :aria-selected="multiple?selected.includes(country.code):selectedCountry?.code===country.code" :title="countryLabel(country.code)" @click="choose(country.code)"><img :src="country.flagUrl" alt="" /><span>{{country.code}}</span><span v-if="multiple&&selected.includes(country.code)" class="country-check">✓</span></button>
+   </div><p v-if="!matches.length" class="country-empty">{{ uiText("未找到匹配国家") }}</p><div class="country-count">{{matches.length}} {{ uiText("个国家及地区") }}</div>
   </div></Teleport>
  </div>
 </template>

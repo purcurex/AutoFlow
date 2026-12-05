@@ -8,7 +8,7 @@ export function actualChannelChineseName(value: unknown): string | null {
 }
 
 function channelValue(channel: Row | null | undefined) {
-  const name = actualChannelChineseName(channel?.name), code = text(channel?.number)
+  const name = actualChannelChineseName(channel?.name), code = text(channel?.hzkj_channel_code)
   return name || code ? { name, code } : null
 }
 
@@ -21,7 +21,7 @@ const hasPackageChannel = (row: Row) => owns(row, 'hzkj_channel_name') || owns(r
 export function collectedActualChannels(raw: Row | undefined) {
   const packages = packageRows(raw)
   const values = packages.some(hasPackageChannel)
-    ? packages.map(row => owns(row, 'hzkj_channel_name') ? channelValue({ name: row.hzkj_channel_name }) : channelValue(row.hzkj_channel))
+    ? packages.map(row => owns(row, 'hzkj_channel_name') ? channelValue({ ...row.hzkj_channel, name: row.hzkj_channel_name, hzkj_channel_code: row.hzkj_channel_code ?? row.hzkj_channel?.hzkj_channel_code }) : channelValue(row.hzkj_channel))
     : [channelValue(raw?.hzkj_logistics_channel)]
   const channels = values.filter((channel): channel is NonNullable<typeof channel> => channel !== null)
   const unique = channels.filter((channel, index) => channels.findIndex(other => other.name === channel.name && other.code === channel.code) === index)
@@ -50,7 +50,7 @@ export function withCollectedActualChannel(display: Row, raw: Row | undefined, c
   if (hasPackages) return { ...display, logisticsChannels: channels,
     trackingNumber: packages.length === 1 ? text(packages[0].hzkj_tracking_number) : null,
     logisticsInfo: packages.map(row => {
-    const channel = owns(row, 'hzkj_channel_name') ? channelValue({name: row.hzkj_channel_name}) : channelValue(row.hzkj_channel)
+    const channel = owns(row, 'hzkj_channel_name') ? channelValue({ ...row.hzkj_channel, name: row.hzkj_channel_name, hzkj_channel_code: row.hzkj_channel_code ?? row.hzkj_channel?.hzkj_channel_code }) : channelValue(row.hzkj_channel)
     return { carrierName: null, channelName: channel?.name ?? null, channelCode: channel?.code ?? null,
       packageNumber: text(row.hzkj_combofield), packageTrackingNumber: text(row.hzkj_tracking_number),
       trackingFieldProvided: owns(row, 'hzkj_tracking_number'), source: 'fulfillment_package' }
@@ -71,7 +71,7 @@ export function withCollectedOrderLogistics(display: Row, raw: Row | undefined, 
   const documents: Row[] = Array.isArray(display.dispatchDocuments) ? display.dispatchDocuments : []
   const logisticsInfo = documents.filter(doc => (doc.association?.state ?? 'verified') === 'verified'
     && doc.rawInterceptStatus !== 'CANCELLED' && doc.deliveryStatus !== 'CANCELLED').map(doc => ({
-      channelName: text(doc.channelName), channelCode: text(doc.channelCode),
+      channelName: text(doc.channelName), channelCode: doc.channelCodeField === 'hzkj_channel_code' ? text(doc.channelCode) : null,
       trackingNumbers: (Array.isArray(doc.trackingNumbers) ? doc.trackingNumbers : [])
         .filter((t: Row) => t.type === 'full' && text(t.number))
         .map((t: Row) => ({type: 'full', number: text(t.number)!})),

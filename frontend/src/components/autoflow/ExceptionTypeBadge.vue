@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText } from '@/i18n/ui-text'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { canFilterTaskStatus, taskStatusLabels } from '@/utils/workbench-status'
@@ -13,7 +14,7 @@ const label = computed(() => canFilterTaskStatus('exceptions', props.type)
 <template>
   <WorkbenchStatusBadge v-if="label" class="exception-type-badge" :class="{ compact }"
     :data-exception-type="type" :style="{ '--badge-ink': `var(--color-exception-${type})` }"
-    :title="reason || undefined" :tabindex="reason ? 0 : undefined">{{ label }}</WorkbenchStatusBadge>
+    :title="reason ? uiText(reason) : undefined" :tabindex="reason ? 0 : undefined">{{ label }}</WorkbenchStatusBadge>
 </template>
 
 <style scoped>

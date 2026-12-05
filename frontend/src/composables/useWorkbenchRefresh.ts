@@ -1,3 +1,5 @@
+import { isMobileQueryMode } from '@/mobile/query-mode'
+import { createRequestId } from '@/utils/request-id'
 import { computed, onBeforeUnmount, onMounted, provide, ref, watch, type ComputedRef, type InjectionKey } from 'vue'
 import { getWorkbenchQueryVersion, getCollectedSyncStatus, requestCollectedSync, getCollectedSyncJob, type CollectedSyncJob, type WorkbenchReplicaSnapshot } from '@/api/workbench-replica'
 import { captureSession, isCurrentSession, onSessionReset } from '@/utils/session'
@@ -12,6 +14,8 @@ export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false)
  const active=computed(()=>job.value?.state==='pending'||job.value?.state==='running'||job.value?.state==='cancelled'&&job.value.sharedState==='running')
  let lastJobRead=0,disposed=false,checking=false,timer:ReturnType<typeof setTimeout>|undefined,failures=0,version:string|undefined,pending:string|undefined,attempted:string|undefined,publishing=false,requestKey:string|undefined
  const controller=new AbortController(),session=captureSession()
+ const minPollMs=isMobileQueryMode()?30000:5000
+ let pollMs=minPollMs
  let reloadRevision:string|undefined,awaitingReload=false,recoveryAttempts=0,retryNotBefore=0
  watch(()=>list.retryAfterMs?.value,delay=>{if(delay)retryNotBefore=Date.now()+delay;else recoveryAttempts=0},{immediate:true})
  const valid=()=>!disposed&&!controller.signal.aborted&&isCurrentSession(session)
@@ -35,16 +39,17 @@ export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false)
   if(next.state==='succeeded'||next.state==='failed'){
    error.value=next.state==='failed'
    notice.value=error.value?'sync_failed':'synced'
-   if(!initial&&(previous?.id!==next.id||previous.state!==next.state))pending=`job:${next.id}:${next.state}`
+   if(!initial&&next.state==='succeeded'&&(previous?.id!==next.id||previous.state!==next.state))pending=`job:${next.id}:${next.state}`
   }else{error.value=false;notice.value=next.state==='pending'?'queued':'syncing'}
  }
- function schedule(){clearTimeout(timer);if(valid()&&visible())timer=setTimeout(()=>void check(),Math.min(60000,5000*2**Math.min(failures,4)))}
+ function schedule(){clearTimeout(timer);if(valid()&&visible())timer=setTimeout(()=>void check(),Math.min(60000,pollMs*2**Math.min(failures,4)))}
  async function check(){
   if(!valid()||!visible()||checking)return
   checking=true
   try{
    const next=await getWorkbenchQueryVersion(controller.signal);if(!valid())return
    automatic.value=next.available;publishing=!!next.publishing
+   pollMs=Math.max(minPollMs,Math.min(60000,Number.isFinite(next.pollAfterMs)?next.pollAfterMs:minPollMs))
    if(next.available&&next.version){
     if(version&&version!==next.version||list.replica.value&&next.revision!==list.replica.value.revision)pending=next.version
     if(version!==next.version)recoveryAttempts=0
@@ -67,7 +72,7 @@ export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false)
   try{
    const status=await getCollectedSyncStatus(controller.signal);if(!valid())return
    if(!status.allowed||!status.enabled){notice.value='sync_unavailable';error.value=true;return}
-   requestKey??=crypto.randomUUID();const next=await requestCollectedSync(requestKey,controller.signal);if(!valid())return;accept(next);requestKey=undefined
+   requestKey??=createRequestId();const next=await requestCollectedSync(requestKey,controller.signal);if(!valid())return;accept(next);requestKey=undefined
    flush();schedule()
   }catch{if(valid()){error.value=true;notice.value='submit_failed'}}
   finally{if(valid())submitting.value=false}

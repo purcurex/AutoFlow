@@ -100,7 +100,11 @@ describe('已履约真实接口的客户付款期间能力边界', () => {
     expect(request).not.toHaveBeenCalled()
   })
 
-  it.each([{ completed: 'yes' }, { timeRange: '1y' }, { page: 0 }, { pageSize: 1001 }, { sortBy: 'unrecognized' }])('完成清单DTO仍拒绝非法输入：%j', filters => {
+  it.each([1000, 2000])('完成清单DTO接受合法分页条数：%s', pageSize => {
+    expect(validateSync(plainToInstance(ListFulfillmentOrdersDto, { ...completedQuery, pageSize }))).toHaveLength(0)
+  })
+
+  it.each([{ completed: 'yes' }, { timeRange: '1y' }, { page: 0 }, { pageSize: 2001 }, { sortBy: 'unrecognized' }])('完成清单DTO仍拒绝非法输入：%j', filters => {
     expect(validateSync(plainToInstance(ListFulfillmentOrdersDto, { ...completedQuery, ...filters })).length).toBeGreaterThan(0)
   })
 })

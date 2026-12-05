@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useRoute } from 'vue-router'
+import { isMobilePath } from '@/mobile/navigation'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Plus, RefreshCw } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
@@ -10,11 +12,12 @@ import { autoflowApi, type AutoFlowDashboard, type FollowUpStage } from '@/api/a
 import { useWorkbenchAccess } from '@/composables/useWorkbenchAccess'
 import { captureSession, isCurrentSession, sessionEpoch } from '@/utils/session'
 
+const route = useRoute()
 const { t, locale } = useI18n()
 const copy = (cn: string, en: string) => String(locale.value).startsWith('zh') ? cn : en
 const { roles, isAdmin, access } = useWorkbenchAccess()
 // Relocation preserves the former overview's display grant. The APIs still scope every query.
-const canViewOverview = computed(() => roles.value.includes('sales') && isAdmin.value
+const canViewOverview = computed(() => !isMobilePath(route.path) && roles.value.includes('sales') && isAdmin.value
   && (access.value?.chartVisibility === undefined || access.value.chartVisibility.sales_performance === true))
 const dashboard = ref<AutoFlowDashboard | null>(null)
 const stages = ref<FollowUpStage[]>([])

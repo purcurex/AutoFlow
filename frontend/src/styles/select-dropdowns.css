@@ -2,7 +2,8 @@ select[data-app-select] {
   appearance: none;
   -webkit-appearance: none;
   padding-right: 29px !important;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23818d9f' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
+  --app-select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23818d9f' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-image: var(--app-select-chevron) !important;
   background-position: right 9px center !important;
   background-repeat: no-repeat !important;
   cursor: pointer;
@@ -33,3 +34,23 @@ select[data-app-select]:focus { outline: none !important; box-shadow: none !impo
 .app-select-option[aria-disabled=true] { opacity: .4; cursor: not-allowed; }
 .app-select-group { padding: 7px 11px 3px; white-space: nowrap; color: #8793a7; font-size: 11px; }
 .dark .app-select-option[aria-selected=true] { color: #b4c2ef; }
+
+/* Mobile uses the same accessible options instead of the OS picker. */
+.mobile-app select[data-app-select]{appearance:none!important;-webkit-appearance:none!important;background-image:var(--app-select-chevron)!important;background-position:right 7px center!important;background-size:12px!important;padding-right:23px!important;background-color:var(--color-surface)!important;color:var(--color-text)}
+.mobile-app select[data-app-select]:focus{outline:none!important;border-color:var(--color-border)!important;box-shadow:none!important}
+.mobile-app select[data-app-select][data-app-select-keyboard]:focus{outline:2px solid color-mix(in srgb,var(--color-text-secondary) 35%,transparent)!important;outline-offset:2px}
+.mobile-app select[data-app-select][aria-expanded=true]{border-color:color-mix(in srgb,var(--color-text-secondary) 45%,var(--color-border))!important}
+.app-select-menu-mobile{border-color:var(--color-border);border-radius:10px;padding:5px;box-shadow:0 6px 20px #172b4514;max-width:calc(100vw - 16px);font-size:12px}
+.app-select-menu-mobile .app-select-option{min-height:36px;border-radius:6px;padding:9px 28px 9px 10px;white-space:normal;overflow-wrap:anywhere}
+.app-select-menu-mobile .app-select-option.is-active{background:color-mix(in srgb,var(--color-text-secondary) 8%,var(--color-surface))}
+.app-select-menu-mobile .app-select-option[aria-selected=true]{color:var(--color-text);font-weight:600;background:color-mix(in srgb,var(--color-text-secondary) 6%,var(--color-surface))}
+
+/* Phone selections fit the current label; color identifies the selection without a tick column. */
+:is(.mobile-app,body:has(.mobile-app) dialog) select[data-app-select]{width:var(--mobile-select-width,auto)!important;min-width:0!important;max-width:100%!important;flex:0 0 auto;font-size:12px!important;min-height:30px!important;height:30px!important;padding:4px 22px 4px 7px!important}
+.app-select-menu-mobile{padding:4px;max-width:min(180px,calc(100vw - 16px))!important;scrollbar-width:none}
+.app-select-menu-mobile .app-select-option{padding:9px 10px;min-height:36px;line-height:18px;white-space:normal}
+.app-select-menu-mobile .app-select-option[aria-selected=true]::after{content:none}
+.app-select-menu-mobile .app-select-option[aria-selected=true]{font-weight:600;background:color-mix(in srgb,var(--color-primary) 9%,var(--color-surface));color:var(--color-primary)}
+
+/* A long selected name may move below its field label instead of being squeezed. */
+:is(.mobile-app,body:has(.mobile-app) dialog) label:has(>select[data-app-select]){flex-wrap:wrap!important}

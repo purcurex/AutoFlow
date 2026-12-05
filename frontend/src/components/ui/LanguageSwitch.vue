@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText } from '@/i18n/ui-text'
 import { computed, ref } from 'vue'
 import { ChevronDown } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
@@ -29,7 +30,7 @@ onClickOutside(root, () => { open.value = false })
   <div ref="root" class="relative">
     <button
       type="button"
-      class="flex h-10 w-[140px] items-center gap-2 rounded-md border border-slate-200 bg-white px-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:bg-[var(--color-surface)] dark:text-slate-100 dark:hover:bg-[#20242b]"
+      class="flex h-10 w-[180px] items-center gap-2 rounded-md border border-slate-200 bg-white px-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:bg-[var(--color-surface)] dark:text-slate-100 dark:hover:bg-[#20242b]"
       :aria-label="$t('common.language')"
       :aria-expanded="open"
       aria-haspopup="menu"
@@ -37,13 +38,13 @@ onClickOutside(root, () => { open.value = false })
       @keydown.esc="open = false"
     >
       <img :src="current.flag" alt="" class="h-4 w-6 rounded-[2px] object-cover shadow-sm" />
-      <span class="flex-1 whitespace-nowrap text-left">{{ current.label }}</span>
+      <span class="flex-1 whitespace-nowrap text-left">{{ uiText(current.label) }}</span>
       <ChevronDown class="h-4 w-4 transition-transform" :class="open ? 'rotate-180' : ''" />
     </button>
 
     <div
       v-if="open"
-      class="absolute right-0 top-full z-50 mt-1.5 w-[140px] overflow-hidden rounded-md border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-[var(--color-surface)]"
+      class="absolute right-0 top-full z-50 mt-1.5 w-[180px] overflow-hidden rounded-md border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-[var(--color-surface)]"
       role="menu"
     >
       <button
@@ -56,7 +57,7 @@ onClickOutside(root, () => { open.value = false })
         @click="changeLocale(option.value)"
       >
         <img :src="option.flag" alt="" class="h-4 w-6 rounded-[2px] object-cover shadow-sm" />
-        <span class="flex-1 whitespace-nowrap">{{ option.label }}</span>
+        <span class="flex-1 whitespace-nowrap">{{ uiText(option.label) }}</span>
       </button>
     </div>
   </div>

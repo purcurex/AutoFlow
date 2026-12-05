@@ -45,6 +45,38 @@ integration('dashboard receipt date diagnostics in PostgreSQL TEMP tables', () =
     expect(await run({ warehouseCode: 'WH2', currency: 'USD' })).toMatchObject({ orderCount: 0, missingPaidAtCount: 2, missingPaidAtBreakdown: { unpaid: 0, paid: 0, unknown: 2 } })
     expect(await run({ employeeIds: [] })).toMatchObject({ orderCount: 0, missingPaidAtCount: 0, missingPaidAtBreakdown: { unpaid: 0, paid: 0, unknown: 0 } })
   })
+  it.each(['department_receipts', 'salesperson_receipts', 'customer_orders', 'order_volume'])('omits paid zero-amount date warnings in %s without dropping dated zero-amount records', async chartId => {
+    await client.query('SAVEPOINT paid_zero')
+    try {
+      await client.query(`UPDATE hz_fop_collected_analytics_facts SET raw=raw||'{"hzkj_total_amount":"0.00"}'::jsonb`)
+      const result = await run({ chartId })
+      expect(result).toMatchObject({ orderCount: 1, missingAmountCount: 0, missingPaidAtCount: chartId === 'order_volume' ? 4 : 0,
+        missingPaidAtBreakdown: { paid: 0, unpaid: chartId === 'order_volume' ? 2 : 0, unknown: chartId === 'order_volume' ? 2 : 0 } })
+      if (chartId !== 'order_volume') expect(result.amountsByCurrency).toEqual([{ currency: 'USD', amount: '0.00', orderCount: 1 }])
+    } finally { await client.query('ROLLBACK TO SAVEPOINT paid_zero') }
+  })
+  it('retains paid date warnings for positive, negative, tiny nonzero and unknown amounts', async () => {
+    await client.query('SAVEPOINT nonzero_or_unknown')
+    try {
+      for (const amount of ['12.34', '-0.59', '0.0001', null, '', 'invalid']) {
+        await client.query(`UPDATE hz_fop_collected_analytics_facts SET raw=raw||$1::jsonb WHERE source_id='paid-missing'`, [JSON.stringify({ hzkj_total_amount: amount })])
+        expect(await run({ chartId: 'department_receipts' })).toMatchObject({ missingPaidAtCount: 1, missingPaidAtBreakdown: { paid: 1, unpaid: 0, unknown: 0 } })
+      }
+    } finally { await client.query('ROLLBACK TO SAVEPOINT nonzero_or_unknown') }
+  })
+  it('uses the paid stock order amount for date warnings and preserves nonzero or missing stock amounts', async () => {
+    await client.query('SAVEPOINT stock_zero')
+    try {
+      // Stock payment is recorded by order status even when receipt status is empty.
+      for (const [id, amount, paidAt] of [['stock-zero', '0.00', null], ['stock-nonzero', '0.59', null], ['stock-missing', null, null], ['stock-dated', '0.00', '2026-11-05']]) {
+        await client.query(`INSERT INTO hz_fop_collected_analytics_facts VALUES('b','100000','stock',$1,$1,$2,'alice',$3,$4,1,'C','USD')`, [id, paidAt,
+          JSON.stringify({ hzkj_orderstatus: '2', hzkj_receipt_status: '', hzkj_stock_type: '1', hzkj_refund_status: 'none', hzkj_order_amount: amount }),
+          JSON.stringify({ warehouse: { number: 'WH1' }, scope: { verified: true, companyId: '100000' }, sourceOwnershipVerified: true })])
+      }
+      expect(await run({ chartId: 'department_receipts' })).toMatchObject({ orderCount: 2, missingPaidAtCount: 3, missingPaidAtBreakdown: { paid: 3, unpaid: 0, unknown: 0 }, amountsByCurrency: [{ amount: '0.00', orderCount: 1 }] })
+      expect(await run({ chartId: 'order_volume', entityType: 'stock' })).toMatchObject({ orderCount: 1, missingPaidAtCount: 2, missingPaidAtBreakdown: { paid: 2, unpaid: 0, unknown: 0 } })
+    } finally { await client.query('ROLLBACK TO SAVEPOINT stock_zero') }
+  })
   it('omits free samples and samples without a receipt from missing-date diagnostics, retains paid sample income',async()=>{
     await client.query('SAVEPOINT samples')
     try {

@@ -3110,5 +3110,65 @@
       ".runtime/sync-read-stability/all-charts-lists-http.json",
       ".runtime/sync-read-stability/ui.jpg"
     ]
+  },
+  "zeroAmountPaidDateWarning20261204": {
+    "verifiedAt": "2026-12-05T03:05:10.173Z",
+    "scope": "首页部门业绩、业务员业绩、客户订单、订单量分析的已收款缺日期提示",
+    "rule": "只排除已收款且订单金额明确为0的缺日期记录；非零、缺失及无效金额继续提示，保留权限和其他诊断。",
+    "sourceWritesPerformed": false,
+    "period": {
+      "from": "2026-11-01",
+      "to": "2026-11-30",
+      "department": "营销中心",
+      "warehouse": "全部",
+      "currency": "USD"
+    },
+    "localCheck": {
+      "beforePaidUndated": 23,
+      "excludedZeroAmount": 23,
+      "afterPaidUndated": 0,
+      "orderCountBeforeAndAfter": 17382,
+      "amountBeforeAndAfter": "287477.16",
+      "currency": "USD"
+    },
+    "checks": {
+      "postgresTempTableRegression": {
+        "passed": 12,
+        "redBeforeChange": 5,
+        "covers": [
+          "四图表零金额免提示",
+          "非零、负数、小额及缺失或无效金额保留",
+          "已支付备货状态识别",
+          "有日期零金额计入笔数",
+          "仓库、币种、员工范围",
+          "样品例外和金额兜底"
+        ]
+      },
+      "frontendChartRegression": {
+        "passed": 102
+      },
+      "backendBuild": "passed",
+      "ui": {
+        "theme": "purple/light",
+        "viewport": "2560x1440",
+        "result": "本地服务更新后，部门业绩分析11月显示17382笔与$287477.16，未出现已收款缺日期提示。"
+      },
+      "backendFullRegression": {
+        "passedSuites": 230,
+        "skippedSuites": 29,
+        "passedTests": 2868,
+        "skippedTests": 257,
+        "failedTests": 0,
+        "paymentDateDatabaseOptIn": true
+      }
+    },
+    "evidence": [
+      ".runtime/zero-paid-date-before-20261204.json",
+      ".runtime/zero-paid-date-after-20261204.json",
+      ".runtime/zero-paid-date-backend-tests-20261204.log",
+      ".runtime/zero-paid-date-frontend-tests-20261204.log",
+      ".runtime/zero-paid-date-build-20261204.log"
+    ],
+    "cacheVersionUpdated": true
   }
 }

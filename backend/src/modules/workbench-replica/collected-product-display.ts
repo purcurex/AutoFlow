@@ -1,6 +1,6 @@
 import { isVirtualProduct } from '../fop-data/physical-business-lines'
 type Line = Record<string, any>
-type Product = { source_id: string; sku: string | null; carrier: string | null; variant?: string | null; variantProvided?: boolean; pickingName?: string | null; nameProvided?: boolean }
+type Product = { source_id: string; sku: string | null; carrier: string | null; variant?: string | null; variantProvided?: boolean; pickingName?: string | null; nameProvided?: boolean; englishPickingName?: string | null; englishNameProvided?: boolean }
 const text = (value: unknown): string | null => typeof value === 'string' && value.trim() ? value.trim() : null
 const virtual = isVirtualProduct
 export function physicalProductsFirst<T extends Line>(lines: readonly T[]): T[] {
@@ -15,7 +15,7 @@ export async function collectedProductLines(db: { query: (sql: string, params: a
   const skus = [...new Set(lines.map(line => text(line.sku)).filter((sku): sku is string => sku !== null))]
   if (!lines.length) return lineSets
   const products: Product[] = ids.length || skus.length ? await db.query(
-    `SELECT source_id, raw->>'name' AS "pickingName", raw ? 'name' AS "nameProvided", raw->>'number' AS sku, raw->'hzkj_good'->>'hzkj_good_carrier' AS carrier, raw->>'hzkj_sku_value' AS variant, raw ? 'hzkj_sku_value' AS "variantProvided"
+    `SELECT source_id, raw->>'hzkj_name' AS "englishPickingName", raw ? 'hzkj_name' AS "englishNameProvided", raw->>'name' AS "pickingName", raw ? 'name' AS "nameProvided", raw->>'number' AS sku, raw->'hzkj_good'->>'hzkj_good_carrier' AS carrier, raw->>'hzkj_sku_value' AS variant, raw ? 'hzkj_sku_value' AS "variantProvided"
      FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type='product'
      AND (source_id=ANY($2::text[]) OR raw->>'number'=ANY($3::text[]))`, [batchId, ids, skus]) : []
   const byId = new Map(products.map(product => [product.source_id, product]))
@@ -27,6 +27,6 @@ export async function collectedProductLines(db: { query: (sql: string, params: a
     const product = candidate && (!sku || candidate.sku === sku) ? candidate : undefined
     const isVirtual = sku === 'HZ000020-001' || product?.carrier === '2' ? true :
       product && ['0', '1'].includes(product.carrier ?? '') ? false : typeof line.isVirtual === 'boolean' ? line.isVirtual : null
-    return { ...line, ...(product?.nameProvided ? {name:text(product.pickingName) ?? ''} : {}), ...(product?.variantProvided ? {variant:text(product.variant) ?? ''} : {}), isVirtual }
+    return { ...line, ...(product?.englishNameProvided ? {englishPickingName:text(product.englishPickingName) ?? ''} : {}), ...(product?.nameProvided ? {name:text(product.pickingName) ?? ''} : {}), ...(product?.variantProvided ? {variant:text(product.variant) ?? ''} : {}), isVirtual }
   })))
 }

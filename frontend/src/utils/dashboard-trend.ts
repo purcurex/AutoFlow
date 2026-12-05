@@ -1,3 +1,4 @@
+import { uiText } from '@/i18n/ui-text'
 import type { DashboardTrendResult,TrendPoint } from '@/api/local-dashboard-analytics'
 import { formatKnownCurrency } from './currency'
 export type TrendMetric='orders'|'quantity'|'amount'|'registrations'
@@ -17,7 +18,7 @@ export function trendChart(data:DashboardTrendResult,metric:TrendMetric,label:st
  const format=(v:unknown)=>v==null?'—':money?formatKnownCurrency(Number(v),data.currency??'USD'):Number(v).toLocaleString('zh-CN')
  return {tooltip:{trigger:'axis' as const,renderMode:'richText' as const,confine:true,formatter:(raw:unknown)=>{
   const p=(Array.isArray(raw)?raw[0]:raw) as {dataIndex:number};const row=points[p.dataIndex];if(!row)return ''
-  return [`${row.period}${data.grain==='month'?'（所选日期内）':''}`,`${label}：${format(value(row))}`,...(money&&row.fullStockAmount!==undefined?[`订单金额：${format(row.fulfillmentAmount)}`,`备货金额：${format(row.fullStockAmount)}`]:[]),...(metric==='amount'||metric==='quantity'?[`订单数：${row.orderCount.toLocaleString('zh-CN')}`]:[])].join('\n')
+  return [`${row.period}${data.grain==='month'?uiText('（所选日期内）'):''}`,`${label}：${format(value(row))}`,...(money&&row.fullStockAmount!==undefined?[`${uiText("订单金额：")}${format(row.fulfillmentAmount)}`,`${uiText("备货金额：")}${format(row.fullStockAmount)}`]:[]),...(metric==='amount'||metric==='quantity'?[`${uiText("订单数：")}${row.orderCount.toLocaleString('zh-CN')}`]:[])].join('\n')
  }},grid:{left:16,right:24,top:38,bottom:22,containLabel:true},xAxis:{type:'category' as const,boundaryGap:false,data:points.map(p=>p.period),axisLabel:{hideOverlap:true}},
  yAxis:{type:'value' as const,...(money?{axisLabel:{formatter:format}}:{minInterval:1})},
  series:[{name:label,type:'line' as const,smooth:false,connectNulls:false,showSymbol:points.length<=40,symbolSize:6,lineStyle:{width:2},itemStyle:{color:dark?'#91a6ff':'#5c72d4'},areaStyle:{color:dark?'rgba(145,166,255,0.08)':'rgba(92,114,212,0.06)'},data:points.map(p=>value(p)==null?null:Number(value(p)))}]}

@@ -4,7 +4,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { ModuleRef } from '@nestjs/core'
 import { FOP_DATA_PROVIDER, FopDataProvider } from '../fop-data/fop-data.types'
 import { InjectRepository } from '@nestjs/typeorm'
-import { ILike, In, IsNull, Repository } from 'typeorm'
+import { EntityManager, ILike, In, IsNull, Repository } from 'typeorm'
 import { OrganizationEmployeeEntity } from '../organization/organization-employee.entity'
 import { OrganizationNodeEntity } from '../organization/organization-node.entity'
 import * as bcrypt from 'bcrypt'
@@ -90,8 +90,9 @@ export class UsersService {
     return workbenchAccount(updated)
   }
 
-  async findById(id: string): Promise<User | null> {
-    return this.usersRepository.findOne({ where: { id } })
+  async findById(id: string, manager?: EntityManager): Promise<User | null> {
+    // Snapshot reads must reuse their leased connection to avoid pool starvation.
+    return manager ? manager.findOne(User, { where: { id } }) : this.usersRepository.findOne({ where: { id } })
   }
 
   /** 仅通过已绑定租户/认证用户定位当前账号，不按用户名或姓名推测账号归属。 */

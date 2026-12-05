@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText } from '@/i18n/ui-text'
 import LeadRegistrationList from '@/components/leads/LeadRegistrationList.vue'
 import { computed, ref, watch } from 'vue'
 import {
@@ -12,6 +13,8 @@ import {
 } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
+import { isMobilePath } from '@/mobile/navigation'
+import { useAutoFlowStore } from '@/stores'
 import { useCrmMockStore } from '@/stores/crm-mock'
 import { AppLayout } from '@/components/layout'
 import { EmptyState, PageHeader, StatusBadge } from '@/components/ui'
@@ -21,8 +24,8 @@ import { leadCustomerName } from '@/utils/leadDisplay'
 import { groupLeadsByWorkflow } from '@/utils/leadGrouping'
 import { withReturnTo } from '@/composables/useReturnNavigation'
 
-const store = useCrmMockStore()
 const route = useRoute()
+const store = isMobilePath(route.path) ? useAutoFlowStore() : useCrmMockStore()
 const { t, locale } = useI18n()
 const view = ref<'list' | 'workflow'>('list')
 const query = ref('')
@@ -80,7 +83,7 @@ function formatDate(value: string) {
         :description="t('leads.groupedDescription')"
       />
 
-      <div class="lead-view-tabs"><button class="btn lead-view-tab" :class="{ active: view==='list' }" :aria-pressed="view==='list'" @click="view='list'">线索登记列表</button><button class="btn lead-view-tab" :class="{ active: view==='workflow' }" :aria-pressed="view==='workflow'" @click="view='workflow'">按开发任务查看</button></div>
+      <div class="lead-view-tabs"><button class="btn lead-view-tab" :class="{ active: view==='list' }" :aria-pressed="view==='list'" @click="view='list'">{{ uiText("线索登记列表") }}</button><button class="btn lead-view-tab" :class="{ active: view==='workflow' }" :aria-pressed="view==='workflow'" @click="view='workflow'">{{ uiText("按开发任务查看") }}</button></div>
       <LeadRegistrationList v-if="view==='list'" />
       <template v-else>
       <div class="panel mb-4 flex flex-col gap-3 p-3 sm:flex-row sm:items-center">

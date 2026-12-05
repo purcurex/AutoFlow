@@ -1,4 +1,4 @@
-import { analyticsQuery } from '@/utils/analytics-cache'
+import { analyticsQuery, type AnalyticsQueryOptions } from '@/utils/analytics-cache'
 import { localQueryRetryDelay } from './fop-access'
 import { getFopOrders, type FopOrderQueue } from './fop-orders'
 import { getWorkbenchAccess } from './workbench-access'
@@ -18,8 +18,8 @@ export function isWorkbenchScopeError(cause: unknown): boolean {
     || ['fop_binding_required', 'fop_binding_changed', 'fop_permission_denied', 'business_access_disabled', 'business_scope_required', 'local_organization_scope_required', 'chart_access_denied', 'chart_scope_changed', 'timestamp_ownership_projection_pending'].includes(error?.code ?? '')
 }
 export type DashboardPending = Pick<FopDashboardData, 'queues' | 'queueStates' | 'queueBreakdown' | 'integratedQueues' | 'tasks'>
-export function getWorkbenchDashboardCounts(): Promise<DashboardPending> {
-  return analyticsQuery('/workbench/dashboard-counts',{},loadWorkbenchDashboardCounts,{force:true})
+export function getWorkbenchDashboardCounts(options:AnalyticsQueryOptions={force:true}): Promise<DashboardPending> {
+  return analyticsQuery('/workbench/dashboard-counts',{},loadWorkbenchDashboardCounts,options)
 }
 async function loadWorkbenchDashboardCounts(): Promise<DashboardPending> {
   const session = captureSession()

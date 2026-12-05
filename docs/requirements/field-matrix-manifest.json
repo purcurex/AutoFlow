@@ -17,7 +17,7 @@
     },
     {
       "path": "backend/src/modules/fop-data/collected-native-facts.ts",
-      "sha256": "a699d4495a354cde376d8935bc1c3618dba9f476f33d963c127ee70d4d90d6ae"
+      "sha256": "f53120236456258845129216ace7abe9ad2976454fe2cfac5df16c43069bc81e"
     },
     {
       "path": "backend/src/modules/fop-data/collected-order-money.ts",
@@ -89,7 +89,7 @@
     },
     {
       "path": "backend/src/modules/workbench-replica/collected-product-display.ts",
-      "sha256": "0336bb2bf08647ea94e3f3d0f119136411b26888517a0e7e18cafe2d1c5eb5ac"
+      "sha256": "1d1ad60120999e047b074ad99b79555d8e693fb4c1c5ea3e2de878c9df3cd8bb"
     },
     {
       "path": "backend/src/modules/workbench-replica/collected-workbench-query.ts",
@@ -97,11 +97,11 @@
     },
     {
       "path": "backend/src/modules/workbench-replica/collected-workbench.service.ts",
-      "sha256": "c393c61f7c321876bcb35696ba050d7bb921a15bf3f4f82daf9136b9c8bc36cd"
+      "sha256": "e4608029487282d9e01f62af1b13894b0cc188e68445cdb54e09e114709fb3c2"
     },
     {
       "path": "backend/src/modules/workbench-replica/dashboard-analytics-query.ts",
-      "sha256": "2ab1206bc136c17ecebda6cc91fe4b69f345171b93f7a9b75930503b57f1ace3"
+      "sha256": "168bd0c94840a716a39641b2a2d84700732566c9ea3f8d5c8a6e62f7813db43e"
     },
     {
       "path": "backend/src/modules/workbench-replica/order-progress.ts",
@@ -121,7 +121,7 @@
     },
     {
       "path": "backend/src/modules/workbench-replica/timestamp-projection-normalizer.ts",
-      "sha256": "0112cf3ca2af975b453bae19811fe4dd37e43fd4fda2ab13c6a7300bface9bfb"
+      "sha256": "430298e4f97f6c9792504b8851a7eed1dad175488440df24a475fef9cd9af873"
     },
     {
       "path": "docs/requirements/api-integration-verification-20261116.json",
@@ -129,27 +129,27 @@
     },
     {
       "path": "frontend/src/components/autoflow/PurchaseReturnOrdersTable.vue",
-      "sha256": "6ba0b5b68859d3b0d3c372a712b45ced2d1ae904b08bd4233791d180f5d667a1"
+      "sha256": "edda679d9b4987f257ba16c009af687175cfb8e8f35afa766658f3bd12fce2ff"
     },
     {
       "path": "frontend/src/components/autoflow/RmaOrdersTable.vue",
-      "sha256": "ff6f4386f7b5a23483b41e3624dfdc29dbf1a148edbcaf648a321ea442ecf62a"
+      "sha256": "9089f97da7651ebaddc54277ba9c5ff83cc8675fd78fdc5b5b9d96e784e7e038"
     },
     {
       "path": "frontend/src/views/autoflow/FopOrdersView.vue",
-      "sha256": "b2c4fd009b49661fc3d562521f093ebe69c0f52181c3066a92a8ed34b3924597"
+      "sha256": "8b0235ad5c2069d27ff403bcb1e98ce514ac82aa50f2b63233fef3b5a7fe89dd"
     },
     {
       "path": "frontend/src/views/autoflow/PurchaseGroupsView.vue",
-      "sha256": "8869ba034afb6f6342f01b2275c27215cb10577c4bb268ed208bd6df6cb597ca"
+      "sha256": "2b5b7f7edf80ebcc192c5da68841d459e1ac20f87a6c132cd9ac773bda9a7c79"
     },
     {
       "path": "frontend/src/views/autoflow/ReceiptNoticesView.vue",
-      "sha256": "1d0d111a25e84e95f709613fffafeec37321fbfca15e34c29c1c3290fa070b43"
+      "sha256": "8c54e605ea5be4f66b67237c9ef3215b84744f4811dd53332a59b9d65a0dafae"
     },
     {
       "path": "frontend/src/views/autoflow/StockOrdersView.vue",
-      "sha256": "2fa6607709e86263ac6005211f42e0805445d0ff4defe31acf064fadec78dc1a"
+      "sha256": "59d91eb8126f9454120a8beda1c860c5e54b8d267e97479fc5c44fb38809dc0b"
     },
     {
       "path": "frontend/src/views/autoflow/WorkbenchView.vue",

@@ -48,3 +48,8 @@ it('counts customer creations through exact current UserField/account IDs, filte
  expect(summary.sql).toContain("('month',")
  expect(summary.sql).toContain("('day',")
 })
+it('counts paid fulfillment separately from full-stock revenue in the same filtered scope',()=>{
+ const {sql}=dashboardAnalyticsQuery({...input,chartId:'salesperson_receipts',currency:'USD'})
+ expect(sql).toContain("'fulfillmentOrderCount',(SELECT count(*)::int FROM filtered WHERE entity_type='fulfillment')")
+ expect(sql).toContain("'fullStockAmount',(SELECT CASE WHEN count(order_amount)=count(*) THEN coalesce(sum(order_amount),0)::text END FROM filtered WHERE entity_type='stock')")
+})

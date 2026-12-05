@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText } from '@/i18n/ui-text'
 import { computed,onBeforeUnmount,onMounted,ref,useId,watch } from 'vue'
 import { ChartColumnDecreasing,X } from 'lucide-vue-next'
 import EChart from './EChart.vue'
@@ -22,11 +23,11 @@ const percent=(value:number)=>amount.value!==null&&amount.value>0?`${(value/amou
 const option=computed(()=>({
  tooltip:{trigger:'axis' as const,renderMode:'richText' as const,confine:true,formatter:(raw:unknown)=>{
   const point=(Array.isArray(raw)?raw[0]:raw) as {dataIndex:number},row=data.value?.rows[point.dataIndex];if(!row)return ''
-  return [row.label,`订单金额：${row.fulfillmentAmount===null?'—':formatChartCurrency(Number(row.fulfillmentAmount??row.amount))}`,`备货金额：${row.fullStockAmount==null?'—':formatChartCurrency(Number(row.fullStockAmount))}`,`贡献占比：${percent(Number(row.amount))}`,`订单笔数：${row.orderCount.toLocaleString('zh-CN')} 笔`,...(row.customerOwnerName?[`业务员：${row.customerOwnerName}`]:[])].join('\n')
+  return [row.label,`${uiText("订单金额：")}${row.fulfillmentAmount===null?'—':formatChartCurrency(Number(row.fulfillmentAmount??row.amount))}`,`${uiText("备货金额：")}${row.fullStockAmount==null?'—':formatChartCurrency(Number(row.fullStockAmount))}`,`${uiText("贡献占比：")}${percent(Number(row.amount))}`,`${uiText("订单笔数：")}${row.orderCount.toLocaleString('zh-CN')}${uiText(" 笔")}`,...(row.customerOwnerName?[`${uiText("业务员：")}${row.customerOwnerName}`]:[])].join('\n')
  }},grid:{left:12,right:20,top:40,bottom:20,containLabel:true},
  xAxis:{type:'category' as const,data:data.value?.rows.map(r=>r.label)??[],axisTick:{show:false},axisLabel:{interval:0,rotate:limit.value===10?20:0,width:130,overflow:'truncate' as const}},
  yAxis:{type:'value' as const,axisLabel:{formatter:(value:number)=>formatChartCurrency(value)}},
- series:[{name:'收款业绩',type:'bar' as const,barMaxWidth:46,itemStyle:{borderRadius:[5,5,0,0]},label:{show:true,position:'top' as const,fontSize:11,formatter:(p:{value:number})=>formatChartCurrency(p.value)},data:data.value?.rows.map(r=>Number(r.amount))??[]}],
+ series:[{name:uiText('收款业绩'),type:'bar' as const,barMaxWidth:46,itemStyle:{borderRadius:[5,5,0,0]},label:{show:true,position:'top' as const,fontSize:11,formatter:(p:{value:number})=>formatChartCurrency(p.value)},data:data.value?.rows.map(r=>Number(r.amount))??[]}],
 }))
 function invalidate(){request++;data.value=undefined;busy.value=true;error.value=''}
 const schedule=useChartQuerySchedule(()=>load(),invalidate)
@@ -35,7 +36,7 @@ async function load(force=false,retain=false){
  schedule.cancel();const current=++request;if(!retain)data.value=undefined;busy.value=true;error.value=''
  const {comparison:_comparison,...base}=props.query
  try{const value=await getCustomerContribution({...base,dimension:props.target.dimension,id:props.target.id},{force});if(current===request){refresh.updated(value);chartCreated.value||=!!value.rows.length;if(JSON.stringify(data.value)!==JSON.stringify(value))data.value=value}}
- catch{if(current===request){data.value=undefined;error.value='客户贡献暂不可用，请重试或检查数据权限。'}}
+ catch{if(current===request){data.value=undefined;error.value=uiText('客户贡献暂不可用，请重试或检查数据权限。')}}
  finally{if(current===request)busy.value=false}
 }
 watch(()=>[props.target.id,props.target.dimension,props.query],(_value,previous)=>{if(previous)schedule.schedule();else void load()},{immediate:true})
@@ -45,12 +46,12 @@ onBeforeUnmount(()=>{request++;stop();dialog.value?.close();if(opener?.isConnect
 </script>
 <template>
  <Teleport to="body"><dialog ref="dialog" class="customer-contribution-dialog" :aria-labelledby="titleId" aria-modal="true" @cancel.prevent="emit('close')" @click.self="emit('close')">
-  <header><div class="heading"><ChartColumnDecreasing :size="21"/><div><h2 :id="titleId">{{target.name}} · 客户业绩贡献</h2><p>客户订单分析</p></div></div><ChartUpdateStatus :busy="busy" :as-of="data?.asOf"/><button ref="closeButton" class="close" aria-label="关闭客户贡献" @click="emit('close')"><X :size="19"/></button></header>
+  <header><div class="heading"><ChartColumnDecreasing :size="21"/><div><h2 :id="titleId">{{target.name}} {{ uiText("· 客户业绩贡献") }}</h2><p>{{ uiText("客户订单分析") }}</p></div></div><ChartUpdateStatus :busy="busy" :as-of="data?.asOf"/><button ref="closeButton" class="close" :aria-label='uiText("关闭客户贡献")' @click="emit('close')"><X :size="19"/></button></header>
   <div class="body">
-   <div class="toolbar"><label>分析对象<select :value="selected" aria-label="客户贡献分析对象" @change="emit('select',targets[Number(($event.target as HTMLSelectElement).value)]!)"><option v-for="(t,index) in targets" :key="`${t.dimension}:${t.id}`" :value="index">{{t.dimension==='department'?'部门 · ':'业务员 · '}}{{t.name}}</option></select></label><span class="ranking">前 {{limit}} 名<span> · 按金额排序</span></span></div>
-   <div class="context"><span>{{query.from}} — {{query.to}}</span><span>{{scope}}</span><span>收款日期 · UTC+8</span></div>
-   <div class="totals"><div><span>收款合计</span><strong>{{amount===null?'—':formatChartCurrency(amount)}}</strong></div><div><span>前三客户贡献</span><strong class="share">{{data?percent(topThreeAmount):'—'}}</strong></div><div><span>上榜客户贡献</span><strong class="share">{{data?percent(rankedAmount):'—'}}</strong></div><span v-if="data" class="counts">合计 {{data.customerCount.toLocaleString('zh-CN')}} 位客户 · {{data.orderCount.toLocaleString('zh-CN')}} 笔</span></div>
-   <div class="plot" :aria-busy="busy"><EChart v-if="ready&&chartCreated" v-show="!!data?.rows.length" :option="option" :label="`${target.name}客户业绩贡献`" :can-export="false"/><div v-if="!data?.rows.length" class="empty" :role="error?'alert':undefined"><template v-if="error">{{error}}<button @click="load(true)">重试</button></template><template v-else>{{busy?'正在查询客户贡献…':'所选范围暂无可排名客户'}}</template></div></div>
+   <div class="toolbar"><label>{{ uiText("分析对象") }}<select :value="selected" :aria-label='uiText("客户贡献分析对象")' @change="emit('select',targets[Number(($event.target as HTMLSelectElement).value)]!)"><option v-for="(t,index) in targets" :key="`${t.dimension}:${t.id}`" :value="index">{{t.dimension==='department'?uiText('部门 · '):uiText('业务员 · ')}}{{t.name}}</option></select></label><span class="ranking">{{ uiText("前") }} {{limit}} {{ uiText("名") }}<span> {{ uiText("· 按金额排序") }}</span></span></div>
+   <div class="context"><span>{{query.from}} — {{query.to}}</span><span>{{scope}}</span><span>{{ uiText("收款日期 · UTC+8") }}</span></div>
+   <div class="totals"><div><span>{{ uiText("收款合计") }}</span><strong>{{amount===null?'—':formatChartCurrency(amount)}}</strong></div><div><span>{{ uiText("前三客户贡献") }}</span><strong class="share">{{data?percent(topThreeAmount):'—'}}</strong></div><div><span>{{ uiText("上榜客户贡献") }}</span><strong class="share">{{data?percent(rankedAmount):'—'}}</strong></div><span v-if="data" class="counts">{{ uiText("合计") }} {{data.customerCount.toLocaleString('zh-CN')}} {{ uiText("位客户 ·") }} {{data.orderCount.toLocaleString('zh-CN')}} {{ uiText("笔") }}</span></div>
+   <div class="plot" :aria-busy="busy"><EChart v-if="ready&&chartCreated" v-show="!!data?.rows.length" :option="option" :label="`${target.name} ${uiText('客户业绩贡献')}`" :can-export="false"/><div v-if="!data?.rows.length" class="empty" :role="error?'alert':undefined"><template v-if="error">{{error}}<button @click="load(true)">{{ uiText("重试") }}</button></template><template v-else>{{busy?uiText('正在查询客户贡献…'):uiText('所选范围暂无可排名客户')}}</template></div></div>
    <p class="note">{{data?.missingAmountCount?`${data.missingAmountCount} 笔金额缺失，相关客户未参与排名。`:data?.rows.length?`展示 ${data.rows.length} 位客户 · 贡献占比按所选范围金额计算`:''}}</p>
   </div>
  </dialog></Teleport>

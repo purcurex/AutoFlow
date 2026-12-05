@@ -29,7 +29,7 @@ it.each([
 ])('preserves a pending search across real permission rechecks without parent remounts ($delayed, cancel once: $cancelOnce)', async ({ delayed, cancelOnce }) => {
   localStorage.setItem('user', JSON.stringify({ id: 'test-user' }))
   vi.mocked(getWorkbenchAccess).mockResolvedValue({ roles: ['allocation'], isAdmin: false, businessRole: 'salesperson' })
-  let total = 101 // The initial second page must exist at the current default of 100 rows.
+  let total = 1001 // Keep page two valid at the current default of 1000 rows.
   const order = mockFopOrders.find(row => matchesFopQueue(row, 'allocation'))!
   vi.mocked(getFopOrders).mockImplementation(async query => {
     if (delayed) await new Promise(resolve => setTimeout(resolve, 0))
@@ -52,7 +52,7 @@ it.each([
   await flushPromises(); await vi.dynamicImportSettled(); await flushPromises()
   if (cancelOnce) {
     expect(router.currentRoute.value.query.page).toBe('2')
-    expect(wrapper.text()).toContain('页码更新未完成')
+    expect(wrapper.get('.local-query-notice[role=status]').text()).toContain('保留上次成功查询结果')
     expect((wrapper.get('input[type=search]').element as HTMLInputElement).value).toBe('draft not submitted')
     await wrapper.get('button.refresh-orders').trigger('click')
     await flushPromises()
@@ -125,4 +125,18 @@ it('keeps an in-flight approval visible when a previously started lazy navigatio
   wrapper.getComponent(OrderApprovalDialog).vm.$emit('close'); await flushPromises()
   await router.push('/pending-approval-test'); await flushPromises()
   expect(router.currentRoute.value.path).toBe('/pending-approval-test')
+})
+
+it('keeps mobile named-link pagination in the same query session',async()=>{
+ const {captureSession}=await import('@/utils/session')
+ const {setMobileQueryMode}=await import('@/mobile/query-mode')
+ localStorage.setItem('user',JSON.stringify({id:'mobile-user'}))
+ vi.mocked(getWorkbenchAccess).mockResolvedValue({roles:['sales'],isAdmin:false,businessRole:'salesperson'})
+ await router.push('/m/workbench/sales?queue=unpaid&pageSize=20&page=1')
+ const session=captureSession()
+ await router.push({name:'RoleWorkbench',params:{role:'sales'},query:{queue:'unpaid',pageSize:'20',page:'2'}})
+ expect(router.currentRoute.value.path).toBe('/m/workbench/sales')
+ expect(router.currentRoute.value.query.page).toBe('2')
+ expect(captureSession()).toBe(session)
+ setMobileQueryMode(false)
 })

@@ -1,0 +1,24 @@
+{
+  "revision": "2026-12-04 mobile display/query refinement",
+  "viewports": [
+    "390x844",
+    "2560x1440"
+  ],
+  "currentPages": 40,
+  "graphs": 6,
+  "prototypeMeVerified": true,
+  "prototypeLogoWidth": 38,
+  "scopeSwitcherVisible": false,
+  "navigation": [
+    "首页",
+    "分析",
+    "工作台",
+    "客户",
+    "我的"
+  ],
+  "actualUiEvidence": ".runtime/mobile-refinement-20261204/browser-verification.json",
+  "previousEvidence": "browser-validation.json retains the initial prototype checks",
+  "inlineAccountSettings": true,
+  "visibleDemoControls": 0,
+  "latestEvidence": ".runtime/mobile-home-polish-20261204/browser-verification.json"
+}

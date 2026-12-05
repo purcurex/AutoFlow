@@ -5,7 +5,7 @@ import type { WorkbenchRole } from './workbench'
 import { formatChartCurrency } from './currency'
 
 export const freightCarriers: readonly FreightCarrier[] = ['YT', '4PX', 'WB', 'YW', 'JS', 'OTHER']
-const names = { YT: ['云途YT', 'YunExpress YT'], '4PX': ['4PX', '4PX'], WB: ['万邦WB', 'Wanb WB'], YW: ['燕文YW', 'Yanwen YW'], JS: ['极速JS', 'Jisu JS'], OTHER: ['其他', 'Other'] }
+const names = { YT: ['云途YT', 'YT'], '4PX': ['4PX', '4PX'], WB: ['万邦WB', 'WB'], YW: ['燕文YW', 'YW'], JS: ['极速JS', 'JS'], OTHER: ['其他', 'Other'] }
 const colors = ['#94A5DD', '#74B9AB', '#8CB8D1', '#B39FCB', '#D1B480', '#91B6A0', '#ABB4C2']
 export const freightCarrierName = (code: FreightCarrier, locale = 'zh-CN') => names[code][locale.startsWith('zh') ? 0 : 1]!
 export function freightSeries(data: FreightData): FreightSeries[] {

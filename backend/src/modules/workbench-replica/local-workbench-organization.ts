@@ -72,7 +72,7 @@ export function buildReplicaOrganization(user: User, workspaceOwner: string, nod
     if(!member)deny('Verified local employee directory mapping is required')
     departmentId=member!.departmentId;employeeId=member!.employeeId;visible=[member!];departments=departments.filter(node=>node.id===departmentId)
   }
-  const version=createHash('sha256').update(JSON.stringify([workspaceOwner,user.id,company.tenant_id,company.source_company_id,user.role,user.businessRole,user.businessDepartmentId,user.dataDisplayScope,!!managerAnalytics,nodes,members,own.map(e=>[e.id,e.department_id])])).digest('hex')
+  const version=createHash('sha256').update(JSON.stringify([workspaceOwner,user.id,company.tenant_id,company.source_company_id,user.role,user.businessRole,user.businessDepartmentId,user.dataDisplayScope,scope.role,!!managerAnalytics,nodes,members,own.map(e=>[e.id,e.department_id])])).digest('hex')
   const marketingScope=marketingDepartments(nodes.filter(node=>node.kind==='department').map(node=>({id:node.id,name:node.name,parentId:node.parent_id})))
   const analyticsPeers=managerAnalytics&&departmentId&&marketingScope.departmentIds.includes(departmentId)?{
     departments:nodes.filter(node=>node.id===marketingScope.rootId||marketingScope.departmentIds.includes(node.id)).map(node=>({id:node.id,name:node.name,parentId:node.parent_id,pathIds:paths.get(node.id)!})),

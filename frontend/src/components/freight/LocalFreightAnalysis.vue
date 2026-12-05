@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { isMobileQueryMode } from '@/mobile/query-mode'
+const mobileReadOnly=isMobileQueryMode()
+import { logisticsProviderName } from '@/utils/business-display'
+import { uiText } from '@/i18n/ui-text'
 import { localQueryRetryDelay } from '@/api/fop-access'
 import { analyticsIsStale } from '@/utils/analytics-cache'
 import { initialAnalyticsRange } from '@/utils/analytics-date-default'
@@ -112,7 +116,7 @@ function freightTooltip(items:any[],rows:LocalFreightResult['series']){
  const cells=items.map(x=>{
   const value=rows[x.seriesIndex]?.values[x.dataIndex]
   const label=String(x.seriesName??'')
-  const short=data.value?.query.dimension==='carrier'?(['原飞航','万邦','云途','燕文','递四方','极速'].find(name=>label.includes(name))??label):label
+  const short=data.value?.query.dimension==='carrier'&&String(locale.value)==='en'?logisticsProviderName(label):data.value?.query.dimension==='carrier'?(['原飞航','万邦','云途','燕文','递四方','极速'].find(name=>label.includes(name))??label):label
   const name=`<span style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escape(short)}</span>`
   const count=`<span style="text-align:right;font-variant-numeric:tabular-nums;min-width:0">${escape(number(value?.billCount??null))}</span>`
   const divider='<span aria-hidden="true" style="width:1px;height:11px;background:var(--color-text-secondary);opacity:.35;align-self:center"></span>'
@@ -128,7 +132,7 @@ function chartOption(group?:string){
  return {tooltip:{trigger:'axis',confine:true,formatter:(items:any[])=>freightTooltip(items,rows)},
   legend:{type:'scroll',bottom:0},grid:{left:75,right:24,top:25,bottom:65},xAxis:{type:'category',data:d.periods.map(p=>p.label)},
   yAxis:{type:'value',axisLabel:{formatter:(v:number)=>v.toLocaleString(String(locale.value))}},
-  series:rows.map(s=>({id:s.id,name:s.label,type:group&&!compare.value?'line':'bar',...freightBarLayout,data:s.values.map(v=>compare.value?v.delta===null?null:Number(v.delta):Number(v.amount)),emphasis:{focus:'series'}}))}
+  series:rows.map(s=>({id:s.id,name:d.query.dimension==='carrier'?logisticsProviderName(s.label):s.label,type:group&&!compare.value?'line':'bar',...freightBarLayout,data:s.values.map(v=>compare.value?v.delta===null?null:Number(v.delta):Number(v.amount)),emphasis:{focus:'series'}}))}
 }
 const fixedAxis=computed(()=>{
  const d=data.value;if(!d||!d.query.monthOf&&!d.query.range)return undefined
@@ -153,18 +157,18 @@ const displayPeriods=computed(()=>data.value?.periods.map((p,index)=>({...p,inde
  <section class="ov-panel freight-analysis local-freight" data-module="freight" data-source="local" :aria-busy="busy">
   <header><h2>{{t('物流运费分析','Logistics freight analysis')}}</h2><small v-if="data">{{t('最近同步','Last synced')}} {{new Date(data.asOf).toLocaleString(String(locale),{timeZone:'Asia/Shanghai'})}} · UTC+8</small></header>
   <div class="filters">
-   <label>{{t('年份','Year')}}<select v-model="year" @change="shortcut=''" aria-label="运费年份"><option v-for="y in businessYears(currentYear)" :key="y" :value="y">{{y}}</option></select></label>
-   <label>{{t('仓库','Warehouse')}}<select v-model="warehouse" aria-label="运费仓库"><option value="">{{t('全部仓库','All warehouses')}}</option><option v-for="w in warehouseOptions" :key="w.id" :value="w.id">{{warehouseName(w.name || w.id)}}</option></select></label>
-   <label>{{t('统计维度','Group by')}}<select v-model="dimension" aria-label="运费统计维度"><option v-for="d in dimensions" :key="d.id" :value="d.id">{{d.name}}</option></select></label>
+   <label>{{t('年份','Year')}}<select v-model="year" @change="shortcut=''" :aria-label='uiText("运费年份")'><option v-for="y in businessYears(currentYear)" :key="y" :value="y">{{y}}</option></select></label>
+   <label>{{t('仓库','Warehouse')}}<select v-model="warehouse" :aria-label='uiText("运费仓库")'><option value="">{{t('全部仓库','All warehouses')}}</option><option v-for="w in warehouseOptions" :key="w.id" :value="w.id">{{warehouseName(w.name || w.id)}}</option></select></label>
+   <label>{{t('统计维度','Group by')}}<select v-model="dimension" :aria-label='uiText("运费统计维度")'><option v-for="d in dimensions" :key="d.id" :value="d.id">{{ uiText(d.name) }}</option></select></label>
    <button class="query" :disabled="busy" @click="load(true)">{{t('查询','Query')}}</button>
   </div>
   <div class="filters secondary">
-   <div class="month-shortcuts" role="group" aria-label="运费月份快捷选择">
+   <div class="month-shortcuts" role="group" :aria-label='uiText("运费月份快捷选择")'>
     <button type="button" :aria-pressed="shortcut==='last6months'" @click="chooseRecentMonths()">{{t('近半年','Last 6 months')}}</button>
     <button type="button" :aria-pressed="shortcut==='current'" @click="chooseMonth()">{{t('本月','This month')}}</button>
     <button type="button" :aria-pressed="shortcut==='previous'" :disabled="today<'2026-07-01'" @click="chooseMonth(true)">{{t('上月','Last month')}}</button>
    </div>
-   <label>{{t('时间轴','Period')}}<select v-model="grain" @change="shortcut=''" aria-label="运费时间轴"><option value="week">{{t('按周','Weekly')}}</option><option value="month">{{t('按月','Monthly')}}</option><option value="year">{{t('按年','Yearly')}}</option></select></label>
+   <label>{{t('时间轴','Period')}}<select v-model="grain" @change="shortcut=''" :aria-label='uiText("运费时间轴")'><option value="week">{{t('按周','Weekly')}}</option><option value="month">{{t('按月','Monthly')}}</option><option value="year">{{t('按年','Yearly')}}</option></select></label>
    <label v-if="grain==='week'">{{t('截至周','Through week')}}<input v-model="weekOf" type="date" :min="year===2026?'2026-06-01':`${year}-01-01`" :max="year===currentYear?today:`${year}-12-31`"></label>
    <label :title="t('上期为零或无可比数据时，增长率显示—；未结束周期按相同已覆盖天数比较。','Growth rate is unavailable for a zero or missing baseline; partial periods compare equal elapsed days.')"><input v-model="compare" type="checkbox">{{t('环比','Period comparison')}}</label>
   </div>
@@ -185,7 +189,7 @@ const displayPeriods=computed(()=>data.value?.periods.map((p,index)=>({...p,inde
    <p v-if="compare&&data.values.every(v=>v.previousAmount===null)" class="comparison-note">{{t('上期无可比数据','No comparable previous period')}}</p>
    <div v-if="ownerChart" class="owner-legend"><span><i class="department-swatch"/>{{t('部门汇总','Department')}}</span><span><i class="person-swatch"/>{{t('业务员','Salesperson')}}</span></div>
    <div class="freight-chart" :class="{'owner-groups':ownerChart}"><EChart :logistics-colors="['channel', 'carrier'].includes(data?.query.dimension ?? '')" :option="option" @select="selectChart" :style="ownerChart?{minWidth:`${ownerChart.minWidth}px`}:undefined" :label="t('实际物流运费统计','Actual freight statistics')" /></div>
-   <div v-if="data.canViewDetails" class="freight-trend-actions"><button class="ov-link" :disabled="busy" @click="openDetails()">{{t('查看发运单明细 / 导出','Dispatch details / Export')}}</button><button v-for="s in data.series" :key="s.id" class="ov-link" :disabled="busy" @click="openDetails(s.id)">{{s.label}} · {{t('明细','Details')}}</button></div>
+   <div v-if="data.canViewDetails" class="freight-trend-actions"><button class="ov-link" :disabled="busy" @click="openDetails()">{{mobileReadOnly?t('全部发运单','All dispatches'):t('查看发运单明细 / 导出','Dispatch details / Export')}}</button><button v-for="s in data.series" :key="s.id" class="ov-link" :disabled="busy" @click="openDetails(s.id)">{{s.label}}<template v-if="!mobileReadOnly"> · {{t('明细','Details')}}</template></button></div>
    <div class="freight-trend-actions"><span>{{t('分组趋势','Group trends')}}</span><button v-for="s in data.series" :key="s.id" class="ov-link" @click="selected=s.id">{{s.label}} ↗</button></div>
    <details><summary>{{t('运费统计表','Freight statistics')}}</summary><div class="ov-table-scroll"><table class="ov-table"><thead><tr><th>{{t('统计周期','Period')}}</th><th>{{compare?t('合计差额','Total change'):t('合计','Total')}}</th><th v-for="s in data.series" :key="s.id">{{s.label}}</th></tr></thead><tbody><tr v-for="p in displayPeriods" :key="p.id"><th>{{p.label}} <small v-if="p.partial">{{t('非完整周期','Partial')}}</small></th><td>{{money(compare?data.values[p.index]!.delta:data.values[p.index]!.amount)}}<small v-if="compare">{{percent(data.values[p.index]!.percent)}}</small><small class="dispatch-count">{{countText(data.values[p.index])}}</small></td><td v-for="s in data.series" :key="s.id">{{money(compare?s.values[p.index]!.delta:s.values[p.index]!.amount)}}<small v-if="compare">{{percent(s.values[p.index]!.percent)}}</small><small class="dispatch-count">{{countText(s.values[p.index])}}</small></td></tr></tbody></table></div></details>
    <FreightDetailsDialog v-if="detail" :query="detail.query" :name="detail.name" @close="detail=undefined" />

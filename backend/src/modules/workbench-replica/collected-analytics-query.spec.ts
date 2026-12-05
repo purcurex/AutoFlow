@@ -34,7 +34,7 @@ describe('local analytics SQL isolation', () => {
     const current = q.sql.slice(q.sql.indexOf('current_orders AS'), q.sql.indexOf('scoped_facts AS'))
     expect(current).not.toContain('paid_at >=')
     expect(current).toContain("raw_order_status IN ('no','1')")
-    expect(current).toContain("IS DISTINCT FROM 'fulfilled'")
+    expect(current).not.toContain("IS DISTINCT FROM 'fulfilled'")
     expect(current).toContain("raw_order_status='2' AND raw_bill_status IN ('A','B')")
     expect(q.sql).toContain("AT TIME ZONE 'Asia/Shanghai'")
     expect(q.sql).not.toContain('source_paid_at')

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText } from '@/i18n/ui-text'
 import { computed, onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Check, ChevronRight, SlidersHorizontal, X } from 'lucide-vue-next'
@@ -71,14 +72,14 @@ onBeforeUnmount(() => { active = false; off(); dialog.value?.close?.(); if (open
         </section>
         <section class="data-access-section"><div class="access-section-title"><h3>{{ text('业务数据', 'Business data') }}</h3><span class="scope-preview">{{ text(...scopeName({ businessScope: scope })) }}</span></div>
           <p v-if="role === 'administrator'" class="assignment-preview">{{ text('管理员拥有全部业务数据、工作台及图表权限；FOP 数据仍以实际授权为准。', 'Administrators have full access to business data, workbenches and charts; FOP data follows its actual grants.') }}</p>
-          <label v-else-if="role === 'collaboration'" class="business-toggle"><span>{{ text('开通业务数据', 'Enable business data') }}</span><input type="checkbox" :checked="scope.role !== 'none'" :disabled="busy" aria-label="开通业务数据" @change="scope.role = ($event.target as HTMLInputElement).checked ? 'admin' : 'none'" /></label>
+          <label v-else-if="role === 'collaboration'" class="business-toggle"><span>{{ text('开通业务数据', 'Enable business data') }}</span><input type="checkbox" :checked="scope.role !== 'none'" :disabled="busy" :aria-label='uiText("开通业务数据")' @change="scope.role = ($event.target as HTMLInputElement).checked ? 'admin' : 'none'" /></label>
           <p v-if="scoped" class="assignment-preview">{{ account.employee?.department.id === scope.departmentId ? account.employee.department.name : (scope.departmentId || text('待设置部门', 'Department not assigned')) }}<span v-if="scope.role === 'salesperson'"> · {{ account.employee?.id === scope.employeeId ? account.employee.name : (scope.employeeId || text('待绑定员工', 'Employee not assigned')) }}</span></p>
           <div class="access-inline"><span>{{ text('工作台', 'Workbenches') }}</span><strong>{{ scope.role === 'none' ? text('未开放', 'Closed') : scope.role === 'admin' || benches.length === 5 ? text('全部 5 个', 'All 5') : text(`${benches.length} 个`, `${benches.length} enabled`) }}</strong></div>
           <button type="button" class="chart-config-link" data-chart-permissions :disabled="busy || changed || role === 'administrator'" @click="emit('charts')"><span><SlidersHorizontal :size="15" />{{ text('图表权限', 'Chart permissions') }}</span><span>{{ role === 'administrator' ? text('全部权限', 'Full access') : account.chartPermissions.length ? text('已配置', 'Configured') : text('角色默认', 'Role defaults') }}<ChevronRight :size="16" /></span></button>
           <p v-if="templateChanged" class="template-note">{{ text('保存时应用所选角色的工作台与图表模板。', 'Saving applies the selected role’s workbench and chart defaults.') }}</p>
         </section>
         <details :open="advanced" @toggle="advanced = ($event.target as HTMLDetailsElement).open"><summary>{{ text('高级配置', 'Advanced settings') }}</summary><div class="advanced-content">
-          <div class="assignment-fields"><label class="access-field">{{ text('业务部门 ID', 'Business department ID') }}<input v-model="scope.departmentId" class="input" maxlength="128" :disabled="busy" aria-label="业务部门 ID" /></label><label class="access-field">{{ text('业务员 ID', 'Salesperson ID') }}<input v-model="scope.employeeId" class="input" maxlength="128" :disabled="busy" aria-label="业务员 ID" /></label></div>
+          <div class="assignment-fields"><label class="access-field">{{ text('业务部门 ID', 'Business department ID') }}<input v-model="scope.departmentId" class="input" maxlength="128" :disabled="busy" :aria-label='uiText("业务部门 ID")' /></label><label class="access-field">{{ text('业务员 ID', 'Salesperson ID') }}<input v-model="scope.employeeId" class="input" maxlength="128" :disabled="busy" :aria-label='uiText("业务员 ID")' /></label></div>
           <div class="access-section-title"><h3>{{ text('工作台访问', 'Workbench access') }}</h3><InfoTip>{{ text('ID 使用当前组织目录或已映射的 FOP 内码。调整不修改员工档案。', 'Use directory IDs or mapped FOP IDs. Changes do not edit employee profiles.') }}</InfoTip></div>
           <div class="bench-options"><label v-for="bench in workbenchRoles" :key="bench"><input v-if="['admin','salesperson'].includes(scope.role)" type="checkbox" checked disabled :aria-label="text(...workbenchNames[bench])" /><input v-else v-model="benches" type="checkbox" :value="bench" :disabled="busy" :aria-label="text(...workbenchNames[bench])" />{{ text(...workbenchNames[bench]) }}</label></div>
         </div></details>

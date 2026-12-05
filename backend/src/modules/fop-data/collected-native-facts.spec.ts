@@ -1,5 +1,5 @@
 import { normalizeNativeCapture, nativeDispatchTask, scopedPurchaseGroup } from './collected-native-facts'
-const parent=(id='10',owner='70')=>({id,billstatus:'C',billno:`TO${id}`,hzkj_org:{id:'100000'},hzkj_operator:{id:owner},hzkj_customer:{id:'80'},hzkj_orders_billentry:[{id:`${id}1`,seq:'1',hzkj_qty:'2',hzkj_purcqty:'2',hzkj_use_stock:'0',hzkj_entrypurc_status:'2',hzkj_local_sku:{id:'50',number:'SKU'}}]})
+const parent=(id='10',owner='70')=>({id,billstatus:'C',hzkj_orderstatus:'2',billno:`TO${id}`,hzkj_org:{id:'100000'},hzkj_operator:{id:owner},hzkj_customer:{id:'80'},hzkj_orders_billentry:[{id:`${id}1`,seq:'1',hzkj_qty:'2',hzkj_purcqty:'2',hzkj_use_stock:'0',hzkj_entrypurc_status:'2',hzkj_local_sku:{id:'50',number:'SKU'}}]})
 const page=(facts:any,items:any[]=[parent()])=>({subject:{tenantId:'tenant',userId:'user'},organizationIds:['100000'],workbenchFactsSchemaVersion:1,items,facts})
 const opts={companyId:'100000',complete:true,coverage:'full_parent_scan',queue:'procurement'}
 it('preserves OpenAPI scalar SKU variants through verified purchase and receipt lines',()=>{
@@ -17,10 +17,10 @@ describe('native collected facts',()=>{
 })
 
 it('merges page-scoped purchase lines without conflicting headers and is repeatable',()=>{const head={id:'20',billno:'P',organizationId:'100000',hzkj_cancelstatus:'A'};const a=page({purchases:[{...head,hzkj_billentry:[{id:'21',hzkj_salbillnumber:'TO10',hzkj_srcbillentryseq:'1',hzkj_qty:'2'}]}]},[parent()]);const b=page({purchases:[{...head,hzkj_billentry:[{id:'22',hzkj_salbillnumber:'TO11',hzkj_srcbillentryseq:'1',hzkj_qty:'3'}]}]},[parent('11','71')]);const x=normalizeNativeCapture([a,b],opts),twice=normalizeNativeCapture([a,b,a,b],opts);expect(x.diagnostics.conflictCount).toBe(0);expect(x.entities.find(e=>e.entityType==='purchase')?.display.quantity).toBe(5);expect(x.entities).toEqual(twice.entities)})
-it('derives positive uncreated demand and excludes virtual and stock-covered lines',()=>{const p=parent();p.hzkj_orders_billentry[0].hzkj_purcqty='0';p.hzkj_orders_billentry[0].hzkj_entrypurc_status='0';const raw={...p,hzkj_receipt_status:'1',hzkj_orderstatus:'1'};const x=normalizeNativeCapture([page({purchases:[]},[raw])],opts);expect(x.entities.find(e=>e.entityType==='purchase_demand')?.display.quantity).toBe(2);expect(x.parents.get('10')?.procurementStage).toBe('purchase_order_pending');const virtual=normalizeNativeCapture([page({purchases:[],products:[{id:'50',organizationId:null,hzkj_good:{hzkj_good_carrier:'2'}}]},[raw])],opts);expect(virtual.parents.get('10')?.procurementStage).toBe('not_required');expect(virtual.entities.some(e=>e.entityType==='purchase_demand')).toBe(false)})
+it('derives positive uncreated demand and excludes virtual and stock-covered lines',()=>{const p=parent();p.hzkj_orders_billentry[0].hzkj_purcqty='0';p.hzkj_orders_billentry[0].hzkj_entrypurc_status='0';const raw={...p,hzkj_receipt_status:'1',hzkj_orderstatus:'2'};const x=normalizeNativeCapture([page({purchases:[]},[raw])],opts);expect(x.entities.find(e=>e.entityType==='purchase_demand')?.display.quantity).toBe(2);expect(x.parents.get('10')?.procurementStage).toBe('purchase_order_pending');const virtual=normalizeNativeCapture([page({purchases:[],products:[{id:'50',organizationId:null,hzkj_good:{hzkj_good_carrier:'2'}}]},[raw])],opts);expect(virtual.parents.get('10')?.procurementStage).toBe('not_required');expect(virtual.entities.some(e=>e.entityType==='purchase_demand')).toBe(false)})
 it('requires proven warehouse readiness and does not release an unknown interception',()=>{const raw={...parent(),hzkj_delivery_status:'0'};const x=normalizeNativeCapture([page({allocations:[{id:'30',organizationId:'100000',billno:'A30',hzkj_order_id:'10',billstatus:'C',hzkj_alloc_status:'completed'}],dispatches:[{id:'40',organizationId:'100000',billno:'D40',hzkj_order_no:'TO10',billstatus:'C',hzkj_delivery_status:'PENDING'}]},[raw])],{...opts,queue:'allocation'});expect(x.parents.get('10')?.nativeShippingReady).toBe(true);expect(x.parents.get('10')?.shipmentInterceptStatus).toBeUndefined();expect(x.parents.get('10')?.nativeFulfillmentProgress.outbound).toBe('pending')})
 
-it('zero accumulated purchased quantity is not proof of no purchase requirement',()=>{const p=parent();p.hzkj_orders_billentry[0].hzkj_purcqty='0';p.hzkj_orders_billentry[0].hzkj_entrypurc_status='0';const x=normalizeNativeCapture([page({purchases:[]},[{...p,hzkj_receipt_status:'1',hzkj_orderstatus:'1'}])],opts);expect(x.parents.get('10')?.procurementStage).toBe('purchase_order_pending');expect(x.parents.get('10')?.procurementProgress.purchaseOrder).not.toBe('not_required')})
+it('zero accumulated purchased quantity is not proof of no purchase requirement',()=>{const p=parent();p.hzkj_orders_billentry[0].hzkj_purcqty='0';p.hzkj_orders_billentry[0].hzkj_entrypurc_status='0';const x=normalizeNativeCapture([page({purchases:[]},[{...p,hzkj_receipt_status:'1',hzkj_orderstatus:'2'}])],opts);expect(x.parents.get('10')?.procurementStage).toBe('purchase_order_pending');expect(x.parents.get('10')?.procurementProgress.purchaseOrder).not.toBe('not_required')})
 
 it('does not manufacture absent purchase demand when a known parent has an unresolved purchase line',()=>{const p:any=parent();p.hzkj_receipt_status='1';p.hzkj_orderstatus='1';p.hzkj_orders_billentry[0].hzkj_purcqty='0';p.hzkj_orders_billentry[0].hzkj_entrypurc_status='0';const x=normalizeNativeCapture([page({purchases:[{id:'20',billno:'P',organizationId:'100000',hzkj_billentry:[{id:'21',hzkj_qty:'2',hzkj_salbillnumber:'TO10',hzkj_srcbillentryseq:'MISSING'}]}]},[p])],opts);expect(x.entities.some(e=>e.entityType==='purchase_demand')).toBe(false);expect(x.parents.get('10')?.procurementStage).toBe('unknown')})
 it('quarantines conflicted purchase ownership transitively before receipt product and owner projection',()=>{
@@ -54,10 +54,10 @@ it('uses line state instead of a contradictory fulfillment header',()=>{
 
 it('keeps actual channel and typed tracking together per dispatch without borrowing provider or quotation',()=>{
  const dispatch=(id:string,channel:any)=>({id,billno:'FY'+id,organizationId:'100000',hzkj_order_no:'TO10',billstatus:'C',hzkj_delivery_status:'LOCAL_ONLY',hzkj_logistics_channel1:channel,hzkj_logistics_providers:{name:'Provider'},hzkj_logistics_orderno:'00'+id,hzkj_logistics_trackno:'WC'+id})
- const x=normalizeNativeCapture([page({dispatches:[dispatch('30',{name:'Actual channel',number:'CH01',hzkj_channel_code:'API01'}),dispatch('31',null)]})],opts)
+ const x=normalizeNativeCapture([page({dispatches:[dispatch('30',{name:'Actual channel',number:'LC000001',hzkj_channel_code:'API01'}),dispatch('31',null)]})],opts)
  const p=x.parents.get('10')!
- expect(p.dispatchDocuments[0]).toMatchObject({channelName:'Actual channel',channelCode:'CH01'})
- const groups=[{channelName:'Actual channel',channelCode:'CH01',trackingNumbers:[{type:'full',number:'0030'},{type:'last_mile',number:'WC30'}]},{channelName:null,channelCode:null,trackingNumbers:[{type:'full',number:'0031'},{type:'last_mile',number:'WC31'}]}]
+ expect(p.dispatchDocuments[0]).toMatchObject({channelName:'Actual channel',channelCode:'API01'})
+ const groups=[{channelName:'Actual channel',channelCode:'API01',trackingNumbers:[{type:'full',number:'0030'},{type:'last_mile',number:'WC30'}]},{channelName:null,channelCode:null,trackingNumbers:[{type:'full',number:'0031'},{type:'last_mile',number:'WC31'}]}]
  expect(p.dispatchLogistics).toEqual(groups)
  expect(p.warehouseLogistics).toEqual(groups)
 })
@@ -70,4 +70,14 @@ it('links purchase rows by the unique sales order number even without fulfillmen
  expect(g.rows[0].lines[0]).toMatchObject({fulfillmentLineId:null,sku:'PUR-SKU',quantity:2})
  expect(x.parents.get('10')?.nativeProcurementAssociationIssues).toEqual([])
  expect(x.parents.get('10')).toMatchObject({procurementStage:'supplier_pending',businessStatus:{purchase:'shipped',lines:[{purchase:'purchased'}]},procurementProgress:{supplierPayment:'unknown'}})
+})
+
+// Receipt evidence must not override the fulfillment order's own payment stage.
+it.each(['no', '1', '0', '6', undefined])('does not project pending procurement for ineligible order status %s', status => {
+ const p={...parent(),hzkj_orderstatus:status,hzkj_receipt_status:'1'}
+ p.hzkj_orders_billentry[0].hzkj_entrypurc_status='0'
+ p.hzkj_orders_billentry[0].hzkj_purcqty='0'
+ const result=normalizeNativeCapture([page({purchases:[]},[p])],opts).parents.get('10')!
+ expect(result.procurementQueueFlags.pending).toBe(false)
+ expect(result.procurementStage).not.toBe('purchase_order_pending')
 })

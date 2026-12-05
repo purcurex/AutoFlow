@@ -1,0 +1,337 @@
+{
+  "date": "2026-12-04",
+  "theme": "商务蓝 / 浅色",
+  "desktop": {
+    "width": 2560,
+    "height": 1440
+  },
+  "mobile": {
+    "width": 390,
+    "height": 844
+  },
+  "narrow": {
+    "width": 360,
+    "height": 800
+  },
+  "queues": [
+    {
+      "cards": 6,
+      "overflow": false,
+      "title": "待支付清单"
+    },
+    {
+      "cards": 6,
+      "overflow": false,
+      "title": "待审核清单"
+    },
+    {
+      "cards": 6,
+      "overflow": false,
+      "title": "备货清单"
+    },
+    {
+      "cards": 6,
+      "overflow": false,
+      "title": "RMA售后清单"
+    },
+    {
+      "cards": 6,
+      "overflow": false,
+      "title": "异常订单清单"
+    },
+    {
+      "cards": 6,
+      "overflow": false,
+      "title": "已审核清单"
+    },
+    {
+      "cards": 6,
+      "overflow": false,
+      "title": "待履约清单"
+    },
+    {
+      "cards": 6,
+      "overflow": false,
+      "title": "已履约订单"
+    },
+    {
+      "cards": 6,
+      "overflow": false,
+      "title": "待采购清单 · 履约单"
+    },
+    {
+      "cards": 6,
+      "overflow": false,
+      "title": "已采购待发货 · 履约单"
+    },
+    {
+      "cards": 6,
+      "overflow": false,
+      "title": "采购完成清单 · 履约单"
+    },
+    {
+      "cards": 6,
+      "overflow": false,
+      "title": "待采购清单 · 采购单"
+    },
+    {
+      "cards": 6,
+      "overflow": false,
+      "title": "已采购待发货 · 采购单"
+    },
+    {
+      "cards": 6,
+      "overflow": false,
+      "title": "采购完成清单 · 采购单"
+    },
+    {
+      "cards": 6,
+      "overflow": false,
+      "title": "备货待采购清单"
+    },
+    {
+      "cards": 6,
+      "overflow": false,
+      "title": "采购退货清单"
+    },
+    {
+      "cards": 6,
+      "overflow": false,
+      "title": "未齐套清单"
+    },
+    {
+      "cards": 6,
+      "overflow": false,
+      "title": "已齐套未审核"
+    },
+    {
+      "cards": 6,
+      "overflow": false,
+      "title": "配货完成清单"
+    },
+    {
+      "cards": 6,
+      "overflow": false,
+      "title": "待入库清单"
+    },
+    {
+      "cards": 6,
+      "overflow": false,
+      "title": "待出库清单"
+    },
+    {
+      "cards": 6,
+      "overflow": false,
+      "title": "已出库清单"
+    },
+    {
+      "cards": 6,
+      "overflow": false,
+      "title": "采购退货清单"
+    }
+  ],
+  "pages": [
+    {
+      "chars": 261,
+      "overflow": false,
+      "title": "首页"
+    },
+    {
+      "chars": 151,
+      "overflow": false,
+      "title": "五工作台入口"
+    },
+    {
+      "chars": 276,
+      "overflow": false,
+      "title": "数据分析目录"
+    },
+    {
+      "chars": 133,
+      "overflow": false,
+      "title": "客户业务入口"
+    },
+    {
+      "chars": 412,
+      "overflow": false,
+      "title": "客户线索"
+    },
+    {
+      "chars": 129,
+      "overflow": false,
+      "title": "线索登记"
+    },
+    {
+      "chars": 352,
+      "overflow": false,
+      "title": "线索详情"
+    },
+    {
+      "chars": 447,
+      "overflow": false,
+      "title": "商机管理"
+    },
+    {
+      "chars": 179,
+      "overflow": false,
+      "title": "新增商机"
+    },
+    {
+      "chars": 383,
+      "overflow": false,
+      "title": "商机详情与跟进"
+    },
+    {
+      "chars": 189,
+      "overflow": false,
+      "title": "客户跟进"
+    },
+    {
+      "chars": 399,
+      "overflow": false,
+      "title": "个人收款与毛利"
+    },
+    {
+      "chars": 41,
+      "overflow": false,
+      "title": "履约进度查询"
+    },
+    {
+      "chars": 140,
+      "overflow": false,
+      "title": "库存查询"
+    },
+    {
+      "chars": 137,
+      "overflow": false,
+      "title": "任务工作流"
+    },
+    {
+      "chars": 167,
+      "overflow": false,
+      "title": "触达草稿"
+    },
+    {
+      "chars": 159,
+      "overflow": false,
+      "title": "报价管理"
+    },
+    {
+      "chars": 128,
+      "overflow": false,
+      "title": "提示词模板"
+    },
+    {
+      "chars": 189,
+      "overflow": false,
+      "title": "我的"
+    },
+    {
+      "chars": 108,
+      "overflow": false,
+      "title": "账号与偏好"
+    },
+    {
+      "chars": 244,
+      "overflow": false,
+      "title": "同步与缓存"
+    },
+    {
+      "chars": 134,
+      "overflow": false,
+      "title": "组织与员工"
+    },
+    {
+      "chars": 99,
+      "overflow": false,
+      "title": "权限管理"
+    },
+    {
+      "chars": 76,
+      "overflow": false,
+      "title": "登录"
+    },
+    {
+      "chars": 6652,
+      "overflow": false,
+      "title": "原型说明与覆盖"
+    },
+    {
+      "chars": 895,
+      "overflow": false,
+      "title": "物流运费分析"
+    },
+    {
+      "chars": 909,
+      "overflow": false,
+      "title": "部门业绩分析"
+    },
+    {
+      "chars": 909,
+      "overflow": false,
+      "title": "业务员业绩分析"
+    },
+    {
+      "chars": 810,
+      "overflow": false,
+      "title": "订单量分析"
+    },
+    {
+      "chars": 810,
+      "overflow": false,
+      "title": "客户订单分析"
+    },
+    {
+      "chars": 769,
+      "overflow": false,
+      "title": "客户注册统计"
+    },
+    {
+      "chars": 909,
+      "overflow": false,
+      "title": "部门月度回款分析"
+    },
+    {
+      "chars": 909,
+      "overflow": false,
+      "title": "业务员月度回款分析"
+    }
+  ],
+  "narrowPages": [
+    {
+      "overflow": false,
+      "page": "首页"
+    },
+    {
+      "overflow": false,
+      "page": "待入库清单"
+    },
+    {
+      "overflow": false,
+      "page": "已齐套未审核"
+    },
+    {
+      "overflow": false,
+      "page": "待采购清单 · 采购单"
+    },
+    {
+      "overflow": false,
+      "page": "物流运费分析"
+    },
+    {
+      "overflow": false,
+      "page": "新增商机"
+    }
+  ],
+  "interactions": [
+    "仓库筛选6笔变3笔",
+    "暂存与提交审核确认",
+    "249国家目录与德国中文搜索",
+    "商机填写保存至浏览器",
+    "管理员运费权限预览",
+    "仓库维度与周轴",
+    "柱体点按显示-10.9%"
+  ],
+  "errors": [],
+  "fileProtocolVisualCheck": "内置浏览器不支持，采用本地HTTP视觉核验"
+}

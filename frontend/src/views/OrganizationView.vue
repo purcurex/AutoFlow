@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText } from '@/i18n/ui-text'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -60,14 +61,14 @@ function descendants(id: string): Set<string> {
   return ids
 }
 function path(node: OrganizationNode): string {
-  const names = [node.name]
+  const names = [uiText(node.name)]
   const visited = new Set([node.id])
   let parentId = node.parentId
   while (parentId && !visited.has(parentId)) {
     visited.add(parentId)
     const parent = nodes.value.find(item => item.id === parentId)
     if (!parent) break
-    names.unshift(parent.name)
+    names.unshift(uiText(parent.name))
     parentId = parent.parentId
   }
   return names.join(' / ')
@@ -197,8 +198,8 @@ onBeforeUnmount(() => { requestId++; offSession() })
         <label class="tree-search"><Search :size="15" /><input v-model="search" type="search" :aria-label="text('搜索部门', 'Search departments')" :placeholder="text('搜索组织或部门', 'Search organization or department')" /></label>
         <div class="tree-scroll" role="tree" :aria-label="text('组织树', 'Organization tree')">
           <div v-for="row in rows" :key="row.node.id" class="tree-row" role="treeitem" :aria-level="row.depth + 1" :aria-selected="selectedId === row.node.id" :aria-expanded="row.hasChildren ? !collapsed.has(row.node.id) : undefined" :style="{ paddingLeft: `${10 + row.depth * 18}px` }" :class="{ selected: selectedId === row.node.id }">
-            <button v-if="row.hasChildren" class="tree-toggle" :aria-label="`${collapsed.has(row.node.id) ? text('展开', 'Expand') : text('折叠', 'Collapse')} ${row.node.name}`" @click="collapsed.has(row.node.id) ? collapsed.delete(row.node.id) : collapsed.add(row.node.id)"><component :is="collapsed.has(row.node.id) ? ChevronRight : ChevronDown" :size="14" /></button><span v-else class="tree-toggle" />
-            <button class="tree-node" :disabled="busy" :data-node="row.node.id" @click="select(row.node)"><component :is="row.node.kind === 'organization' ? Building2 : Folder" :size="17" /><span>{{ row.node.name }}</span></button>
+            <button v-if="row.hasChildren" class="tree-toggle" :aria-label="`${collapsed.has(row.node.id) ? text('展开', 'Expand') : text('折叠', 'Collapse')} ${uiText(row.node.name)}`" @click="collapsed.has(row.node.id) ? collapsed.delete(row.node.id) : collapsed.add(row.node.id)"><component :is="collapsed.has(row.node.id) ? ChevronRight : ChevronDown" :size="14" /></button><span v-else class="tree-toggle" />
+            <button class="tree-node" :disabled="busy" :data-node="row.node.id" @click="select(row.node)"><component :is="row.node.kind === 'organization' ? Building2 : Folder" :size="17" /><span>{{ uiText(row.node.name) }}</span></button>
           </div><p v-if="!rows.length" class="p-5 text-xs text-slate-500">{{ text('没有匹配部门', 'No matching departments') }}</p>
         </div>
         <footer>{{ text('支持多级部门与自定义排序', 'Supports nested departments and custom ordering') }}</footer>
@@ -206,7 +207,7 @@ onBeforeUnmount(() => { requestId++; offSession() })
       <div v-if="selected" class="org-content">
         <section class="panel">
           <div class="panel-header org-node-header">
-            <div><p class="text-xs text-slate-400">{{ path(selected) }}</p><h2 class="mt-2 text-lg font-bold">{{ creating ? text('新增子部门', 'New department') : selected.name }}</h2></div>
+            <div><p class="text-xs text-slate-400">{{ path(selected) }}</p><h2 class="mt-2 text-lg font-bold">{{ creating ? text('新增子部门', 'New department') : uiText(selected.name) }}</h2></div>
             <div v-if="workspace.canEdit && !creating" class="department-actions">
               <button class="btn btn-secondary" :disabled="busy" @click="startCreate"><Plus :size="15" />{{ text('新增子部门', 'Add department') }}</button>
               <button v-if="selected.parentId" type="button" class="btn department-delete" :disabled="busy || !canDelete" :title="deleteBlockedReason || text('删除空部门', 'Delete empty department')" :aria-describedby="deleteBlockedReason ? 'department-delete-hint' : undefined" @click="confirmDelete = true"><Trash2 :size="15" />{{ text('删除部门', 'Delete department') }}</button>

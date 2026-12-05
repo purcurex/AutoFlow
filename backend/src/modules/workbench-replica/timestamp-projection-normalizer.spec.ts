@@ -38,7 +38,7 @@ it('feeds allocation, dispatch and delivery-notice facts into the existing nativ
  const n=normalizeTimestampProjectionRaw('hzkj_deliver_order',notice(),company)
  const result=normalizeNativeCapture([{items:[parent],facts:{allocations:[a],dispatches:[d],deliveryNotices:[n]}}],{companyId:company,complete:true,coverage:'full_parent_scan',queue:'allocation'})
  expect(result.entities.find(e=>e.entityType==='allocation')).toMatchObject({ownerEmployeeId:'70',display:{sourceOrderId:'10',approvedAt:'2026-11-01T17:00:00.000Z',association:{state:'verified'}}})
- expect(result.entities.find(e=>e.entityType==='dispatch')).toMatchObject({ownerEmployeeId:'70',display:{sourceOrderId:'10',channelName:'Actual Channel',channelCode:'CH1',carrierName:'Carrier',approvedAt:'2026-11-01T18:00:00.000Z',association:{state:'verified'}}})
+ expect(result.entities.find(e=>e.entityType==='dispatch')).toMatchObject({ownerEmployeeId:'70',display:{sourceOrderId:'10',channelName:'Actual Channel',channelCode:null,carrierName:'Carrier',approvedAt:'2026-11-01T18:00:00.000Z',association:{state:'verified'}}})
  expect(result.entities.find(e=>e.entityType==='delivery_notice')).toMatchObject({sourceId:'40',display:{association:{state:'raw_only'}}})
  expect(n.entryentity[0]).toMatchObject({hzkj_local_sku:{id:'501',number:'SKU-1'},modifydatefield:'2026-11-02T03:00:00+08:00'})
  expect(TIMESTAMP_PROJECTION_KINDS.hzkj_deliver_order).toBe('delivery_notice')

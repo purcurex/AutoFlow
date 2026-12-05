@@ -1,3 +1,5 @@
+import { setMobileQueryMode } from '@/mobile/query-mode'
+import { isMobilePath, mobilePath, mobileLoginLocation, mobilePageAllowed } from '@/mobile/navigation'
 import { approvalNavigationBlocked } from '@/utils/approvalNavigation'
 import { createRouter, createWebHistory } from 'vue-router'
 import type { RouteRecordRaw } from 'vue-router'
@@ -150,6 +152,18 @@ const routes: RouteRecordRaw[] = [
   }
 ]
 
+// Aliases keep route names, guards, queue parameters and existing business handlers intact.
+for (const record of routes) {
+  if (record.path !== '/' && !record.path.includes(':pathMatch') && !record.redirect) record.alias = `/m${record.path}`
+}
+routes.unshift(
+ {path:'/m',name:'MobileHome',component:()=>import('@/mobile/MobileHome.vue'),meta:{requiresAuth:true}},
+ {path:'/m/analysis',name:'MobileAnalysis',component:()=>import('@/mobile/MobileAnalysis.vue'),meta:{requiresAuth:true}},
+ {path:'/m/workbenches',name:'MobileWorkbenches',component:()=>import('@/mobile/MobileDirectory.vue'),meta:{requiresAuth:true}},
+ {path:'/m/customers',name:'MobileCustomers',component:()=>import('@/mobile/MobileDirectory.vue'),meta:{requiresAuth:true}},
+ {path:'/m/sync',name:'MobileSync',component:()=>import('@/mobile/MobileSync.vue'),meta:{requiresAuth:true}},
+ {path:'/m/me',name:'MobileMe',component:()=>import('@/mobile/MobileMe.vue'),meta:{requiresAuth:true}},
+)
 const router = createRouter({
   history: createWebHistory(),
   routes
@@ -157,9 +171,18 @@ const router = createRouter({
 
 router.beforeEach(async (to, _from, next) => {
   if (approvalNavigationBlocked()) { next(false); return }
+  const mobile = isMobilePath(to.path)
+  if (to.path === '/m/settings') return next({path:'/m/me',replace:true})
+  if (mobile && !mobilePageAllowed(to.path)) return next({path:'/m',replace:true})
+  // Named links in shared business views stay within the mobile route family.
+  if (!mobile && to.query.desktop !== '1' && (isMobilePath(_from.path) || (!_from.name && window.matchMedia?.('(max-width: 767px)').matches && to.name && to.name !== 'NotFound'))) {
+    return next({path:mobilePath(to.path),query:to.query,hash:to.hash,replace:true})
+  }
+  setMobileQueryMode(mobile)
+  if (mobile && to.path.startsWith('/m/workbench/') && !to.query.pageSize) return next({path:to.path,query:{...to.query,pageSize:'20'},hash:to.hash,replace:true})
   const hasSession = Boolean(localStorage.getItem('user'))
-  if (to.meta.requiresAuth && !hasSession) return next({ name: 'Login', query: { redirect: to.fullPath } })
-  if (to.meta.guest && hasSession) return next({ name: 'FopDashboard' })
+  if (to.meta.requiresAuth && !hasSession) return next(mobile ? mobileLoginLocation(to.fullPath) : { name: 'Login', query: { redirect: to.fullPath } })
+  if (to.meta.guest && hasSession) return next(mobile ? '/m' : { name: 'FopDashboard' })
   // The former sales overview now lives in the customer follow-up module.
   if (to.query.queue === 'overview' && (to.name === 'Dashboard' || to.name === 'RoleWorkbench' && to.params.role === 'sales')) return next({ name: 'FollowUps', query: {}, replace: true })
   // Retired workbench analytics use Dashboard's own chart grants and filters.
@@ -171,7 +194,7 @@ router.beforeEach(async (to, _from, next) => {
     if (['WorkbenchRoleAdmin', 'Organization'].includes(String(to.name))) { if (access.isAdmin) return next(); return next({ name: 'WorkbenchAccessDenied' }) }
     const managementPage = ['Organization', 'Settings'].includes(String(to.name))
     if (access.businessRole === 'none' && !managementPage) {
-      return next({ name: access.isAdmin ? 'WorkbenchRoleAdmin' : 'WorkbenchAccessDenied' })
+      return next({ name: access.isAdmin && !mobile ? 'WorkbenchRoleAdmin' : 'WorkbenchAccessDenied' })
     }
     if (['Dashboard', 'RoleWorkbench', 'RoleWorkbenchReceipts'].includes(String(to.name))) {
       if (!access.isAdmin && (to.name === 'RoleWorkbenchReceipts' || ['performance','overview','receipts'].includes(String(to.query.queue)))) return next({ name: 'WorkbenchAccessDenied' })

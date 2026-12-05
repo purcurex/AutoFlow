@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { createRequestId } from '@/utils/request-id'
+import { logisticsProviderName } from '@/utils/business-display'
+import { uiText } from '@/i18n/ui-text'
 import CountryPicker from '@/components/ui/CountryPicker.vue'
 import { DEFAULT_CURRENCY, currencyLabel, formatCurrency } from '@/utils/currency'
 import { sumCompleteMoney } from '@/utils/tableTotals'
@@ -54,7 +57,7 @@ const currency = ref(DEFAULT_CURRENCY)
 const productProfitMarginRate = ref(20)
 const tiers = ref<ProductTierDraft[]>(createDefaultProductTiers())
 const nextTierId = ref(4)
-const productLineId = crypto.randomUUID()
+const productLineId = createRequestId()
 const quotationId = ref('')
 const savedVersion = ref(0)
 const saveError = ref('')
@@ -519,7 +522,7 @@ onMounted(loadCapabilities)
         </div>
         <div class="p-5">
           <p class="field-label">{{ t('quotes.destinationCountries') }}</p>
-          <CountryPicker v-model:selected="selectedCountries" multiple label="目的国家" />
+          <CountryPicker v-model:selected="selectedCountries" multiple :label='uiText("目的国家")' />
           <div class="mt-5 grid gap-3 sm:grid-cols-3 xl:grid-cols-7">
             <label><span class="field-label">{{ t('quotes.packages') }}</span><input v-model.number="packageData.quantity" type="number" min="1" class="input" /></label>
             <label><span class="field-label">{{ t('quotes.weight') }}</span><input v-model.number="packageData.weight" type="number" min="0.001" step="0.001" class="input" /></label>
@@ -591,7 +594,7 @@ onMounted(loadCapabilities)
               <thead><tr><th>{{ t('quotes.logisticsProvider') }}</th><th>{{ t('quotes.actualChannel') }}</th><th>{{ t('quotes.logisticsProfitMargin') }}</th><th class="w-16" /></tr></thead>
               <tbody>
                 <tr v-for="channel in selectedLogisticsChannels" :key="`${channel.customChannelCode}:${channel.actualChannelCode}`">
-                  <td>{{ channel.carrierName || '—' }}</td>
+                  <td>{{ logisticsProviderName(channel.carrierName || '—') }}</td>
                   <td><strong>{{ channel.actualChannelName }}</strong><p class="text-xs text-slate-500">{{ channel.actualChannelCode }}</p></td>
                   <td><div class="relative max-w-40"><input v-model.number="channel.logisticsProfitMarginRate" :aria-label="`${text('物流毛利率', 'Logistics gross margin')} ${channel.actualChannelCode}`" type="number" min="0" max="99.99" step="0.01" class="input pr-10" /><Percent class="pointer-events-none absolute right-3 top-3 h-4 w-4 text-slate-400" /></div></td>
                   <td><button class="icon-btn text-slate-400 hover:text-red-600" :title="t('common.delete')" @click="removeSelectedChannel(channel)"><Trash2 class="h-4 w-4" /></button></td>

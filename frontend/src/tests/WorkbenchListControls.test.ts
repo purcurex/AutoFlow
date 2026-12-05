@@ -1,3 +1,6 @@
+import { isMobileQueryMode } from '@/mobile/query-mode'
+vi.mock('@/mobile/query-mode',()=>({isMobileQueryMode:vi.fn(()=>false)}))
+import WorkbenchListActions from '@/components/autoflow/WorkbenchListActions.vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
@@ -8,7 +11,7 @@ import { installTextTooltips } from '@/utils/textTooltips'
 const plugins=()=>[createI18n({legacy:false,locale:'zh-CN',messages:{}})]
 let dispose:(()=>void)|undefined
 let wrapper:ReturnType<typeof mount>|undefined
-afterEach(()=>{dispose?.();dispose=undefined;wrapper?.unmount();wrapper=undefined;document.body.innerHTML='';vi.useRealTimers()})
+afterEach(()=>{vi.mocked(isMobileQueryMode).mockReturnValue(false);dispose?.();dispose=undefined;wrapper?.unmount();wrapper=undefined;document.body.innerHTML='';vi.useRealTimers()})
 it('retains refresh label and both metadata lines throughout load, success and offline states',async()=>{
  const control=mount(WorkbenchRefreshControl,{props:{busy:true},global:{plugins:[createI18n({legacy:false,locale:'zh-CN',messages:{}})]}})
  try {
@@ -46,4 +49,16 @@ it('keeps page boundaries and emits numeric page-size changes without submitting
  await wrapper.setProps({page:3});expect(wrapper.get('[aria-label="下一页"]').attributes('disabled')).toBeDefined()
  await wrapper.setProps({disabled:true});expect(wrapper.get('select').attributes('disabled')).toBeDefined()
  expect(wrapper.findAll('button').every(b=>b.attributes('type')==='button')).toBe(true)
+})
+
+it('mobile pagination keeps count and boundaries but omits page-size and bulk controls',async()=>{
+ vi.mocked(isMobileQueryMode).mockReturnValue(true)
+ wrapper=mount(WorkbenchPagination,{props:{page:1,pageSize:20,pages:3,total:42},global:{plugins:plugins()}})
+ expect(wrapper.text()).toContain('42 条');expect(wrapper.find('select').exists()).toBe(false)
+ expect(wrapper.get('[aria-label="上一页"]').attributes('disabled')).toBeDefined()
+ await wrapper.get('[aria-label="下一页"]').trigger('click');expect(wrapper.emitted('page')).toEqual([[2]])
+ await wrapper.setProps({page:3});expect(wrapper.get('[aria-label="下一页"]').attributes('disabled')).toBeDefined()
+ wrapper.unmount()
+ wrapper=mount(WorkbenchListActions,{props:{selectedCount:2},slots:{default:'<button>全部展开</button>',export:'<button>导出</button>',pagination:'<span>分页</span>'},global:{plugins:plugins()}})
+ expect(wrapper.text()).toBe('分页');expect(wrapper.findAll('button')).toHaveLength(0)
 })

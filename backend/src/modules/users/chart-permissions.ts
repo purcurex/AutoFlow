@@ -1,3 +1,4 @@
+import { isMobileQuery } from '../../common/mobile-query-context'
 import type { SalesDepartmentCode } from '../fop-data/fop-data.types'
 import type { User } from './user.entity'
 import { businessScope } from './business-scope'
@@ -82,7 +83,7 @@ function recordScope(user: ChartPolicyUser, override?: ChartPermissionOverride):
   if (override?.dataScope === 'none') return 'none'
   let scope: EffectiveChartAccess['dataScope'] = 'none'
   const business = businessScope(user)
-  const employeeId = user.businessRole === 'department_manager' && user.dataDisplayScope !== 'department'
+  const employeeId = isMobileQuery() || user.businessRole === 'department_manager' && user.dataDisplayScope !== 'department'
     ? user.fopBindingDetails?.employeeMasterId ?? business.employeeId : user.businessEmployeeId
   if (business.role === 'admin') scope = 'all'
   else if (business.role === 'department_manager') scope = business.departmentId ? 'department' : 'none'

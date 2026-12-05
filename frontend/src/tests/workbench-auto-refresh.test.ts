@@ -1,3 +1,5 @@
+import {isMobileQueryMode} from '@/mobile/query-mode'
+vi.mock('@/mobile/query-mode',()=>({isMobileQueryMode:vi.fn(()=>false)}))
 import {mount,flushPromises} from '@vue/test-utils'
 import {computed,defineComponent,ref} from 'vue'
 import {createI18n} from 'vue-i18n'
@@ -118,4 +120,35 @@ it('waits through local rate limiting and retries at a bounded cadence until rec
   busy.value=false;await flushPromises()
  }
  await vi.advanceTimersByTimeAsync(55000);expect(reload).toHaveBeenCalledTimes(3);await vi.advanceTimersByTimeAsync(5000);expect(reload).toHaveBeenCalledTimes(4);w.unmount()
+})
+
+it('checks local versions every thirty seconds on mobile without source collection',async()=>{
+ vi.mocked(isMobileQueryMode).mockReturnValue(true)
+ const {w}=setup();await flushPromises();expect(getWorkbenchQueryVersion).toHaveBeenCalledTimes(1)
+ await vi.advanceTimersByTimeAsync(29999);expect(getWorkbenchQueryVersion).toHaveBeenCalledTimes(1)
+ await vi.advanceTimersByTimeAsync(1);expect(getWorkbenchQueryVersion).toHaveBeenCalledTimes(2)
+ expect(requestCollectedSync).not.toHaveBeenCalled();w.unmount()
+})
+
+it('retains the current display throughout publication then reloads once on success',async()=>{
+ const {w,reload,replica}=setup();await flushPromises()
+ vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({available:true,version:'v2',revision:'r2',publishing:true,pollAfterMs:5000})
+ await vi.advanceTimersByTimeAsync(15000);expect(reload).not.toHaveBeenCalled()
+ vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({available:true,version:'v2',revision:'r2',publishing:false,pollAfterMs:5000})
+ await vi.advanceTimersByTimeAsync(5000);expect(reload).toHaveBeenCalledOnce()
+ replica.value={readMode:'local',revision:'r2'};await vi.advanceTimersByTimeAsync(15000);expect(reload).toHaveBeenCalledOnce();w.unmount()
+})
+it('does not requery unchanged local data because a source sync failed',async()=>{
+ vi.mocked(getCollectedSyncStatus).mockResolvedValue({allowed:true,enabled:true,job:{id:'bad',state:'running',entities:[]}})
+ vi.mocked(getCollectedSyncJob).mockResolvedValue({id:'bad',state:'failed',entities:[]})
+ const {w,reload}=setup();await flushPromises();await vi.advanceTimersByTimeAsync(5000)
+ expect(reload).not.toHaveBeenCalled();w.unmount()
+})
+
+it('mobile refresh queries the local view without submitting a FOP sync job',async()=>{
+ vi.mocked(isMobileQueryMode).mockReturnValue(true)
+ const {w,local}=setup();await flushPromises()
+ await w.get('button').trigger('click');await flushPromises()
+ expect(local).toHaveBeenCalledOnce();expect(requestCollectedSync).not.toHaveBeenCalled()
+ w.unmount()
 })

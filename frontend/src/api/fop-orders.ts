@@ -44,6 +44,7 @@ export interface ProcurementSource {
   documentGroups?: { source: ProcurementSourceFilter; documents: { id: string; number: string }[]; unresolved: boolean }[]
 }
 export interface FopOrderItem {
+  englishPickingName?: string | null
   procurementSource?: ProcurementSource | null
   /** Verified FOP virtual-product classification; null/absent remains unknown. */
   isVirtual?: boolean | null

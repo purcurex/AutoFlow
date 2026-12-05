@@ -61,3 +61,15 @@ it.each([false,true])('displays the FOP package tracking directly without Shopif
  expect(wrapper.find('.tracking-type').exists()).toBe(false)
  wrapper.unmount()
 })
+
+it('uses the actual channel code in English and keeps an absent code empty',async()=>{
+ const {i18n}=await import('@/i18n')
+ i18n.global.locale.value='en'
+ try {
+  const wrapper=mount(OrderLogisticsInfo,{props:{groups:[{carrierName:null,channelName:'美国快线普货',channelCode:'USEXRPH-USPS'},{carrierName:null,channelName:'缺代码渠道'}]},global:{plugins:[i18n]}})
+  expect(wrapper.text()).toContain('USEXRPH-USPS')
+  expect(wrapper.text()).not.toContain('美国快线普货')
+  expect(wrapper.text()).not.toContain('缺代码渠道')
+  wrapper.unmount()
+ } finally {i18n.global.locale.value='zh-CN'}
+})

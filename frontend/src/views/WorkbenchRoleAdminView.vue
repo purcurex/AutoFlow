@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText } from '@/i18n/ui-text'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RefreshCw, Search, SlidersHorizontal, Users } from 'lucide-vue-next'
@@ -65,7 +66,7 @@ onBeforeUnmount(() => { requestId++; off() })
         <tr v-if="busy"><td colspan="6" class="account-empty">{{ text('正在加载…', 'Loading…') }}</td></tr>
         <template v-else><tr v-for="account in accounts" :key="account.id" :data-account-id="account.id">
           <td><div class="account-identity"><span class="account-avatar" :data-role="getAccountRole(account)">{{ englishDisplayName(account).slice(0, 1) }}</span><div><div class="account-name"><strong>{{ englishDisplayName(account) }}</strong><span v-if="account.id === userStore.user?.id" class="self-label">{{ text('本人', 'You') }}</span></div><p :title="`ID ${account.displayId}`">{{ account.email }}</p></div></div></td>
-          <td><span class="department-name">{{ account.employee?.department.name || '—' }}</span><small v-if="employeeDisplayName(account)" class="employee-name">{{ employeeDisplayName(account) }}</small></td>
+          <td><span class="department-name">{{ uiText(account.employee?.department.name || '—') }}</span><small v-if="employeeDisplayName(account)" class="employee-name">{{ employeeDisplayName(account) }}</small></td>
           <td><span class="account-role" :data-role="getAccountRole(account)">{{ text(...accountRoleNames[getAccountRole(account)]) }}</span></td>
           <td><span class="scope-name" :class="{ muted: account.businessScope?.role === 'none' }">{{ text(...scopeName(account)) }}</span><small class="bench-count">{{ text(`${benchCount(account)} 个工作台`, `${benchCount(account)} workbenches`) }}</small></td>
           <td><RouterLink :to="{ path: '/organization', query: { accountId: account.id } }" class="binding-state" :class="{ linked: account.fopBinding && account.fopBindingDetails }" :title="text('编辑账号与 FOP 绑定', 'Edit account and FOP binding')"><span />{{ account.fopBindingDetails ? text('已绑定', 'Linked') : account.fopBinding ? text('ID已绑定 · 待验证', 'ID linked · Verification pending') : text('未绑定', 'Unlinked') }}</RouterLink></td>

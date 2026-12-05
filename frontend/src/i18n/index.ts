@@ -390,6 +390,8 @@ Object.assign(zhCN.workflows, {
   createdDate: '创建日期',
 })
 
+en.common.chinese = 'Chinese (Simplified)'
+
 const savedLocale = localStorage.getItem('autoflow-locale')
 
 export const i18n = createI18n({
@@ -398,6 +400,8 @@ export const i18n = createI18n({
   fallbackLocale: 'en',
   messages: { 'zh-CN': zhCN, en },
 })
+
+document.documentElement.lang = i18n.global.locale.value
 
 export function setLocale(locale: AppLocale) {
   i18n.global.locale.value = locale

@@ -63,3 +63,9 @@ it('uses the captured Chinese picking name, preserves attributes, and clears exp
  expect(lines.map(x=>x.name)).toEqual(['蓝色L码上衣','','Original'])
  expect(lines[0].variant).toBe('颜色:蓝色')
 })
+
+it('returns the independent English picking name only for the verified catalogue identity',async()=>{
+ const db={query:jest.fn().mockResolvedValue([{source_id:'1',sku:'SKU',englishNameProvided:true,englishPickingName:'Blue shirt'}])}
+ const [rows]=await collectedProductLines(db,'b',[[{productId:'1',sku:'SKU',name:'蓝色上衣'},{productId:'1',sku:'OTHER',name:'其他'}]])
+ expect(rows[0]).toMatchObject({name:'蓝色上衣',englishPickingName:'Blue shirt'});expect(rows[1].englishPickingName).toBeUndefined()
+})

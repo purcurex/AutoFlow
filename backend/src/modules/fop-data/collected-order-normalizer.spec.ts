@@ -69,19 +69,19 @@ it('keeps source payment independent of the FOP receipt state',()=>{
 
 
 it('reads the fulfillment actual channel Chinese name, independently of the custom channel',()=>{
- const n=normalizeCollectedOrder(raw({hzkj_logistics_channel:{id:'77',name:'云途德国专线',number:'YT-DE'},hzkj_customer_channel:{name:'Standard Shipping'}}),{companyId:'100000'})
+ const n=normalizeCollectedOrder(raw({hzkj_logistics_channel:{id:'77',name:'云途德国专线',number:'LC000001',hzkj_channel_code:'YT-DE'},hzkj_customer_channel:{name:'Standard Shipping'}}),{companyId:'100000'})
  expect(n.display.logisticsChannels).toEqual([{name:'云途德国专线',code:'YT-DE'}])
  expect(n.display.customLogisticsChannelName).toBe('Standard Shipping')
 })
 it('selects explicit Simplified Chinese when the source returns multilingual channel names',()=>{
- const n=normalizeCollectedOrder(raw({hzkj_logistics_channel:{name:{zh_CN:'云途标准专线',en_US:'YunExpress Standard'},number:'YT'}}),{companyId:'100000'})
+ const n=normalizeCollectedOrder(raw({hzkj_logistics_channel:{name:{zh_CN:'云途标准专线',en_US:'YunExpress Standard'},number:'LC000001',hzkj_channel_code:'YT'}}),{companyId:'100000'})
  expect(n.display.logisticsChannels).toEqual([{name:'云途标准专线',code:'YT'}])
- const absent=normalizeCollectedOrder(raw({hzkj_logistics_channel:{name:{en_US:'English only'},number:'YT'}}),{companyId:'100000'})
+ const absent=normalizeCollectedOrder(raw({hzkj_logistics_channel:{name:{en_US:'English only'},number:'LC000001',hzkj_channel_code:'YT'}}),{companyId:'100000'})
  expect(absent.display.logisticsChannels).toEqual([{name:null,code:'YT'}])
 })
 
 it('normalizes review actual channel names from the fulfillment freight calculation entries',()=>{
- const n=normalizeCollectedOrder(raw({hzkj_logistics_info:[{hzkj_combofield:'1',hzkj_channel:{name:'万邦快线含电',number:'WB'}}]}),{companyId:'100000'})
+ const n=normalizeCollectedOrder(raw({hzkj_logistics_info:[{hzkj_combofield:'1',hzkj_channel:{name:'万邦快线含电',number:'LC000001',hzkj_channel_code:'WB'}}]}),{companyId:'100000'})
  expect(n.display.logisticsChannels).toEqual([{name:'万邦快线含电',code:'WB'}])
 })
 

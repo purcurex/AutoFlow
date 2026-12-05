@@ -1,3 +1,4 @@
+import { uiText } from '@/i18n/ui-text'
 import type { EChartsCoreOption } from 'echarts/core'
 import type { AnalyticsRow,TrendTarget } from '@/api/local-dashboard-analytics'
 import { formatChartCurrency, formatKnownCurrency } from './currency'
@@ -21,8 +22,8 @@ export type SalespersonMetric = 'amount' | 'registrations' | 'orders' | 'quantit
 /** Shared person view: layout only; values and matching subtotals come from scoped backend aggregates. */
 export function salespersonGroupedChart(input: AnalyticsRow[], metric: SalespersonMetric, labels: {amount?:string;count?:string;extraTooltip?:(row:AnalyticsRow)=>string} = {}): { option: EChartsCoreOption; minWidth: number; targets: (TrendTarget|null)[] } {
   const rows = salespersonRows(input), registration = metric === 'registrations', monetary = metric === 'amount'
-  const amountLabel=labels.amount??'订单金额',countLabel=labels.count??'订单量'
-  const metricLabel = registration ? '注册客户数' : metric === 'orders' ? '订单数' : '商品件数'
+  const amountLabel=labels.amount??uiText('订单金额'),countLabel=labels.count??uiText('订单量')
+  const metricLabel = registration ? uiText('注册客户数') : metric === 'orders' ? uiText('订单数') : uiText('商品件数')
   const valueOf = (row: AnalyticsRow | undefined) => !row ? null : registration ? row.registrationCount ?? row.orderCount : monetary ? row.amount : metric === 'quantity' ? row.quantity : row.orderCount
   const departments = rows.filter(row => row.dimension === 'department')
   const people = rows.filter(row => row.dimension === 'person')
@@ -34,7 +35,7 @@ export function salespersonGroupedChart(input: AnalyticsRow[], metric: Salespers
   })
   const columns: Column[] = []
   for (const id of departmentIds) {
-    const totals = departments.filter(row => row.id === id), departmentName = totals[0]!.label
+    const totals = departments.filter(row => row.id === id), departmentName = uiText(totals[0]!.label)
     if (columns.length) columns.push(null)
     columns.push({ kind: 'department', label: departmentName, departmentName, rows: totals })
     const members = people.filter(row => (row.departmentId ?? 'unknown') === id)
@@ -47,7 +48,7 @@ export function salespersonGroupedChart(input: AnalyticsRow[], metric: Salespers
     })
     for (const personId of personIds) {
       const personal = members.filter(row => row.id === personId)
-      columns.push({ kind: 'person', label: personal[0]!.englishName?.trim() || (personId === 'unknown' ? '未绑定业务员' : '—'), departmentName, rows: personal })
+      columns.push({ kind: 'person', label: personal[0]!.englishName?.trim() || (personId === 'unknown' ? uiText('未绑定业务员') : '—'), departmentName, rows: personal })
     }
   }
   const usdOnly = monetary && currencies.length === 1 && currencies[0] === 'USD'
@@ -56,15 +57,17 @@ export function salespersonGroupedChart(input: AnalyticsRow[], metric: Salespers
       const points = (Array.isArray(raw) ? raw : [raw]) as { dataIndex?: number; seriesIndex: number; value: number | null }[]
       const column = points[0]?.dataIndex === undefined ? null : columns[points[0].dataIndex]
       if (!column) return ''
-      const name = !registration && !monetary ? column.rows[0]?.label : column.label === '—' ? '未设置英文名' : column.label
+      const name = !registration && !monetary ? column.rows[0]?.label : column.label === '—' ? uiText('未设置英文名') : column.label
       const revenue=monetary&&column.rows.some(row=>row.fullStockAmount!==undefined)
-      const heading=revenue?[`${column.kind==='department'?column.departmentName:name}：${column.rows.map(row=>formatKnownCurrency(row.amount==null?null:Number(row.amount),row.currency)).join(' / ')}`]:[column.departmentName,column.kind==='department'?'部门汇总':`业务员：${name}`]
+      const heading=revenue?[`${column.kind==='department'?column.departmentName:name}：${column.rows.map(row=>formatKnownCurrency(row.amount==null?null:Number(row.amount),row.currency)).join(' / ')}`]:[column.departmentName,column.kind==='department'?uiText('部门汇总'):`${uiText("业务员：")}${name}`]
       return [...heading,
         ...points.map(point => {
           const row = column.rows.find(row => !monetary || row.currency === currencies[point.seriesIndex])
-          if (monetary) return `${amountLabel}${currencies.length > 1 ? `（${currencies[point.seriesIndex]}）` : ''}：${formatKnownCurrency(row?.fulfillmentAmount===undefined?point.value:row.fulfillmentAmount===null?null:Number(row.fulfillmentAmount), currencies[point.seriesIndex])}${row?.fullStockAmount!==undefined?`\n备货金额：${formatKnownCurrency(row.fullStockAmount===null?null:Number(row.fullStockAmount),currencies[point.seriesIndex])}`:''}\n${countLabel}：${row?.orderCount?.toLocaleString('zh-CN') ?? '—'} 笔${row&&labels.extraTooltip?`\n${labels.extraTooltip(row)}`:''}`
+          if (monetary) return `${amountLabel}${currencies.length > 1 ? `（${currencies[point.seriesIndex]}）` : ''}：${formatKnownCurrency(row?.fulfillmentAmount===undefined?point.value:row.fulfillmentAmount===null?null:Number(row.fulfillmentAmount), currencies[point.seriesIndex])}${row?.fullStockAmount!==undefined?`${uiText("\n备货金额：")}${formatKnownCurrency(row.fullStockAmount===null?null:Number(row.fullStockAmount),currencies[point.seriesIndex])}`:''}
+${countLabel}：${row?.orderCount?.toLocaleString('zh-CN') ?? '—'}${uiText(" 笔")}${row&&labels.extraTooltip?`\n${labels.extraTooltip(row)}`:''}`
           const count = `${metricLabel}：${point.value == null ? '—' : point.value.toLocaleString('zh-CN')}`
-          return metric === 'quantity' ? `订单数：${row?.orderCount?.toLocaleString('zh-CN') ?? '—'}\n${count}` : count
+          return metric === 'quantity' ? `${uiText("订单数：")}${row?.orderCount?.toLocaleString('zh-CN') ?? '—'}
+${count}` : count
         })].join('\n')
     } },
     legend: { show: monetary && currencies.length > 1 },

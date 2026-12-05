@@ -1,3 +1,4 @@
+import { uiLocale } from '@/i18n/ui-text'
 export type ProductDisplayKind = { sku?: string; isVirtual?: boolean | null; isGift?: boolean | null }
 
 /** FOP's legacy virtual SKU remains identifiable when carrier metadata is absent. */
@@ -13,8 +14,8 @@ export function physicalProductsFirst<T extends ProductDisplayKind>(items: reado
   return items.map((item,index)=>({item,index})).sort((a,b)=>rank(a.item)-rank(b.item)||a.index-b.index).map(({item})=>item)
 }
 
-/** FOP SKU name (中文配货名); missing values remain blank, never use attributes as a name. */
-export function skuPickingName(item: { name?: string | null }): string {
-  const value = item.name?.trim()
+/** Language-specific FOP picking name; missing values stay blank without cross-language fallback. */
+export function skuPickingName(item: { name?: string | null; englishPickingName?: string | null }): string {
+  const value = (uiLocale() === 'zh-CN' ? item.name : item.englishPickingName)?.trim()
   return value && value !== '—' ? value : ''
 }

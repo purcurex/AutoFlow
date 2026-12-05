@@ -32,12 +32,12 @@ describe('chart horizontal navigation', () => {
   })
   it('rejects click-to-jump but accepts slider dragging, keeping linked charts in sync', async () => {
     const wrapper = mount(EChart, { props: { option: option(), label: 'Trend' } })
-    wrapper.element.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientX: 100, clientY: 100 }))
+    wrapper.get('.chart-canvas').element.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientX: 100, clientY: 100 }))
     state.options.dataZoom = [{ type: 'slider', start: 0, end: 50 }]
     state.handlers.datazoom!({ start: 0, end: 50 })
     expect(wrapper.emitted('zoom')).toBeUndefined()
     expect(state.chart.dispatchAction).toHaveBeenLastCalledWith({ type: 'dataZoom', batch: [{ dataZoomIndex: 0, start: 50, end: 100 }] }, { silent: true })
-    wrapper.element.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientX: 100, clientY: 100 }))
+    wrapper.get('.chart-canvas').element.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientX: 100, clientY: 100 }))
     window.dispatchEvent(new MouseEvent('pointermove', { buttons: 1, clientX: 140, clientY: 100 }))
     state.handlers.datazoom!({ start: 0, end: 50 })
     expect(wrapper.emitted('zoom')).toEqual([[{ start: 0, end: 50 }]])
@@ -66,7 +66,7 @@ describe('chart horizontal navigation', () => {
     }
     const wrapper = mount(EChart, { props: { option: source, label: 'Trend' } })
     const lightChrome = { tooltip: state.options.tooltip.backgroundColor, axisLabel: state.options.xAxis.axisLabel.color }
-    wrapper.element.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientX: 100, clientY: 100 }))
+    wrapper.get('.chart-canvas').element.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientX: 100, clientY: 100 }))
     window.dispatchEvent(new MouseEvent('pointermove', { buttons: 1, clientX: 140, clientY: 100 }))
     state.options.dataZoom = [{ type: 'slider', start: 75, end: 100 }]
     state.handlers.datazoom!({ start: 75, end: 100 })

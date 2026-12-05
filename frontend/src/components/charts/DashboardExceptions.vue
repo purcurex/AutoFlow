@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiText } from '@/i18n/ui-text'
 import { isWorkbenchScopeError } from '@/api/workbench-dashboard'
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -42,7 +43,7 @@ onBeforeUnmount(()=>{revision++;reset();clearInterval(timer);document.removeEven
    <p v-else-if="total === 0" class="empty">{{ text('暂无异常订单','No order exceptions') }}</p>
    <RouterLink v-for="row in rows" :key="row.id" :to="workbenchOrderLocation('exceptions',{orderNumber:row.orderNumber})" class="exception-item">
     <div class="item-heading"><strong>{{ row.orderNumber }}</strong><ExceptionTypeBadge class="type" :type="getTaskStatus(row,'exceptions')" compact /><ArrowUpRight :size="13" /></div>
-    <p v-if="row.exception?.reason" class="reason" :title="row.exception.reason">{{ row.exception.reason }}</p>
+    <p v-if="row.exception?.reason" class="reason" :title="uiText(row.exception.reason || '')">{{ uiText(row.exception.reason || '') }}</p>
    </RouterLink>
   </div>
   <footer><span>{{ text('按收款日期倒序','Latest payment first') }}</span><RouterLink :to="workbenchOrderLocation('exceptions')">{{ text('查看全部','View all') }}<ArrowUpRight :size="12" /></RouterLink></footer>

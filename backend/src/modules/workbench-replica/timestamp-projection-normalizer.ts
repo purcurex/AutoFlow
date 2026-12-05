@@ -38,7 +38,7 @@ const ORDER_REFS: Record<string, string[]> = {
   hzkj_billtype: BASIC_REF, hzkj_deliveryway: BASIC_REF, hzkj_pricelist: BASIC_REF, hzkj_settletype: BASIC_REF,
   hzkj_settlecurrency: BASIC_REF, hzkj_customer_channel: BASIC_REF, hzkj_eplatform: BASIC_REF, hzkj_admindivision: BASIC_REF,
 }
-const SKU_PROPS = [...BASIC_REF, 'hzkj_picturefield', 'hzkj_pur_price', 'hzkj_sku_value', 'hzkj_url', 'hzkj_public_title', 'hzkj_public']
+const SKU_PROPS = [...BASIC_REF, 'hzkj_name', 'hzkj_picturefield', 'hzkj_pur_price', 'hzkj_sku_value', 'hzkj_url', 'hzkj_public_title', 'hzkj_public']
 const COMMON_TIMES = ['createtime', 'modifytime', 'auditdate']
 const HEAD_TIMES: Record<keyof typeof TIMESTAMP_PROJECTION_KINDS, string[]> = {
   hzkj_orders: ['hzkj_bizdate', 'hzkj_syncdate', 'hzkj_datetimefield', 'hzkj_receipt_date'],
@@ -104,7 +104,7 @@ export function normalizeTimestampProjectionRaw(entityCode: string, input: unkno
   const references = entity === 'hzkj_orders' ? ORDER_REFS : entity === 'hzkj_alloc_bill'
     ? { org: BASIC_REF, hzkj_customer: BASIC_REF, hzkj_warehouse: BASIC_REF, hzkj_operator: BASIC_REF }
     : entity === 'hzkj_deliver_bill'
-      ? { org: BASIC_REF, hzkj_customer: BASIC_REF, hzkj_logistics_providers: BASIC_REF, hzkj_shop: BASIC_REF, hzkj_logistics_channel1: BASIC_REF, hzkj_basedatafield: BASIC_REF }
+      ? { org: BASIC_REF, hzkj_customer: BASIC_REF, hzkj_logistics_providers: BASIC_REF, hzkj_shop: BASIC_REF, hzkj_logistics_channel1: [...BASIC_REF, 'hzkj_channel_code'], hzkj_basedatafield: BASIC_REF }
       : entity === 'hzkj_purorderbill'
         ? { org: BASIC_REF, hzkj_supplier: BASIC_REF, hzkj_currency: BASIC_REF, hzkj_settlecurrency: BASIC_REF, hzkj_warehouse_all: BASIC_REF }
         : { org: BASIC_REF }
@@ -152,7 +152,7 @@ export function normalizeTimestampProjectionRaw(entityCode: string, input: unkno
     if (!Array.isArray(out.hzkj_logistics_info)) fail('invalid_packages')
     out.hzkj_logistics_info.forEach((row: unknown, i: number) => {
       if (!isObject(row)) fail('invalid_packages')
-      reference(row as Row, 'hzkj_channel', BASIC_REF, `hzkj_logistics_info[${i}].`)
+      reference(row as Row, 'hzkj_channel', [...BASIC_REF, 'hzkj_channel_code'], `hzkj_logistics_info[${i}].`)
     })
   }
   if(entity==='hzkj_orders')assertOutboundFieldCoverage(out,previous)

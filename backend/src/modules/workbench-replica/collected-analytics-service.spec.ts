@@ -466,3 +466,25 @@ it('requires full-stock capture before publishing combined revenue',async()=>{
  const {service,context}=setup();delete context.batch.metadata.analyticsCaptures.stock
  await expect(service.dashboardAnalytics('u',{chartId:'department_receipts',from:'2026-11-01',to:'2026-11-10'} as any)).rejects.toThrow('Local stock analytics capture is unavailable')
 })
+
+it('uses completed order publication for revenue comparison beyond the baseline capture',async()=>{
+ jest.spyOn(Date,'now').mockReturnValue(Date.parse('2026-12-05T08:00:00Z'))
+ try{
+ const {service,db,context}=setup()
+ context.batch.metadata.analyticsCaptures.stock.capturedAt='2026-12-05T06:33:07Z'
+ context.batch.metadata.timestampSync={hzkj_orders:{state:'applied',pendingProjection:0,publicationPending:false,capturedAt:'2026-12-05T06:30:12Z'}}
+ db.query.mockResolvedValue([{analytics:{amountsByCurrency:[{currency:'USD',amount:'150'}],orderCount:3},previous:{amountsByCurrency:[{currency:'USD',amount:'100'}],orderCount:2}}])
+ const result=await service.dashboardAnalytics('u',{chartId:'salesperson_receipts',from:'2026-12-01',to:'2026-12-05',currency:'USD',comparison:'month'})
+ expect(result.asOf).toBe('2026-12-05T06:30:12Z')
+ expect(result.comparison.current).toMatchObject({from:'2026-12-01',to:'2026-12-05'})
+ expect(result.comparison.previous).toMatchObject({from:'2026-11-01',to:'2026-11-05'})
+ expect(result.comparison.metrics[0]).toMatchObject({percent:50})
+ }finally{jest.restoreAllMocks()}
+})
+it.each([true,undefined])('does not advance analytics from uncommitted or unknown publication (%s)',async publicationPending=>{
+ const {service,db,context}=setup()
+ context.batch.metadata.analyticsCaptures.stock.capturedAt='2026-12-05T06:33:07Z'
+ context.batch.metadata.timestampSync={hzkj_orders:{state:'applied',pendingProjection:0,publicationPending,capturedAt:'2026-12-05T06:30:12Z'}}
+ await expect(service.dashboardAnalytics('u',{chartId:'salesperson_receipts',from:'2026-12-01',to:'2026-12-05',currency:'USD',comparison:'month'})).rejects.toMatchObject({response:{code:'comparison_window_not_captured'}})
+ expect(db.query).not.toHaveBeenCalled()
+})
