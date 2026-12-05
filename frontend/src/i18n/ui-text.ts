@@ -24,7 +24,7 @@ const english: Record<string, string> = {
   "新密码": "New password",
   "确认新密码": "Confirm new password",
   "关闭 / Close": "Close",
-  "简体中文": "Chinese (Simplified)",
+  "简体中文": "Chinese",
   "按包裹查看履约采购与备货商品": "View fulfillment and stock purchases by parcel",
   "国内快递单号": "Domestic tracking number",
   "物流公司": "Carrier",

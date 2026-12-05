@@ -1,4 +1,4 @@
-import { analyticsIsStale,clearAnalyticsCache } from '@/utils/analytics-cache'
+import { analyticsIsStale,analyticsQuery,clearAnalyticsCache } from '@/utils/analytics-cache'
 import { getAnalyticsCacheScope } from '@/api/analytics-cache-scope'
 vi.mock('@/api/analytics-cache-scope',()=>({getAnalyticsCacheScope:vi.fn().mockResolvedValue({cacheable:false})}))
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,6 +15,23 @@ beforeEach(() => {
   vi.mocked(getFopOrders).mockImplementation(async query => ({ total: query.queue === 'review' ? 0 : 7, items: [{}] }) as never)
 })
 describe('dashboard list counts', () => {
+  it('finishes the first dashboard counts when a concurrent chart observes a new local data version', async () => {
+    vi.mocked(getAnalyticsCacheScope).mockResolvedValue({ cacheable: true, version: 'data1', authorizationVersion: 'auth1' })
+    const complete: (() => void)[] = []
+    vi.mocked(getFopOrders).mockImplementation(() => new Promise(resolve => {
+      complete.push(() => resolve({ total: 7, items: [] } as never))
+    }))
+    const counts = getWorkbenchDashboardCounts()
+    await vi.waitFor(() => expect(complete).toHaveLength(7))
+    vi.mocked(getAnalyticsCacheScope).mockResolvedValue({ cacheable: true, version: 'data2', authorizationVersion: 'auth1' })
+    await analyticsQuery('/another-chart', {}, async () => ({ total: 10 }))
+    complete.forEach(resolve => resolve())
+    expect((await counts).queues).toEqual({ review: 7, dispatch: 7, procurement: 14, allocation: 14, shipping: 7 })
+    // The next query must use the newly published version instead of the old count cache.
+    vi.mocked(getFopOrders).mockResolvedValue({ total: 9, items: [] } as never)
+    expect((await getWorkbenchDashboardCounts()).queues.review).toBe(9)
+    expect(getFopOrders).toHaveBeenCalledTimes(14)
+  })
   it('keeps unavailable collected queue counts unknown while retaining known sales totals', async () => {
     vi.mocked(getFopOrders).mockImplementation(async query => ({ total: query.queue === 'review' ? 84 : 0, items: [],
       dataAvailability: { mode: 'collected', complete: false, ...(query.queue === 'review' ? {} : { missingDatasets: ['allocation'] }) } }) as never)

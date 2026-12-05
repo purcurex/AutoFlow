@@ -69,6 +69,42 @@ describe('account session isolation', () => {
     expect(JSON.parse(localStorage.getItem('user')!).id).toBe('user-b')
   })
 
+  it('shares concurrent profile initialization and keeps the session on a temporary read failure', async () => {
+    const users = useUserStore()
+    vi.mocked(authApi.login).mockResolvedValue({ user: userB } as any)
+    await users.login('b@example.test', 'password')
+    let fail!: (cause: unknown) => void
+    vi.mocked(authApi.getProfile).mockImplementation(() => new Promise((_resolve, reject) => { fail = reject }))
+    const first = users.fetchUser(), second = users.fetchUser()
+    expect(authApi.getProfile).toHaveBeenCalledTimes(1)
+    fail({ statusCode: 503 })
+    await Promise.all([first, second])
+    expect(users.user?.id).toBe('user-b')
+    expect(JSON.parse(localStorage.getItem('user')!).id).toBe('user-b')
+    vi.mocked(authApi.getProfile).mockResolvedValue({ ...userB, username: 'Updated' })
+    await users.fetchUser()
+    expect(users.user?.username).toBe('Updated')
+  })
+
+  it('still clears a current session when profile authentication is rejected', async () => {
+    const users = useUserStore()
+    localStorage.setItem('user', JSON.stringify(userB)); users.user = userB
+    vi.mocked(authApi.getProfile).mockRejectedValue({ statusCode: 401 })
+    await users.fetchUser()
+    expect(users.user).toBeNull()
+    expect(localStorage.getItem('user')).toBeNull()
+  })
+
+  it('shares overlapping workbench access checks instead of rejecting the first navigation', async () => {
+    const request = deferred<any>()
+    vi.mocked(getWorkbenchAccess).mockReturnValue(request.promise)
+    const first = refreshWorkbenchAccess(), second = refreshWorkbenchAccess()
+    const both = expect(Promise.all([first, second])).resolves.toEqual([{ roles: ['sales'], isAdmin: false }, { roles: ['sales'], isAdmin: false }])
+    request.resolve({ roles: ['sales'], isAdmin: false })
+    await both
+    expect(getWorkbenchAccess).toHaveBeenCalledTimes(1)
+  })
+
   it('clears cached data when a different tab switches the cookie account', () => {
     const flow = useAutoFlowStore()
     flow.workflows = [{ id: 'private-a' }] as any

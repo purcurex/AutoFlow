@@ -1,7 +1,7 @@
 {
-  "asOf": "2026-12-04T05:05:02.399Z",
+  "asOf": "2026-12-05T11:27:49.368Z",
   "initialization": "Run compiled migrations, do not import schema-reference.sql as initialization.",
-  "count": 85,
+  "count": 86,
   "migrations": [
     {
       "timestamp": "1784700000000",
@@ -342,6 +342,10 @@
     {
       "timestamp": "1796431000000",
       "name": "ExpireCollectedSyncQueue1796431000000"
+    },
+    {
+      "timestamp": "1796510000000",
+      "name": "PublishedWorkbenchReads1796510000000"
     }
   ],
   "sourceHashes": {
@@ -429,7 +433,8 @@
     "1796340000000-ManualCollectedSync.ts": "9ac1a5692ffc080edf970042181dbc0ece2f138862c4011e8e1f4f762d8bb76b",
     "1796350000000-SharedProxyDirectory.ts": "09ffa0002b9c2bc994635f1ec14885974d76c6d8fa9d6dea228d376aec08a846",
     "1796430000000-MergedCollectedSync.ts": "a13a3d41a0ad2fb813fb22646e3229d92e6367a2941a1efd2e56af277eb3d5ea",
-    "1796431000000-ExpireCollectedSyncQueue.ts": "c1dac46df7b6b140b5cdfe7e3dbfda7a11a26ff29164ca2b1d47a1f509ad3da6"
+    "1796431000000-ExpireCollectedSyncQueue.ts": "c1dac46df7b6b140b5cdfe7e3dbfda7a11a26ff29164ca2b1d47a1f509ad3da6",
+    "1796510000000-PublishedWorkbenchReads.ts": "aa8bf3e6f29ad07123bef51f328e26083b15881396b8f1f396c9879c298dc36a"
   },
   "verification": {
     "emptyDatabase": true,
@@ -440,7 +445,8 @@
     "seedUsersBeforeBootstrap": 0,
     "bootstrapVerified": true,
     "invalidIndexes": 0,
-    "productionLiveValidated": false
+    "productionLiveValidated": false,
+    "publishedReadTables": 15
   },
   "tables": [
     "ad_creatives",
@@ -558,5 +564,22 @@
     "workflow_leads",
     "workflow_runs",
     "workflow_steps"
+  ],
+  "publishedReadTables": [
+    "hz_fop_collected_analytics_facts",
+    "hz_fop_collected_batches",
+    "hz_fop_collected_chains",
+    "hz_fop_collected_customer_registrations",
+    "hz_fop_collected_entities",
+    "hz_fop_collected_orders",
+    "hz_fop_collected_stock_consumptions",
+    "hz_fop_document_relations",
+    "hz_fop_exception_versions",
+    "hz_fop_fulfillment_orders",
+    "hz_fop_order_relation_paths",
+    "hz_fop_source_documents",
+    "hz_fop_source_lines",
+    "hz_fop_stock_orders",
+    "publications"
   ]
 }

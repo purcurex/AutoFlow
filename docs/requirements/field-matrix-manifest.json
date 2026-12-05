@@ -81,7 +81,7 @@
     },
     {
       "path": "backend/src/modules/workbench-replica/collected-chain-storage.ts",
-      "sha256": "7394a57691b664ebf5a80bfb37df0812a86fc44b95a93115e51b16e797fbd617"
+      "sha256": "1a69f5179ff0182d47a0314f5b7ee36f87700932d109f147309367c0266e09c5"
     },
     {
       "path": "backend/src/modules/workbench-replica/collected-material-returns.ts",
@@ -97,7 +97,7 @@
     },
     {
       "path": "backend/src/modules/workbench-replica/collected-workbench.service.ts",
-      "sha256": "e4608029487282d9e01f62af1b13894b0cc188e68445cdb54e09e114709fb3c2"
+      "sha256": "b49c42055ac7530f9b31d92d1745be519207f7f3cc034398a95fb8754cb4df2a"
     },
     {
       "path": "backend/src/modules/workbench-replica/dashboard-analytics-query.ts",
@@ -185,7 +185,7 @@
     },
     {
       "path": "scripts/workbench-automatic-catalog.mjs",
-      "sha256": "b3c19cc6a1948d0a3b1facb161616b957e675807ada9a8edcbbac816266f483e"
+      "sha256": "36bf9602c93ab5824b3f73cebdf5f1ea3672bb5a58ead2115ed1b4032232389f"
     },
     {
       "path": "scripts/workbench-automatic-relations.mjs",
@@ -193,7 +193,7 @@
     },
     {
       "path": "scripts/workbench-scheduled-sync.mjs",
-      "sha256": "04be39a43b204fd13dfe1d7b8685eabe580e49675dad5c57278c63176bf3e025"
+      "sha256": "02be4ff84847f9b016cd8206fe5c8dc5b8571a4175a1ef3d8ebed17a8183b057"
     }
   ]
 }

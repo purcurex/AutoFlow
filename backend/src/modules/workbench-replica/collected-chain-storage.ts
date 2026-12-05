@@ -14,7 +14,7 @@ export const chainSourceSignature=(batch:Row)=>{
  // Scheduler receipts describe execution, not source facts. Updating the next
  // attempt must not invalidate an otherwise unchanged local business graph.
  const metadata=batch.metadata?{...batch.metadata}:batch.metadata
- if(metadata){delete metadata.timestampSchedule;delete metadata.catalogSchedule;delete metadata.catalogFingerprints;delete metadata.timestampDeferredPurchaseIds}
+ if(metadata){delete metadata.readPublication;delete metadata.timestampSchedule;delete metadata.catalogSchedule;delete metadata.catalogFingerprints;delete metadata.timestampDeferredPurchaseIds}
  return createHash('sha256').update(JSON.stringify([batch.id,batch.source_as_of,metadata])).digest('hex')
 }
 const MAPPING_VERSION=4

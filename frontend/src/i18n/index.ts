@@ -390,7 +390,7 @@ Object.assign(zhCN.workflows, {
   createdDate: '创建日期',
 })
 
-en.common.chinese = 'Chinese (Simplified)'
+en.common.chinese = 'Chinese'
 
 const savedLocale = localStorage.getItem('autoflow-locale')
 

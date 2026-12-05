@@ -11,7 +11,7 @@ export function localReadVersion(batch:Record<string,any>):string {
  const m=batch.metadata??{}
  const published=m.localReadRevision??Object.fromEntries(Object.entries(m.timestampSync??{}).filter(([,value]:[string,any])=>value?.publishedWatermark!=null).sort(([a],[b])=>a.localeCompare(b)).map(([key,value]:[string,any])=>[key,value?.publishedWatermark??null]))
  return `${batch.id}:`+createHash('sha256').update(JSON.stringify([
-  batch.source_as_of,published,batch.exception_data_revision,m.analyticsCaptures,m.entityCaptures,
+  batch.source_as_of,m.readPublication?.revision,published,batch.exception_data_revision,m.analyticsCaptures,m.entityCaptures,
   m.moneyCaptureUpdatedAt,m.businessStatusProjection,m.manualApprovalReadbackAt,m.paymentTimeReconciliation,m.receiptSupplement,
  ])).digest('hex').slice(0,24)
 }

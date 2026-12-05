@@ -40,6 +40,18 @@ describe('shared workbench total cache', () => {
     await expect(getWorkbenchCount('review', async () => -1)).rejects.toThrow()
     expect(await getWorkbenchCount('review', async () => 8)).toBe(8)
   })
+  it('returns a valid in-flight snapshot after data-cache invalidation without repopulating the old cache', async () => {
+    let finish!: (value: number) => void
+    const first = getWorkbenchCount('review', () => new Promise<number>(done => { finish = done }))
+    const result = expect(first).resolves.toBe(123)
+    await Promise.resolve()
+    clearWorkbenchCounts()
+    finish(123)
+    await result
+    const fresh = vi.fn(async () => 4)
+    expect(await getWorkbenchCount('review', fresh)).toBe(4)
+    expect(fresh).toHaveBeenCalledTimes(1)
+  })
 })
 
 it('does not overwrite a later workbench total with a slow cold-start response', async () => {

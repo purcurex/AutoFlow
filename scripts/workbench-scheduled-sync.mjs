@@ -137,7 +137,7 @@ export async function scheduledPageQuery({ parameters, query, enabled, refreshCr
   }
 }
 /** The durable claim is written before prepare() can authenticate. Global session lock spans all entities. */
-export async function runScheduledCycle({ config, db, prepare, runEntity, nextReplicaSync, dueReplicaSync, now = () => new Date(), enabled = () => scheduledEnabled(config), getRequestStats = () => ({ requests: 0, minStartIntervalMs: null }), getEntityDiagnostics = () => [], getSourceBlock = () => null, maintain, runSupplemental, publish, scheduleOverrun = (fn,ms) => { const timer=setTimeout(fn,ms);timer.unref?.();return()=>clearTimeout(timer) } }) {
+export async function runScheduledCycle({ config, db, prepare, runEntity, nextReplicaSync, dueReplicaSync, now = () => new Date(), enabled = () => scheduledEnabled(config), getRequestStats = () => ({ requests: 0, minStartIntervalMs: null }), getEntityDiagnostics = () => [], getSourceBlock = () => null, maintain, runSupplemental, publish, publishRead, scheduleOverrun = (fn,ms) => { const timer=setTimeout(fn,ms);timer.unref?.();return()=>clearTimeout(timer) } }) {
   if (!enabled()) return { status: 'paused', upstreamCalled: false }
   const q = db.createQueryRunner(); let locked = false, claimLock, stopOverrun; let cleanupPromise=Promise.resolve()
   const scope=syncScope(config),lockKey=`timestamp-scheduled:${scope.tenantId}:${scope.companyId}`
@@ -183,8 +183,9 @@ export async function runScheduledCycle({ config, db, prepare, runEntity, nextRe
       if (manualJob) await q.query('UPDATE hz_fop_manual_sync_requests SET result=$2::jsonb WHERE id=$1', [manualJob.id, JSON.stringify(state)])
     }
     const entityRetry={...previous.entityRetry}
-    const resumePublication=Boolean(publish&&previous.publicationPending===true)
-    if(!resumePublication&&!runSupplemental&&ENTITIES.every(entity=>Date.parse(entityRetry[entity]?.nextAttemptAt)>started.getTime())){
+    const resumeRead=Boolean(publishRead&&previous.readPublicationReady===true)
+    const resumePublication=Boolean(!publishRead&&publish&&previous.publicationPending===true)
+    if(!resumeRead&&!resumePublication&&!runSupplemental&&ENTITIES.every(entity=>Date.parse(entityRetry[entity]?.nextAttemptAt)>started.getTime())){
       const nextAttemptAt=new Date(Math.min(...ENTITIES.map(entity=>Date.parse(entityRetry[entity].nextAttemptAt)))).toISOString()
       await write({...previous,nextAttemptAt})
       return {status:'not_due',nextAttemptAt,upstreamCalled:false}
@@ -193,6 +194,7 @@ export async function runScheduledCycle({ config, db, prepare, runEntity, nextRe
     const state = { version: 1, lastAttemptAt: started.toISOString(), scheduledFor: (dueReplicaSync(started, new Date(started.getTime() - 86400000)) ?? started).toISOString(),
       nextAttemptAt: scheduledNext(started, failureCount, nextReplicaSync), failureCount, entityRetry, lastSuccessfulCycleAt:previous.lastSuccessfulCycleAt??(previous.lastStatus==='succeeded'&&!previous.publicationResumed?previous.lastFinishedAt:null), lastStatus: 'running', entities: [], network: { requests: 0, minStartIntervalMs: null } }
     if(resumePublication)state.publicationPending=true
+    if(resumeRead)state.readPublicationReady=true
     await write(state)
     await q.query('SELECT pg_advisory_unlock(hashtextextended($1,0))',[claimLock]);claimLock=undefined
     stopOverrun=scheduleOverrun(()=>{
@@ -212,7 +214,10 @@ export async function runScheduledCycle({ config, db, prepare, runEntity, nextRe
     }
     try {
       if (!enabled()) throw Error('fop_queries_paused')
-      if(resumePublication){
+      if(resumeRead){
+        state.readPublication=await publishRead(batch.id)
+        state.readPublicationReady=false
+      }else if(resumePublication){
         state.publicationResumed=true
         await publishLocally()
       }else{
@@ -228,6 +233,7 @@ export async function runScheduledCycle({ config, db, prepare, runEntity, nextRe
           try {
             const result = await runEntity({ batchId: batch.id, tenantId: scope.tenantId, companyId: scope.companyId, entityCode }, mode, prepared, started)
             state.entities.push({ entityCode, mode, status: result.state, pages: result.pages ?? 0, rows: result.rows ?? 0, changed: result.changed ?? 0, inserted: result.inserted ?? 0, updated: result.updated ?? 0, unchanged: result.unchanged ?? 0, sameTimeChanged: result.sameTimeChanged ?? 0, replayed: result.replayed === true, pendingProjection: result.pendingProjection ?? 0 })
+            if(publishRead&&result.captureIncomplete)errorCode??='timestamp_capture_incomplete'
             if(result.captureIncomplete)Object.assign(state.entities.at(-1),{captureIncomplete:true,deferredPurchaseCount:result.deferredPurchaseCount,skippedOversizedCount:result.skippedOversizedCount??0})
             delete entityRetry[entityCode]
           } catch (error) {
@@ -246,9 +252,18 @@ export async function runScheduledCycle({ config, db, prepare, runEntity, nextRe
           if(globalFailure)break
         }
         if(publish)await publishLocally()
-        if(runSupplemental&&!globalFailure&&enabled()){state.supplemental=await runSupplemental({batchId:batch.id,prepared});if(state.supplemental.catalogues?.some(r=>r.status==='failed'))errorCode??='timestamp_catalogue_incomplete';await write(state)}
+        if(runSupplemental&&!globalFailure&&enabled()){state.supplemental=await runSupplemental({batchId:batch.id,prepared});if(state.supplemental.catalogues?.some(r=>['failed','backoff','partial'].includes(r.status)))errorCode??='timestamp_catalogue_incomplete';await write(state)}
+        if(publishRead&&!errorCode){
+          if(!enabled()||getSourceBlock())throw Error(getSourceBlock()?.code??'fop_queries_paused')
+          state.readPublicationReady=true;await write(state)
+          state.readPublication=await publishRead(batch.id)
+          state.readPublicationReady=false
+        }
       }
-    } catch (error) { errorCode = getSourceBlock()?.code??safeCode(error);cooldownUntil=getSourceBlock()?.until??0;globalFailure=true }
+    } catch (error) {
+      if(error.message==='read_publication_projection_pending')state.readPublicationReady=false
+      errorCode = getSourceBlock()?.code??safeCode(error);cooldownUntil=getSourceBlock()?.until??0;globalFailure=true
+    }
     if(maintain){try{state.maintenance={status:'succeeded',...await maintain(q,batch.id)}}catch{state.maintenance={status:'failed',errorCode:'timestamp_retention_failed'}}}
     stopOverrun?.();await cleanupPromise
     const finished = now()
@@ -280,6 +295,7 @@ async function main() {
   const runtime=syncRuntimeRequire(readScheduledConfig())
   const { nextReplicaSync, dueReplicaSync } = runtime('workbench-replica/replica-schedule')
   const { TimestampPostgresStore, flushTimestampProjections } = runtime('workbench-replica/timestamp-postgres')
+  const { publishReadSnapshot } = runtime('workbench-replica/published-read-store')
   const { TimestampPagedSync } = runtime('workbench-replica/timestamp-paged-sync')
   const { TimestampPagedSource } = runtime('workbench-replica/timestamp-paged-source')
   const { pruneTimestampPages } = runtime('workbench-replica/timestamp-maintenance')
@@ -334,6 +350,7 @@ async function main() {
               getConnection: () => provider.getConnectionContext(), acquireToken: c => cachedToken(c, guardedFetch), query: (c, p) => scheduledPageQuery({ parameters: p, enabled, record, refreshCredentials, query: () => runQuery(c, p, guardedFetch) }),
             })
           },
+          publishRead: batchId => publishReadSnapshot(db,batchId),
           publish: async scope => {
             const started = Date.now()
             const result = await flushTimestampProjections(db, scope, progress => console.log(JSON.stringify({status:'publication_progress',...progress})))

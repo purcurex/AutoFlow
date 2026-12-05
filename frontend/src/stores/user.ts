@@ -11,7 +11,8 @@ const API_URL = import.meta.env.VITE_API_URL || '/api'
 export const useUserStore = defineStore('user', () => {
   const { palette, isDark } = useTheme()
   const user = ref<User | null>(null)
-  onScopeDispose(onSessionReset(() => { user.value = null }))
+  let profileFlight: Promise<void> | undefined
+  onScopeDispose(onSessionReset(() => { user.value = null; profileFlight = undefined }))
   let authMutation: Promise<unknown> = Promise.resolve()
   function serializeAuth<T>(operation: () => Promise<T>): Promise<T> {
     const request = authMutation.then(operation)
@@ -66,16 +67,28 @@ export const useUserStore = defineStore('user', () => {
   async function fetchUser() {
     // A remount during logout must not restore the still-expiring cookie session.
     if (!localStorage.getItem('user')) return
+    if (profileFlight) return profileFlight
     const session = captureSession()
+    const request = (async () => {
+      try {
+        const response = await authApi.getProfile()
+        assertCurrentSession(session)
+        const previous = user.value ?? JSON.parse(localStorage.getItem('user') || '{}')
+        if (previous.id && (previous.id !== response.id || (previous.dataDisplayScope ?? 'self') !== (response.dataDisplayScope ?? 'self'))) invalidateSession()
+        user.value = response
+        localStorage.setItem('user', JSON.stringify(response))
+      } catch (cause: any) {
+        // Temporary read failures do not expire the authenticated cookie session.
+        // Authorization is still enforced by every data endpoint.
+        const status = Number(cause?.statusCode ?? cause?.response?.status ?? cause?.status)
+        if (isCurrentSession(session) && (status === 401 || status === 403)) clearSession()
+      }
+    })()
+    profileFlight = request
     try {
-      const response = await authApi.getProfile()
-      assertCurrentSession(session)
-      const previous = user.value ?? JSON.parse(localStorage.getItem('user') || '{}')
-      if (previous.id && (previous.id !== response.id || (previous.dataDisplayScope ?? 'self') !== (response.dataDisplayScope ?? 'self'))) invalidateSession()
-      user.value = response
-      localStorage.setItem('user', JSON.stringify(response))
-    } catch {
-      if (isCurrentSession(session)) clearSession()
+      await request
+    } finally {
+      if (profileFlight === request) profileFlight = undefined
     }
   }
 

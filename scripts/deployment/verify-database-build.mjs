@@ -31,6 +31,9 @@ try{
  for(const test of ['production-database.test.mjs','production-bootstrap.test.mjs'])execFileSync(process.execPath,['--test','scripts/deployment/'+test],{cwd:root,env,encoding:'utf8',maxBuffer:8*1024*1024})
  const invalid=(await db.query('SELECT indexrelid::regclass::text FROM pg_index WHERE NOT indisvalid OR NOT indisready')).rows
  if(invalid.length)throw Error('invalid_indexes')
+ const publishedReadTables=(await db.query("SELECT tablename FROM pg_tables WHERE schemaname='hz_workbench_read' ORDER BY tablename")).rows.map(r=>r.tablename)
+ const {PUBLISHED_READ_TABLES}=await import(join(root,'backend/dist/src/modules/workbench-replica/published-read-store.js'))
+ if(publishedReadTables.length!==PUBLISHED_READ_TABLES.length+1||!publishedReadTables.includes('publications')||PUBLISHED_READ_TABLES.some(t=>!publishedReadTables.includes(t)))throw Error('published_read_schema_incomplete')
  const constraints=(await db.query("SELECT count(*)::int n FROM pg_constraint WHERE connamespace='public'::regnamespace")).rows[0].n
  const indexes=(await db.query("SELECT count(*)::int n FROM pg_indexes WHERE schemaname='public'")).rows[0].n
  const pgDump=process.env.PG_DUMP_PATH||'pg_dump'
@@ -39,7 +42,7 @@ try{
  mkdirSync(output,{recursive:true})
  writeFileSync(join(output,'schema-reference.sql'),'-- Reference only. Initialize using migrate-compiled.mjs run; not this SQL.\n'+sql.trimEnd()+'\n')
  const hashes=Object.fromEntries(names.map(n=>[n,createHash('sha256').update(readFileSync(join(source,n))).digest('hex')]))
- const report={asOf:new Date().toISOString(),initialization:'Run compiled migrations, do not import schema-reference.sql as initialization.',count:migrations.length,migrations,sourceHashes:hashes,verification:{emptyDatabase:true,rerunExecuted:0,tables:tables.length,indexes,constraints,seedUsersBeforeBootstrap:0,bootstrapVerified:true,invalidIndexes:0,productionLiveValidated:false},tables}
+ const report={asOf:new Date().toISOString(),initialization:'Run compiled migrations, do not import schema-reference.sql as initialization.',count:migrations.length,migrations,sourceHashes:hashes,verification:{emptyDatabase:true,rerunExecuted:0,tables:tables.length,indexes,constraints,seedUsersBeforeBootstrap:0,bootstrapVerified:true,invalidIndexes:0,productionLiveValidated:false,publishedReadTables:publishedReadTables.length},tables,publishedReadTables}
  writeFileSync(join(output,'migration-inventory.json'),JSON.stringify(report,null,2)+'\n')
  console.log(JSON.stringify(report.verification));console.log(`Verified ${migrations.length} migrations. Reference SQL and inventory updated.`)
 }finally{

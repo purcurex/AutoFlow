@@ -5,7 +5,8 @@ import {catalogOperations,captureCatalog,incrementalCatalogueBillTypes} from './
 import {importCatalogues} from './workbench-authorized-catalog-import.mjs'
 import {syncScope,syncRuntimeRequire} from './workbench-sync-runtime.mjs'
 import {seedRelationCompensation,refreshRelations,fatalRelationRead} from './workbench-automatic-relations.mjs'
-/** Shared scheduler lock spans capture, publication, reconstruction and relation work. */
+/** Shared scheduler lock spans working-table capture, projection and relation work.
+ * These writes are not visible until the scheduler publishes hz_workbench_read. */
 export async function runAutomaticCatalogues({config,db,batchId,prepared,enabled,operations=catalogOperations,getSourceBlock=()=>null,now=()=>new Date()}){
  const rt=syncRuntimeRequire(config),scope={...syncScope(config),userId:config.FOP_KINGDEE_USER_ID,orgName:config.FOP_REPLICA_ORG_NAME||((config.FOP_REPLICA_TENANT_ID==='hyperzone.test')?'杭州华智云服科技有限公司':undefined)}
  const [b]=await db.query('SELECT metadata FROM hz_fop_collected_batches WHERE id=$1 AND state=\'active\'',[batchId]);if(!b)throw Error('timestamp_batch_scope_changed')
@@ -40,7 +41,7 @@ export async function runAutomaticCatalogues({config,db,batchId,prepared,enabled
      const [result]=await importCatalogues({config,db,directory:dir,only:[operation],page})
      if(!result?.imported)throw Error(result?.error||'catalog_batch_import_failed')
      changed ||= result.rows>0
-     console.log(JSON.stringify({operation,status:'batch_published',rows:result.rows,unresolved:result.unresolved}))
+     console.log(JSON.stringify({operation,status:'batch_staged',rows:result.rows,unresolved:result.unresolved}))
     }:undefined
     manifest=await captureCatalog(prepared.query,operation,resolve(dir,operation),scope,undefined,{scheduledWindow,detailPageSize:scheduledWindow?100:undefined,onBatch})
     if(!scheduledWindow||scheduledWindow.selection!=='modified'||manifest.sourceError?.stage!=='id_directory'&&manifest.error!=='catalog_page_limit'||

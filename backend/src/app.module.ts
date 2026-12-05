@@ -10,6 +10,7 @@ import { SeederModule } from './modules/seeder/seeder.module'
 import { AutoflowModule } from './modules/autoflow/autoflow.module'
 import { APP_GUARD } from '@nestjs/core'
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler'
+import { IsolatedThrottlerStorage } from './common/isolated-throttler-storage'
 import { environmentFiles } from './config/env-files'
 import { validateEnvironment } from './config/environment'
 import { HealthModule } from './modules/health/health.module'
@@ -27,13 +28,13 @@ import { OrganizationModule } from './modules/organization/organization.module'
       validate: validateEnvironment,
     }),
 
-    ThrottlerModule.forRoot([
+    ThrottlerModule.forRoot({ storage: new IsolatedThrottlerStorage(), throttlers: [
       {
         name: 'default',
         ttl: 60 * 1000,
         limit: 120,
       },
-    ]),
+    ] }),
 
     TypeOrmModule.forRootAsync({
       imports: [ConfigModule],

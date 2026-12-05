@@ -73,6 +73,47 @@ describe('FOP Dashboard interactions', () => {
     await vi.advanceTimersByTimeAsync(10000);expect(getFopDashboard).toHaveBeenCalledTimes(2)
     expect(requestCollectedSync).not.toHaveBeenCalled();wrapper.unmount();vi.restoreAllMocks()
   })
+  it('shows authorized charts during a cold-start count outage and recovers without another login', async () => {
+    vi.useFakeTimers(); vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const replica = { readMode: 'local' as const, dataMode: 'collected' as const, datasetId: 'b', revision: 'r1', sourceSyncedAt: null }
+    vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({ available: true, version: 'v1', revision: 'r1', publishing: false, pollAfterMs: 5000 })
+    vi.mocked(getFopDashboard).mockResolvedValueOnce({ ...dashboardFixture(sample), localAnalytics: true, replica, pendingUnavailable: true, retryAfterMs: 60000,
+      queues: { review: null, dispatch: null, procurement: null, allocation: null, shipping: null },
+      queueStates: { review: 'unavailable', dispatch: 'unavailable', procurement: 'unavailable', allocation: 'unavailable', shipping: 'unavailable' }, tasks: [] })
+      .mockResolvedValue({ ...dashboardFixture(sample), localAnalytics: true, replica })
+    const wrapper = mountView(); await flushPromises()
+    try {
+      expect(wrapper.findAll('[data-local-analytics]')).toHaveLength(5)
+      expect(wrapper.find('.error-message').exists()).toBe(false)
+      expect(wrapper.get('.summary-card strong').text()).toBe('加载失败')
+      await vi.advanceTimersByTimeAsync(55000); expect(getFopDashboard).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(10000); await flushPromises()
+      expect(wrapper.get('.summary-card strong').text()).toBe('1')
+      expect(requestCollectedSync).not.toHaveBeenCalled()
+    } finally { wrapper.unmount(); vi.restoreAllMocks() }
+  })
+  it('silently retains cached results on manual refresh and retries automatically', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const replica = { readMode: 'local' as const, dataMode: 'collected' as const, datasetId: 'b', revision: 'r1', sourceSyncedAt: null }
+    const cached = { ...dashboardFixture(sample), localAnalytics: true, replica }
+    vi.mocked(getFopDashboard).mockResolvedValue(cached)
+    vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({ available: true, version: 'v1', revision: 'r1', publishing: false, pollAfterMs: 5000 })
+    const wrapper = mountView(); await flushPromises()
+    try {
+      vi.mocked(getFopDashboard).mockResolvedValue({ ...cached, queryStale: true })
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await wrapper.get('.dashboard-refresh').trigger('click'); await flushPromises()
+        expect(wrapper.get('.summary-card strong').text()).toBe('1')
+        expect(wrapper.find('.error-message').exists()).toBe(false)
+      }
+      vi.mocked(getFopDashboard).mockResolvedValue({ ...cached, queues: { ...sample.queues, review: 177 } })
+      await vi.advanceTimersByTimeAsync(15000); await flushPromises()
+      expect(wrapper.get('.summary-card strong').text()).toBe('177')
+      expect(wrapper.find('.error-message').exists()).toBe(false)
+      expect(requestCollectedSync).not.toHaveBeenCalled()
+    } finally { wrapper.unmount(); vi.restoreAllMocks() }
+  })
   it('loads exceptions without waiting for dashboard aggregates', async () => {
     vi.mocked(getFopDashboard).mockImplementationOnce(() => new Promise(() => {}))
     const wrapper = mountView(); await flushPromises()

@@ -13,6 +13,7 @@ function setup(){
   if(sql.includes('FROM organization_nodes'))return []
   if(sql.includes('FROM organization_employees e'))return []
   if(sql.includes('count(*)'))return [{total:1,quantity:null}]
+  if(sql.startsWith('SELECT metadata FROM public.hz_fop_collected_batches'))return []
   if(sql.includes('SELECT DISTINCT country_code'))return [{country_code:'US'}]
   if(sql.includes('SELECT display') || sql.includes('AS display,raw FROM hz_fop_collected_orders'))return [{raw:{},display:{id:'1',items:[],amount:null,currency:null}}]
   throw Error('Unexpected SQL')
@@ -61,7 +62,8 @@ describe('collected local reads',()=>{
 it('rejects delivery when an entity capture changes within the same fulfillment batch',async()=>{
  const {service,db}=setup();const original=db.query.getMockImplementation()!
  const b=batch as any;b.metadata={entityCaptures:{stock_orders:{captureId:'before'}}}
- db.query.mockImplementation(async(sql,params)=>{const result=await original(sql,params);if(sql.includes('SELECT DISTINCT country_code'))b.metadata={entityCaptures:{stock_orders:{captureId:'after'}}};return result})
+ db.query.mockImplementation(async(sql,params)=>{const result=await original(sql,params);if(sql.startsWith('SELECT metadata FROM public.hz_fop_collected_batches'))return []
+  if(sql.includes('SELECT DISTINCT country_code'))b.metadata={entityCaptures:{stock_orders:{captureId:'after'}}};return result})
  try{await expect(service.orders('admin',{queue:'review'},'sales')).rejects.toThrow('Local permission or batch changed')}
  finally{delete b.metadata}
 })

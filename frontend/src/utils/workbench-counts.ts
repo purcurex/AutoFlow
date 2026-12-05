@@ -42,8 +42,10 @@ export async function getWorkbenchCount(queue: FopOrderQueue, load: () => Promis
   const session = captureSession(), epoch = generation, revision = revisions.get(queue)
   const request = Promise.resolve().then(load).then(total => {
     assertCurrentSession(session)
-    if (epoch !== generation) throw Object.assign(new Error('Workbench counts changed; reload'),{statusCode:409,code:'local_data_changed'})
     const value = valid(total)
+    // Publication/refresh invalidates reuse, not the caller's authorized snapshot.
+    // Session changes still fail above; do not seed the next generation's cache.
+    if (epoch !== generation) return value
     if (revisions.get(queue) !== revision) {
       const latest = totals.get(queue)
       if (!latest) throw Object.assign(new Error('Workbench count superseded; reload'),{statusCode:409,code:'local_data_changed'})

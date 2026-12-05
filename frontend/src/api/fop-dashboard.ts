@@ -1,6 +1,7 @@
 import { analyticsQuery, analyticsIsStale, type AnalyticsQueryOptions } from '@/utils/analytics-cache'
 import { getWorkbenchDashboardCounts, isWorkbenchScopeError } from './workbench-dashboard'
 import { assertCurrentSession, captureSession } from '@/utils/session'
+import { localQueryRetryDelay } from './fop-access'
 import type { FopExceptionType } from './fop-orders'
 import type { FopOrderQueue } from './fop-orders'
 import type { EffectiveChartAccess } from './fop-chart-access'
@@ -12,6 +13,8 @@ export type DashboardQueue = 'review' | 'dispatch' | 'procurement' | 'allocation
 export type DashboardQueueState = 'ready' | 'forbidden' | 'not_configured' | 'unavailable'
 export interface FopDashboardData {
   queryStale?: boolean
+  pendingUnavailable?: boolean
+  retryAfterMs?: number
   replica?: WorkbenchReplicaSnapshot
   chartAccess: EffectiveChartAccess[]
   departmentReceipts: FopDashboardData['receipts']
@@ -65,18 +68,29 @@ export async function getFopDashboard(query: FopDashboardQuery, now = new Date()
       getFopDashboardCharts(query, options).catch((cause: unknown) => {
         if (isWorkbenchScopeError(cause)) throw cause
         // Pending lists remain useful when an independent chart source is unavailable.
-        return { source: 'fop', updatedAt: new Date().toISOString(), analyticsUnavailable: true,
+        return { source: 'fop', updatedAt: new Date().toISOString(), analyticsUnavailable: true, retryAfterMs: localQueryRetryDelay(cause),
           chartAccess: [], rates: [], registrations: [], exceptions: [],
           receipts: { currency: 'USD', months: [], departments: [] },
           departmentReceipts: { currency: 'USD', months: [], departments: [] } } as Omit<FopDashboardData, keyof import('./workbench-dashboard').DashboardPending>
       }),
-      getWorkbenchDashboardCounts().then(pending => {
+      getWorkbenchDashboardCounts(options).then(pending => {
         assertCurrentSession(session)
         if (active) onPending?.(pending)
         return pending
+      }).catch((cause: unknown) => {
+        assertCurrentSession(session)
+        const retryAfterMs = localQueryRetryDelay(cause)
+        if (isWorkbenchScopeError(cause) || !retryAfterMs) throw cause
+        // A temporary count failure must not hide independently authorized charts.
+        // Unknown counts stay null; this fallback is never stored in the count cache.
+        return { pendingUnavailable: true, retryAfterMs,
+          queues: { review: null, dispatch: null, procurement: null, allocation: null, shipping: null },
+          queueStates: { review: 'unavailable', dispatch: 'unavailable', procurement: 'unavailable', allocation: 'unavailable', shipping: 'unavailable' },
+          integratedQueues: [], tasks: [] } satisfies import('./workbench-dashboard').DashboardPending & Pick<FopDashboardData, 'pendingUnavailable' | 'retryAfterMs'>
       }),
     ])
     assertCurrentSession(session)
-    return { ...analytics, ...pending, ...((analyticsIsStale(analytics)||analyticsIsStale(pending))?{queryStale:true}:{}) }
+    const retryAfterMs = Math.max(analytics.retryAfterMs ?? 0, 'retryAfterMs' in pending ? Number(pending.retryAfterMs) || 0 : 0)
+    return { ...analytics, ...pending, ...(retryAfterMs ? { retryAfterMs } : {}), ...((analyticsIsStale(analytics)||analyticsIsStale(pending))?{queryStale:true}:{}) }
   } finally { active = false }
 }

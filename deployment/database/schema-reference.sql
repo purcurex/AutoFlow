@@ -19,6 +19,13 @@ SET client_min_messages = warning;
 SET row_security = off;
 
 --
+-- Name: hz_workbench_read; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA hz_workbench_read;
+
+
+--
 -- Name: uuid-ossp; Type: EXTENSION; Schema: -; Owner: -
 --
 
@@ -1346,6 +1353,1262 @@ CREATE FUNCTION public.hz_mark_relation_source() RETURNS trigger
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
+
+--
+-- Name: hz_fop_collected_analytics_facts; Type: TABLE; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE TABLE hz_workbench_read.hz_fop_collected_analytics_facts (
+    batch_id uuid NOT NULL,
+    entity_type text NOT NULL,
+    source_id text NOT NULL,
+    company_id text NOT NULL,
+    document_number text NOT NULL,
+    owner_employee_id text,
+    customer_id text,
+    department_id text,
+    created_at timestamp with time zone,
+    paid_at timestamp with time zone,
+    source_paid_at timestamp with time zone,
+    occurred_at timestamp with time zone,
+    amount numeric,
+    currency_code text,
+    quantity numeric,
+    raw_status text,
+    facts jsonb NOT NULL,
+    raw jsonb NOT NULL,
+    captured_at timestamp with time zone NOT NULL,
+    CONSTRAINT hz_fop_collected_analytics_facts_check CHECK (((amount IS NULL) OR (currency_code IS NOT NULL))),
+    CONSTRAINT hz_fop_collected_analytics_facts_currency_code_check CHECK (((currency_code IS NULL) OR (currency_code ~ '^[A-Z]{3}$'::text))),
+    CONSTRAINT hz_fop_collected_analytics_facts_entity_type_check CHECK ((entity_type = ANY (ARRAY['fulfillment'::text, 'stock'::text, 'purchase'::text, 'dispatch'::text, 'receipt'::text])))
+);
+
+
+--
+-- Name: hz_fop_collected_batches; Type: TABLE; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE TABLE hz_workbench_read.hz_fop_collected_batches (
+    id uuid NOT NULL,
+    workspace_owner_id uuid NOT NULL,
+    tenant_id text NOT NULL,
+    company_id text NOT NULL,
+    state text NOT NULL,
+    source_as_of timestamp with time zone NOT NULL,
+    completed_at timestamp with time zone,
+    row_count integer DEFAULT 0 NOT NULL,
+    page_count integer DEFAULT 0 NOT NULL,
+    metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
+    CONSTRAINT hz_fop_collected_batches_page_count_check CHECK ((page_count >= 0)),
+    CONSTRAINT hz_fop_collected_batches_row_count_check CHECK ((row_count >= 0)),
+    CONSTRAINT hz_fop_collected_batches_state_check CHECK ((state = ANY (ARRAY['staging'::text, 'active'::text, 'failed'::text, 'superseded'::text])))
+);
+
+
+--
+-- Name: hz_fop_collected_chains; Type: TABLE; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE TABLE hz_workbench_read.hz_fop_collected_chains (
+    batch_id uuid NOT NULL,
+    dataset_id uuid NOT NULL,
+    source_signature text NOT NULL,
+    content_hash text NOT NULL,
+    mapping_version integer NOT NULL,
+    summary jsonb NOT NULL,
+    built_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: hz_fop_collected_customer_registrations; Type: TABLE; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE TABLE hz_workbench_read.hz_fop_collected_customer_registrations (
+    batch_id uuid NOT NULL,
+    source_id text NOT NULL,
+    company_id text NOT NULL,
+    source_entity text NOT NULL,
+    source_owner_user_id text,
+    created_at timestamp with time zone,
+    raw jsonb NOT NULL,
+    captured_at timestamp with time zone NOT NULL,
+    CONSTRAINT hz_fop_collected_customer_registrations_source_entity_check CHECK ((source_entity = 'hzkj_member_customer'::text))
+);
+
+
+--
+-- Name: hz_fop_collected_entities; Type: TABLE; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE TABLE hz_workbench_read.hz_fop_collected_entities (
+    batch_id uuid NOT NULL,
+    entity_type text NOT NULL,
+    source_id text NOT NULL,
+    owner_employee_id text,
+    search_text text NOT NULL,
+    display jsonb NOT NULL,
+    raw jsonb NOT NULL,
+    captured_at timestamp with time zone NOT NULL,
+    is_exception boolean DEFAULT false NOT NULL,
+    exception_type text,
+    exception_reason text,
+    exception_code text,
+    exception_checked_at timestamp with time zone,
+    exception_changed_at timestamp with time zone,
+    exception_facts_hash text,
+    exception_rule_version integer DEFAULT 0 NOT NULL,
+    exception_dispatch_linked boolean DEFAULT false NOT NULL
+);
+
+
+--
+-- Name: hz_fop_collected_orders; Type: TABLE; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE TABLE hz_workbench_read.hz_fop_collected_orders (
+    batch_id uuid NOT NULL,
+    source_id text NOT NULL,
+    order_number text NOT NULL,
+    owner_employee_id text,
+    customer_id text,
+    warehouse_code text,
+    country_code text,
+    bill_type text,
+    raw_bill_status text,
+    raw_order_status text,
+    raw_payment_status text,
+    raw_delivery_status text,
+    created_at timestamp with time zone,
+    paid_at timestamp with time zone,
+    consumer_paid_at timestamp with time zone,
+    product_amount numeric,
+    total_amount numeric,
+    currency_code text,
+    total_quantity numeric,
+    search_text text NOT NULL,
+    display jsonb NOT NULL,
+    raw jsonb NOT NULL,
+    is_exception boolean DEFAULT false NOT NULL,
+    exception_type text,
+    exception_reason text,
+    exception_code text,
+    exception_checked_at timestamp with time zone,
+    exception_changed_at timestamp with time zone,
+    exception_facts_hash text,
+    exception_rule_version integer DEFAULT 0 NOT NULL,
+    exception_dispatch_linked boolean DEFAULT false NOT NULL
+);
+
+
+--
+-- Name: COLUMN hz_fop_collected_orders.is_exception; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_collected_orders.is_exception IS '本地异常投影，来源事实变更时事务内重算；不改变正常阶段清单资格。规则版本 1。';
+
+
+--
+-- Name: hz_fop_collected_stock_consumptions; Type: TABLE; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE TABLE hz_workbench_read.hz_fop_collected_stock_consumptions (
+    batch_id uuid NOT NULL,
+    stock_id text NOT NULL,
+    record_id text NOT NULL,
+    order_number text NOT NULL,
+    sku_id text,
+    stock_type text,
+    use_status text,
+    quantity numeric(24,8),
+    payload jsonb NOT NULL,
+    captured_at timestamp with time zone NOT NULL
+);
+
+
+--
+-- Name: hz_fop_document_relations; Type: TABLE; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE TABLE hz_workbench_read.hz_fop_document_relations (
+    id uuid NOT NULL,
+    connection_id uuid NOT NULL,
+    company_id uuid NOT NULL,
+    dataset_id uuid NOT NULL,
+    from_document_id uuid NOT NULL,
+    from_line_id uuid,
+    to_document_id uuid NOT NULL,
+    to_line_id uuid,
+    relation_type character varying(64) NOT NULL,
+    source_relation_id character varying(128),
+    allocated_quantity numeric(24,8),
+    allocated_amount numeric(28,8),
+    currency_code character varying(3),
+    source_version numeric(30,0),
+    holder_document_id uuid NOT NULL,
+    resolution_state character varying(40) DEFAULT 'pending'::character varying NOT NULL,
+    removed_at timestamp with time zone,
+    relation_grain character varying(40) NOT NULL,
+    CONSTRAINT ck_hz_fop_document_relations_grain_endpoints CHECK (((((relation_grain)::text = 'document'::text) AND (from_line_id IS NULL) AND (to_line_id IS NULL)) OR (((relation_grain)::text = 'document_line'::text) AND (from_line_id IS NULL) AND (to_line_id IS NOT NULL)) OR (((relation_grain)::text = 'line_document'::text) AND (from_line_id IS NOT NULL) AND (to_line_id IS NULL)) OR (((relation_grain)::text = 'line_line'::text) AND (from_line_id IS NOT NULL) AND (to_line_id IS NOT NULL)))),
+    CONSTRAINT ck_hz_fop_document_relations_relation_grain CHECK (((relation_grain)::text = ANY ((ARRAY['document'::character varying, 'document_line'::character varying, 'line_document'::character varying, 'line_line'::character varying])::text[]))),
+    CONSTRAINT ck_hz_fop_document_relations_relation_type CHECK (((relation_type)::text = ANY ((ARRAY['demand_purchase'::character varying, 'purchase_receipt'::character varying, 'inbound'::character varying, 'outbound'::character varying, 'allocation'::character varying, 'dispatch'::character varying, 'delivery_notice'::character varying, 'receipt'::character varying, 'payment'::character varying, 'rma'::character varying, 'purchase_return'::character varying, 'adjustment'::character varying])::text[]))),
+    CONSTRAINT ck_hz_fop_document_relations_resolution_state CHECK (((resolution_state)::text = ANY ((ARRAY['pending'::character varying, 'resolved'::character varying, 'conflict'::character varying])::text[])))
+);
+
+
+--
+-- Name: COLUMN hz_fop_document_relations.id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_document_relations.id IS '本地主键；来源：本地设计；PK；应用生成 UUID；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_document_relations.connection_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_document_relations.connection_id IS '集成连接；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_document_relations.company_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_document_relations.company_id IS '来源公司；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_document_relations.dataset_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_document_relations.dataset_id IS '副本数据集代次；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_document_relations.from_document_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_document_relations.from_document_id IS '上游单据；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_document_relations.from_line_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_document_relations.from_line_id IS '上游分录；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_document_relations.to_document_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_document_relations.to_document_id IS '下游单据；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_document_relations.to_line_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_document_relations.to_line_id IS '下游分录；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_document_relations.relation_type; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_document_relations.relation_type IS '关系语义；来源：本地设计；demand_purchase,purchase_receipt,inbound,outbound,allocation,dispatch,delivery_notice,receipt,payment,rma,purchase_return,adjustment；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_document_relations.source_relation_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_document_relations.source_relation_id IS '源关系／BOTP ID；来源：真实来源关系；FOP ID／外部编号按字符串保存，不能转 JS number；证据：契约／规则待逐项核验';
+
+
+--
+-- Name: COLUMN hz_fop_document_relations.allocated_quantity; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_document_relations.allocated_quantity IS '归属分摊数量；来源：真实来源分摊；按源单位保存；换算及分摊须有明确依据；证据：契约／规则待逐项核验';
+
+
+--
+-- Name: COLUMN hz_fop_document_relations.allocated_amount; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_document_relations.allocated_amount IS '归属分摊金额；来源：真实来源分摊；API 传精确十进制字符串；币种未知不汇总，不用其他金额兜底；证据：契约／规则待逐项核验';
+
+
+--
+-- Name: COLUMN hz_fop_document_relations.currency_code; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_document_relations.currency_code IS '分摊币种；来源：明确分摊币种；证据：契约／规则待逐项核验';
+
+
+--
+-- Name: COLUMN hz_fop_document_relations.source_version; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_document_relations.source_version IS '关系持有方版本；来源：待新增关系版本契约；证据：待补契约';
+
+
+--
+-- Name: COLUMN hz_fop_document_relations.holder_document_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_document_relations.holder_document_id IS '负责发布该关系的源单据；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_document_relations.resolution_state; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_document_relations.resolution_state IS '解析状态；来源：本地设计；选项：pending, resolved, conflict；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_document_relations.removed_at; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_document_relations.removed_at IS '关系失效时间；来源：完整来源关系替换；存 UTC；业务日期按 UTC+8 解释；证据：契约／规则待逐项核验';
+
+
+--
+-- Name: COLUMN hz_fop_document_relations.relation_grain; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_document_relations.relation_grain IS '真实关联粒度；来源：本地设计；选项：document, document_line, line_document, line_line；分别对应两端分录均空、仅下游有分录、仅上游有分录、两端均有分录；CHECK与端点空值组合一致；证据：本地设计';
+
+
+--
+-- Name: hz_fop_exception_versions; Type: TABLE; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE TABLE hz_workbench_read.hz_fop_exception_versions (
+    batch_id uuid NOT NULL,
+    revision bigint DEFAULT 0 NOT NULL,
+    transaction_id bigint
+);
+
+
+--
+-- Name: hz_fop_fulfillment_orders; Type: TABLE; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE TABLE hz_workbench_read.hz_fop_fulfillment_orders (
+    document_id uuid NOT NULL,
+    company_id uuid NOT NULL,
+    dataset_id uuid NOT NULL,
+    entity_code character varying(128) DEFAULT 'hzkj_orders'::character varying NOT NULL,
+    customer_id character varying(128),
+    paying_customer_id character varying(128),
+    receiving_customer_id character varying(128),
+    owner_employee_id character varying(128),
+    store_id character varying(128),
+    warehouse_id character varying(128),
+    raw_order_status character varying(64),
+    raw_payment_status character varying(64),
+    customer_paid_at timestamp with time zone,
+    settlement_currency character varying(3),
+    raw_purchase_status character varying(64),
+    shopify_order_number character varying(160),
+    shopify_order_id character varying(128),
+    consumer_paid_at timestamp with time zone,
+    product_amount numeric(28,8),
+    freight_amount numeric(28,8),
+    tax_amount numeric(28,8),
+    discount_amount numeric(28,8),
+    total_amount numeric(28,8),
+    raw_stock_usage character varying(64),
+    raw_delivery_status character varying(64),
+    outbound_at timestamp with time zone,
+    raw_refund_status character varying(64),
+    raw_address_check character varying(64),
+    recipient_name text,
+    recipient_phone character varying(80),
+    recipient_email character varying(254),
+    country_code character varying(2),
+    state_name text,
+    city_name text,
+    postal_code character varying(40),
+    address_line1 text,
+    address_line2 text,
+    custom_channel_id character varying(128),
+    custom_channel_name text,
+    CONSTRAINT ck_hz_fop_fulfillment_orders_entity_code CHECK (((entity_code)::text = 'hzkj_orders'::text))
+);
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.document_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.document_id IS '来源登记主键；来源：本地设计；PK／FK→source_documents.id；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.company_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.company_id IS '来源公司；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.dataset_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.dataset_id IS '副本数据集代次；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.entity_code; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.entity_code IS '固定来源实体；来源：本地设计；CHECK entity_code = hzkj_orders；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.customer_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.customer_id IS '订货客户；来源：hzkj_customer.id；FOP ID／外部编号按字符串保存，不能转 JS number；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.paying_customer_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.paying_customer_id IS '付款客户；来源：hzkj_payingcustomer.id；FOP ID／外部编号按字符串保存，不能转 JS number；证据：映射待确认';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.receiving_customer_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.receiving_customer_id IS '收货客户；来源：hzkj_reccustomer.id；FOP ID／外部编号按字符串保存，不能转 JS number；证据：映射待确认';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.owner_employee_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.owner_employee_id IS '源业务员；来源：hzkj_operator.id；FOP ID／外部编号按字符串保存，不能转 JS number；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.store_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.store_id IS '店铺；来源：hzkj_shop.id；FOP ID／外部编号按字符串保存，不能转 JS number；证据：映射待确认';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.warehouse_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.warehouse_id IS '发／收货仓库；来源：hzkj_dst_warehouse.id；FOP ID／外部编号按字符串保存，不能转 JS number；证据：源码元数据';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.raw_order_status; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.raw_order_status IS '原生订单状态；来源：hzkj_orderstatus；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.raw_payment_status; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.raw_payment_status IS '原生收款状态；来源：hzkj_receipt_status；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.customer_paid_at; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.customer_paid_at IS '客户向 FOP 付款时间；来源：hzkj_receipt_date；存 UTC；业务日期按 UTC+8 解释；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.settlement_currency; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.settlement_currency IS '结算币种；来源：hzkj_settlecurrency.number；证据：源码元数据';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.raw_purchase_status; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.raw_purchase_status IS '原生采购状态；来源：hzkj_purchase_status；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.shopify_order_number; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.shopify_order_number IS 'Shopify 源单号；来源：hzkj_source_number；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.shopify_order_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.shopify_order_id IS 'Shopify 源单 ID；来源：hzkj_sourceid；FOP ID／外部编号按字符串保存，不能转 JS number；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.consumer_paid_at; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.consumer_paid_at IS 'C 端买家向店铺付款；来源：hzkj_datetimefield；存 UTC；业务日期按 UTC+8 解释；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.product_amount; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.product_amount IS '产品金额；来源：hzkj_order_amount；API 传精确十进制字符串；币种未知不汇总，不用其他金额兜底；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.freight_amount; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.freight_amount IS '报价运费；来源：hzkj_fre_quo_amount；API 传精确十进制字符串；币种未知不汇总，不用其他金额兜底；证据：源码元数据';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.tax_amount; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.tax_amount IS '税费；来源：hzkj_fixed_tax_fee；API 传精确十进制字符串；币种未知不汇总，不用其他金额兜底；证据：源码元数据';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.discount_amount; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.discount_amount IS '优惠金额；来源：hzkj_discount_cost；API 传精确十进制字符串；币种未知不汇总，不用其他金额兜底；证据：源码元数据';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.total_amount; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.total_amount IS '履约订单总金额；来源：hzkj_total_amount；API 传精确十进制字符串；币种未知不汇总，不用其他金额兜底；证据：源码元数据';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.raw_stock_usage; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.raw_stock_usage IS '全款备货使用方式；来源：备货使用字段；证据：映射待确认';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.raw_delivery_status; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.raw_delivery_status IS '整单出库原始状态；来源：hzkj_delivery_status；证据：源码元数据';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.outbound_at; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.outbound_at IS '实际出库时间；来源：hzkj_outbound_time；存 UTC；业务日期按 UTC+8 解释；证据：源码元数据';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.raw_refund_status; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.raw_refund_status IS '原生退款状态；来源：hzkj_refund_status；证据：源码元数据';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.raw_address_check; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.raw_address_check IS '地址校验状态；来源：hzkj_addr_check_status；证据：源码元数据';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.recipient_name; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.recipient_name IS 'C 端收件人；来源：hzkj_customer_first_name + hzkj_customer_last_name；证据：映射待确认';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.recipient_phone; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.recipient_phone IS '收件电话；来源：hzkj_phone；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.recipient_email; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.recipient_email IS '收件邮箱；来源：hzkj_email；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.country_code; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.country_code IS '订单目的国；来源：hzkj_country_twocountrycode；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.state_name; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.state_name IS '州／省；来源：hzkj_state（元数据有，当前API未提供）；证据：映射待确认';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.city_name; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.city_name IS '城市；来源：hzkj_city；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.postal_code; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.postal_code IS '邮编；来源：hzkj_post_code；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.address_line1; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.address_line1 IS '详细地址第一段；来源：hzkj_address1；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.address_line2; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.address_line2 IS '详细地址补充；来源：hzkj_address2；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.custom_channel_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.custom_channel_id IS '履约订单物流决策 hzkj_customer_channel.id；不使用实际渠道替代';
+
+
+--
+-- Name: COLUMN hz_fop_fulfillment_orders.custom_channel_name; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_fulfillment_orders.custom_channel_name IS '履约订单物流决策 hzkj_customer_channel.name';
+
+
+--
+-- Name: hz_fop_order_relation_paths; Type: TABLE; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE TABLE hz_workbench_read.hz_fop_order_relation_paths (
+    company_id uuid NOT NULL,
+    dataset_id uuid NOT NULL,
+    order_document_id uuid NOT NULL,
+    relation_id uuid NOT NULL,
+    basis text NOT NULL
+);
+
+
+--
+-- Name: hz_fop_source_documents; Type: TABLE; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE TABLE hz_workbench_read.hz_fop_source_documents (
+    id uuid NOT NULL,
+    connection_id uuid NOT NULL,
+    company_id uuid NOT NULL,
+    dataset_id uuid NOT NULL,
+    entity_code character varying(128) NOT NULL,
+    source_id character varying(128) NOT NULL,
+    document_number character varying(160),
+    source_version numeric(30,0),
+    raw_bill_status character varying(64),
+    source_created_at timestamp with time zone,
+    source_modified_at timestamp with time zone,
+    source_audited_at timestamp with time zone,
+    source_committed_at timestamp with time zone,
+    synced_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone,
+    validation_state character varying(40) DEFAULT 'unverified'::character varying NOT NULL,
+    payload_hash character varying(64),
+    payload jsonb,
+    mapping_version integer DEFAULT 1 NOT NULL,
+    relation_revision bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_hz_fop_source_documents_validation_state CHECK (((validation_state)::text = ANY ((ARRAY['unverified'::character varying, 'incomplete'::character varying, 'verified'::character varying, 'deleted'::character varying, 'conflict'::character varying])::text[])))
+);
+
+
+--
+-- Name: COLUMN hz_fop_source_documents.id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_documents.id IS '本地主键；来源：本地设计；PK；应用生成 UUID；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_source_documents.connection_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_documents.connection_id IS '集成连接；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_source_documents.company_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_documents.company_id IS '来源公司；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_source_documents.dataset_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_documents.dataset_id IS '副本数据集代次；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_source_documents.entity_code; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_documents.entity_code IS 'FOP 实体编码；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_source_documents.source_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_documents.source_id IS '源单内部 ID；来源：id；FOP ID／外部编号按字符串保存，不能转 JS number；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_source_documents.document_number; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_documents.document_number IS '真实单号；来源：billno；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_source_documents.source_version; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_documents.source_version IS '可靠单据版本；来源：待新增增量契约；证据：待补契约';
+
+
+--
+-- Name: COLUMN hz_fop_source_documents.raw_bill_status; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_documents.raw_bill_status IS '原生单据状态；来源：billstatus；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_source_documents.source_created_at; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_documents.source_created_at IS '源创建时间；来源：createtime；存 UTC；业务日期按 UTC+8 解释；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_source_documents.source_modified_at; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_documents.source_modified_at IS '源修改时间；来源：modifytime；存 UTC；业务日期按 UTC+8 解释；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_source_documents.source_audited_at; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_documents.source_audited_at IS '源审核时间；来源：auditdate；存 UTC；业务日期按 UTC+8 解释；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_source_documents.source_committed_at; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_documents.source_committed_at IS '源提交时间；来源：待新增增量契约；存 UTC；业务日期按 UTC+8 解释；证据：待补契约';
+
+
+--
+-- Name: COLUMN hz_fop_source_documents.synced_at; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_documents.synced_at IS '完整快照接收时间；来源：本地设计；存 UTC；业务日期按 UTC+8 解释；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_source_documents.deleted_at; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_documents.deleted_at IS '源物理删除时间；来源：待新增删除契约；存 UTC；业务日期按 UTC+8 解释；证据：待补契约';
+
+
+--
+-- Name: COLUMN hz_fop_source_documents.validation_state; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_documents.validation_state IS '事实完整性；来源：本地设计；选项：unverified, incomplete, verified, deleted, conflict；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_source_documents.payload_hash; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_documents.payload_hash IS '规范载荷摘要；来源：本地设计；仅检测重复／核对；不能替代 FOP 审核版本；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_source_documents.payload; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_documents.payload IS '必要原始快照；来源：原始 API；；仅保留版本化字段白名单内的必要补充证据，不整包存储API原文、不复制未使用FOP字段、不重复存已规范化列；禁止密钥与Token；证据：契约／规则待逐项核验';
+
+
+--
+-- Name: COLUMN hz_fop_source_documents.mapping_version; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_documents.mapping_version IS '字段映射版本；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_source_documents.relation_revision; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_documents.relation_revision IS '本单完整关系快照修订；来源：本地设计；在事实应用事务中锁单据后递增；记录旧／新关系集变化供投影依赖验证；证据：本地设计';
+
+
+--
+-- Name: hz_fop_source_lines; Type: TABLE; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE TABLE hz_workbench_read.hz_fop_source_lines (
+    id uuid NOT NULL,
+    connection_id uuid NOT NULL,
+    company_id uuid NOT NULL,
+    dataset_id uuid NOT NULL,
+    document_id uuid NOT NULL,
+    entry_entity character varying(128) NOT NULL,
+    source_entry_id character varying(128) NOT NULL,
+    parent_line_id uuid,
+    sequence integer,
+    row_type character varying(64),
+    sku_source_id character varying(128),
+    sku_master_id character varying(128),
+    sku_code character varying(160),
+    product_name text,
+    variant text,
+    image_url text,
+    quantity numeric(24,8),
+    unit_code character varying(64),
+    unit_price numeric(28,8),
+    line_amount numeric(28,8),
+    currency_code character varying(3),
+    raw_status character varying(64),
+    source_version numeric(30,0),
+    removed_at timestamp with time zone,
+    payload jsonb
+);
+
+
+--
+-- Name: COLUMN hz_fop_source_lines.id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_lines.id IS '本地主键；来源：本地设计；PK；应用生成 UUID；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_source_lines.connection_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_lines.connection_id IS '集成连接；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_source_lines.company_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_lines.company_id IS '来源公司；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_source_lines.dataset_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_lines.dataset_id IS '副本数据集代次；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_source_lines.document_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_lines.document_id IS '所属来源单据；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_source_lines.entry_entity; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_lines.entry_entity IS '分录实体编码；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_source_lines.source_entry_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_lines.source_entry_id IS '源分录 ID；来源：分录.id；FOP ID／外部编号按字符串保存，不能转 JS number；证据：映射待确认';
+
+
+--
+-- Name: COLUMN hz_fop_source_lines.parent_line_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_lines.parent_line_id IS '父／组合商品分录；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_source_lines.sequence; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_lines.sequence IS '源行序号；来源：seq；证据：映射待确认';
+
+
+--
+-- Name: COLUMN hz_fop_source_lines.row_type; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_lines.row_type IS '原生父子行类型；来源：rowtype；证据：映射待确认';
+
+
+--
+-- Name: COLUMN hz_fop_source_lines.sku_source_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_lines.sku_source_id IS 'SKU 内码；来源：SKU.id；FOP ID／外部编号按字符串保存，不能转 JS number；证据：映射待确认';
+
+
+--
+-- Name: COLUMN hz_fop_source_lines.sku_master_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_lines.sku_master_id IS 'SKU 主数据内码；来源：SKU.masterid；FOP ID／外部编号按字符串保存，不能转 JS number；证据：映射待确认';
+
+
+--
+-- Name: COLUMN hz_fop_source_lines.sku_code; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_lines.sku_code IS 'SKU 编码；来源：SKU.number；证据：映射待确认';
+
+
+--
+-- Name: COLUMN hz_fop_source_lines.product_name; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_lines.product_name IS '商品名称；来源：SKU.name；证据：映射待确认';
+
+
+--
+-- Name: COLUMN hz_fop_source_lines.variant; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_lines.variant IS '规格属性；来源：SKU属性；证据：映射待确认';
+
+
+--
+-- Name: COLUMN hz_fop_source_lines.image_url; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_lines.image_url IS '商品图片引用；来源：SKU图片字段；证据：映射待确认';
+
+
+--
+-- Name: COLUMN hz_fop_source_lines.quantity; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_lines.quantity IS '原生行数量；来源：数量；按源单位保存；换算及分摊须有明确依据；证据：映射待确认';
+
+
+--
+-- Name: COLUMN hz_fop_source_lines.unit_code; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_lines.unit_code IS '原单位；来源：单位；证据：映射待确认';
+
+
+--
+-- Name: COLUMN hz_fop_source_lines.unit_price; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_lines.unit_price IS '原生单价；来源：单价；API 传精确十进制字符串；币种未知不汇总，不用其他金额兜底；证据：映射待确认';
+
+
+--
+-- Name: COLUMN hz_fop_source_lines.line_amount; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_lines.line_amount IS '原生分录金额；来源：分录金额；API 传精确十进制字符串；币种未知不汇总，不用其他金额兜底；证据：映射待确认';
+
+
+--
+-- Name: COLUMN hz_fop_source_lines.currency_code; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_lines.currency_code IS '已核实结算币种；来源：币种映射；证据：契约／规则待逐项核验';
+
+
+--
+-- Name: COLUMN hz_fop_source_lines.raw_status; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_lines.raw_status IS '原生行状态；来源：分录状态；证据：映射待确认';
+
+
+--
+-- Name: COLUMN hz_fop_source_lines.source_version; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_lines.source_version IS '所属单据版本；来源：待新增增量契约；证据：待补契约';
+
+
+--
+-- Name: COLUMN hz_fop_source_lines.removed_at; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_lines.removed_at IS '分录从完整快照移除；来源：完整分录替换；存 UTC；业务日期按 UTC+8 解释；证据：契约／规则待逐项核验';
+
+
+--
+-- Name: COLUMN hz_fop_source_lines.payload; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_source_lines.payload IS '必要原始分录；来源：原始 API；；仅保留版本化字段白名单内的必要补充证据，不整包存储API原文、不复制未使用FOP字段、不重复存已规范化列；禁止密钥与Token；证据：契约／规则待逐项核验';
+
+
+--
+-- Name: hz_fop_stock_orders; Type: TABLE; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE TABLE hz_workbench_read.hz_fop_stock_orders (
+    document_id uuid NOT NULL,
+    company_id uuid NOT NULL,
+    dataset_id uuid NOT NULL,
+    entity_code character varying(128) DEFAULT 'hzkj_stock_order_new'::character varying NOT NULL,
+    customer_id character varying(128),
+    paying_customer_id character varying(128),
+    receiving_customer_id character varying(128),
+    owner_employee_id character varying(128),
+    store_id character varying(128),
+    raw_order_status character varying(64),
+    raw_payment_status character varying(64),
+    customer_paid_at timestamp with time zone,
+    settlement_currency character varying(3),
+    raw_purchase_status character varying(64),
+    warehouse_id character varying(128),
+    stock_type character varying(40) DEFAULT 'unknown'::character varying NOT NULL,
+    business_created_at timestamp with time zone,
+    total_amount numeric(28,8),
+    receivable_amount numeric(28,8),
+    received_amount numeric(28,8),
+    deposit_amount numeric(28,8),
+    raw_refund_status character varying(64),
+    procurement_paid_at timestamp with time zone,
+    CONSTRAINT ck_hz_fop_stock_orders_entity_code CHECK (((entity_code)::text = 'hzkj_stock_order_new'::text)),
+    CONSTRAINT ck_hz_fop_stock_orders_stock_type CHECK (((stock_type)::text = ANY ((ARRAY['full_payment'::character varying, 'deposit'::character varying, 'unknown'::character varying])::text[])))
+);
+
+
+--
+-- Name: COLUMN hz_fop_stock_orders.document_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_stock_orders.document_id IS '来源登记主键；来源：本地设计；PK／FK→source_documents.id；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_stock_orders.company_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_stock_orders.company_id IS '来源公司；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_stock_orders.dataset_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_stock_orders.dataset_id IS '副本数据集代次；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_stock_orders.entity_code; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_stock_orders.entity_code IS '固定来源实体；来源：本地设计；CHECK entity_code = hzkj_stock_order_new；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_stock_orders.customer_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_stock_orders.customer_id IS '订货客户；来源：hzkj_customer.id；FOP ID／外部编号按字符串保存，不能转 JS number；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_stock_orders.paying_customer_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_stock_orders.paying_customer_id IS '付款客户；来源：hzkj_payingcustomer.id；FOP ID／外部编号按字符串保存，不能转 JS number；证据：映射待确认';
+
+
+--
+-- Name: COLUMN hz_fop_stock_orders.receiving_customer_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_stock_orders.receiving_customer_id IS '收货客户；来源：hzkj_reccustomer.id；FOP ID／外部编号按字符串保存，不能转 JS number；证据：映射待确认';
+
+
+--
+-- Name: COLUMN hz_fop_stock_orders.owner_employee_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_stock_orders.owner_employee_id IS '源业务员；来源：hzkj_operator.id；FOP ID／外部编号按字符串保存，不能转 JS number；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_stock_orders.store_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_stock_orders.store_id IS '店铺；来源：hzkj_shop.id；FOP ID／外部编号按字符串保存，不能转 JS number；证据：映射待确认';
+
+
+--
+-- Name: COLUMN hz_fop_stock_orders.raw_order_status; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_stock_orders.raw_order_status IS '原生订单状态；来源：hzkj_orderstatus；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_stock_orders.raw_payment_status; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_stock_orders.raw_payment_status IS '原生收款状态；来源：hzkj_receipt_status；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_stock_orders.customer_paid_at; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_stock_orders.customer_paid_at IS '客户向 FOP 付款时间；来源：hzkj_receipt_date；存 UTC；业务日期按 UTC+8 解释；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_stock_orders.settlement_currency; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_stock_orders.settlement_currency IS '结算币种；来源：hzkj_settlecurrency.number；证据：源码元数据';
+
+
+--
+-- Name: COLUMN hz_fop_stock_orders.raw_purchase_status; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_stock_orders.raw_purchase_status IS '原生采购状态；来源：hzkj_purchase_status；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_stock_orders.warehouse_id; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_stock_orders.warehouse_id IS '备货收货仓库；来源：hzkj_warehouse.id；FOP ID／外部编号按字符串保存，不能转 JS number；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_stock_orders.stock_type; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_stock_orders.stock_type IS '备货类型；来源：已核实类型映射；选项：full_payment, deposit, unknown；证据：契约／规则待逐项核验';
+
+
+--
+-- Name: COLUMN hz_fop_stock_orders.business_created_at; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_stock_orders.business_created_at IS '备货创建日期；来源：hzkj_bizdate；存 UTC；业务日期按 UTC+8 解释；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_stock_orders.total_amount; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_stock_orders.total_amount IS '备货订单金额；来源：hzkj_order_amount；API 传精确十进制字符串；币种未知不汇总，不用其他金额兜底；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_stock_orders.receivable_amount; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_stock_orders.receivable_amount IS '应收金额；来源：hzkj_vable_amount；API 传精确十进制字符串；币种未知不汇总，不用其他金额兜底；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_stock_orders.received_amount; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_stock_orders.received_amount IS '已收金额；来源：hzkj_receive_amount；API 传精确十进制字符串；币种未知不汇总，不用其他金额兜底；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_stock_orders.deposit_amount; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_stock_orders.deposit_amount IS '押金金额；来源：hzkj_margin_amount；API 传精确十进制字符串；币种未知不汇总，不用其他金额兜底；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_stock_orders.raw_refund_status; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_stock_orders.raw_refund_status IS '退款状态；来源：hzkj_refund_status；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_stock_orders.procurement_paid_at; Type: COMMENT; Schema: hz_workbench_read; Owner: -
+--
+
+COMMENT ON COLUMN hz_workbench_read.hz_fop_stock_orders.procurement_paid_at IS '备货订单采购付款时间，供明确使用该库存的履约订单引用；具体源字段待确认';
+
+
+--
+-- Name: publications; Type: TABLE; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE TABLE hz_workbench_read.publications (
+    batch_id uuid NOT NULL,
+    revision bigint NOT NULL,
+    published_at timestamp with time zone NOT NULL,
+    reason text NOT NULL
+);
+
 
 --
 -- Name: ad_creatives; Type: TABLE; Schema: public; Owner: -
@@ -11351,6 +12614,134 @@ ALTER TABLE ONLY public.typeorm_migrations ALTER COLUMN id SET DEFAULT nextval('
 
 
 --
+-- Name: hz_fop_collected_analytics_facts hz_fop_collected_analytics_facts_pkey; Type: CONSTRAINT; Schema: hz_workbench_read; Owner: -
+--
+
+ALTER TABLE ONLY hz_workbench_read.hz_fop_collected_analytics_facts
+    ADD CONSTRAINT hz_fop_collected_analytics_facts_pkey PRIMARY KEY (batch_id, entity_type, source_id);
+
+
+--
+-- Name: hz_fop_collected_batches hz_fop_collected_batches_pkey; Type: CONSTRAINT; Schema: hz_workbench_read; Owner: -
+--
+
+ALTER TABLE ONLY hz_workbench_read.hz_fop_collected_batches
+    ADD CONSTRAINT hz_fop_collected_batches_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: hz_fop_collected_chains hz_fop_collected_chains_dataset_id_key; Type: CONSTRAINT; Schema: hz_workbench_read; Owner: -
+--
+
+ALTER TABLE ONLY hz_workbench_read.hz_fop_collected_chains
+    ADD CONSTRAINT hz_fop_collected_chains_dataset_id_key UNIQUE (dataset_id);
+
+
+--
+-- Name: hz_fop_collected_chains hz_fop_collected_chains_pkey; Type: CONSTRAINT; Schema: hz_workbench_read; Owner: -
+--
+
+ALTER TABLE ONLY hz_workbench_read.hz_fop_collected_chains
+    ADD CONSTRAINT hz_fop_collected_chains_pkey PRIMARY KEY (batch_id);
+
+
+--
+-- Name: hz_fop_collected_customer_registrations hz_fop_collected_customer_registrations_pkey; Type: CONSTRAINT; Schema: hz_workbench_read; Owner: -
+--
+
+ALTER TABLE ONLY hz_workbench_read.hz_fop_collected_customer_registrations
+    ADD CONSTRAINT hz_fop_collected_customer_registrations_pkey PRIMARY KEY (batch_id, source_id);
+
+
+--
+-- Name: hz_fop_collected_entities hz_fop_collected_entities_pkey; Type: CONSTRAINT; Schema: hz_workbench_read; Owner: -
+--
+
+ALTER TABLE ONLY hz_workbench_read.hz_fop_collected_entities
+    ADD CONSTRAINT hz_fop_collected_entities_pkey PRIMARY KEY (batch_id, entity_type, source_id);
+
+
+--
+-- Name: hz_fop_collected_orders hz_fop_collected_orders_pkey; Type: CONSTRAINT; Schema: hz_workbench_read; Owner: -
+--
+
+ALTER TABLE ONLY hz_workbench_read.hz_fop_collected_orders
+    ADD CONSTRAINT hz_fop_collected_orders_pkey PRIMARY KEY (batch_id, source_id);
+
+
+--
+-- Name: hz_fop_collected_stock_consumptions hz_fop_collected_stock_consumptions_pkey; Type: CONSTRAINT; Schema: hz_workbench_read; Owner: -
+--
+
+ALTER TABLE ONLY hz_workbench_read.hz_fop_collected_stock_consumptions
+    ADD CONSTRAINT hz_fop_collected_stock_consumptions_pkey PRIMARY KEY (batch_id, stock_id, record_id);
+
+
+--
+-- Name: hz_fop_document_relations hz_fop_document_relations_pkey; Type: CONSTRAINT; Schema: hz_workbench_read; Owner: -
+--
+
+ALTER TABLE ONLY hz_workbench_read.hz_fop_document_relations
+    ADD CONSTRAINT hz_fop_document_relations_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: hz_fop_exception_versions hz_fop_exception_versions_pkey; Type: CONSTRAINT; Schema: hz_workbench_read; Owner: -
+--
+
+ALTER TABLE ONLY hz_workbench_read.hz_fop_exception_versions
+    ADD CONSTRAINT hz_fop_exception_versions_pkey PRIMARY KEY (batch_id);
+
+
+--
+-- Name: hz_fop_fulfillment_orders hz_fop_fulfillment_orders_pkey; Type: CONSTRAINT; Schema: hz_workbench_read; Owner: -
+--
+
+ALTER TABLE ONLY hz_workbench_read.hz_fop_fulfillment_orders
+    ADD CONSTRAINT hz_fop_fulfillment_orders_pkey PRIMARY KEY (document_id);
+
+
+--
+-- Name: hz_fop_order_relation_paths hz_fop_order_relation_paths_pkey; Type: CONSTRAINT; Schema: hz_workbench_read; Owner: -
+--
+
+ALTER TABLE ONLY hz_workbench_read.hz_fop_order_relation_paths
+    ADD CONSTRAINT hz_fop_order_relation_paths_pkey PRIMARY KEY (company_id, dataset_id, order_document_id, relation_id);
+
+
+--
+-- Name: hz_fop_source_documents hz_fop_source_documents_pkey; Type: CONSTRAINT; Schema: hz_workbench_read; Owner: -
+--
+
+ALTER TABLE ONLY hz_workbench_read.hz_fop_source_documents
+    ADD CONSTRAINT hz_fop_source_documents_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: hz_fop_source_lines hz_fop_source_lines_pkey; Type: CONSTRAINT; Schema: hz_workbench_read; Owner: -
+--
+
+ALTER TABLE ONLY hz_workbench_read.hz_fop_source_lines
+    ADD CONSTRAINT hz_fop_source_lines_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: hz_fop_stock_orders hz_fop_stock_orders_pkey; Type: CONSTRAINT; Schema: hz_workbench_read; Owner: -
+--
+
+ALTER TABLE ONLY hz_workbench_read.hz_fop_stock_orders
+    ADD CONSTRAINT hz_fop_stock_orders_pkey PRIMARY KEY (document_id);
+
+
+--
+-- Name: publications publications_pkey; Type: CONSTRAINT; Schema: hz_workbench_read; Owner: -
+--
+
+ALTER TABLE ONLY hz_workbench_read.publications
+    ADD CONSTRAINT publications_pkey PRIMARY KEY (batch_id);
+
+
+--
 -- Name: typeorm_migrations PK_bb2f075707dd300ba86d0208923; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -12484,6 +13875,359 @@ ALTER TABLE ONLY public.workflow_runs
 
 ALTER TABLE ONLY public.workflow_steps
     ADD CONSTRAINT uq_workflow_steps_run_stage UNIQUE (workflow_run_id, stage);
+
+
+--
+-- Name: hz_fop_collected_analytics_fa_batch_id_entity_type_document_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_collected_analytics_fa_batch_id_entity_type_document_idx ON hz_workbench_read.hz_fop_collected_analytics_facts USING btree (batch_id, entity_type, document_number);
+
+
+--
+-- Name: hz_fop_collected_analytics_fa_batch_id_entity_type_owner_em_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_collected_analytics_fa_batch_id_entity_type_owner_em_idx ON hz_workbench_read.hz_fop_collected_analytics_facts USING btree (batch_id, entity_type, owner_employee_id, occurred_at, source_id);
+
+
+--
+-- Name: hz_fop_collected_batches_workspace_owner_id_tenant_id_compa_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE UNIQUE INDEX hz_fop_collected_batches_workspace_owner_id_tenant_id_compa_idx ON hz_workbench_read.hz_fop_collected_batches USING btree (workspace_owner_id, tenant_id, company_id) WHERE (state = 'active'::text);
+
+
+--
+-- Name: hz_fop_collected_customer_reg_batch_id_company_id_source_ow_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_collected_customer_reg_batch_id_company_id_source_ow_idx ON hz_workbench_read.hz_fop_collected_customer_registrations USING btree (batch_id, company_id, source_owner_user_id, created_at);
+
+
+--
+-- Name: hz_fop_collected_entities_batch_id_entity_type_owner_employ_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_collected_entities_batch_id_entity_type_owner_employ_idx ON hz_workbench_read.hz_fop_collected_entities USING btree (batch_id, entity_type, owner_employee_id);
+
+
+--
+-- Name: hz_fop_collected_entities_batch_id_expr_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_collected_entities_batch_id_expr_idx ON hz_workbench_read.hz_fop_collected_entities USING btree (batch_id, ((display ->> 'sourceOrderId'::text))) WHERE (entity_type = 'allocation'::text);
+
+
+--
+-- Name: hz_fop_collected_entities_batch_id_expr_idx1; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_collected_entities_batch_id_expr_idx1 ON hz_workbench_read.hz_fop_collected_entities USING btree (batch_id, ((display ->> 'sourceOrderId'::text))) WHERE ((entity_type = 'allocation'::text) AND ((display ->> 'rawAllocationStatus'::text) = 'error'::text));
+
+
+--
+-- Name: hz_fop_collected_entities_batch_id_expr_idx2; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_collected_entities_batch_id_expr_idx2 ON hz_workbench_read.hz_fop_collected_entities USING btree (batch_id, ((display ->> 'sourceOrderId'::text))) WHERE (entity_type = 'allocation'::text);
+
+
+--
+-- Name: hz_fop_collected_entities_batch_id_expr_idx3; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_collected_entities_batch_id_expr_idx3 ON hz_workbench_read.hz_fop_collected_entities USING btree (batch_id, ((display ->> 'sourceOrderId'::text))) WHERE (entity_type = 'dispatch'::text);
+
+
+--
+-- Name: hz_fop_collected_entities_batch_id_expr_idx4; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_collected_entities_batch_id_expr_idx4 ON hz_workbench_read.hz_fop_collected_entities USING btree (batch_id, ((display ->> 'sourceOrderId'::text))) WHERE (entity_type = ANY (ARRAY['delivery_notice'::text, 'outbound'::text]));
+
+
+--
+-- Name: hz_fop_collected_entities_batch_id_expr_idx5; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_collected_entities_batch_id_expr_idx5 ON hz_workbench_read.hz_fop_collected_entities USING btree (batch_id, ((raw ->> 'hzkj_platform_order_no'::text))) WHERE (entity_type = 'delivery_notice'::text);
+
+
+--
+-- Name: hz_fop_collected_entities_batch_id_owner_employee_id_source_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_collected_entities_batch_id_owner_employee_id_source_idx ON hz_workbench_read.hz_fop_collected_entities USING btree (batch_id, owner_employee_id, source_id) WHERE (is_exception AND (entity_type = 'stock_orders'::text));
+
+
+--
+-- Name: hz_fop_collected_entities_expr_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_collected_entities_expr_idx ON hz_workbench_read.hz_fop_collected_entities USING gin (((display -> 'rows'::text)) jsonb_path_ops) WHERE (entity_type = 'purchase'::text);
+
+
+--
+-- Name: hz_fop_collected_entities_expr_idx1; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_collected_entities_expr_idx1 ON hz_workbench_read.hz_fop_collected_entities USING gin (((raw -> 'billentry'::text)) jsonb_path_ops) WHERE (entity_type = 'outbound'::text);
+
+
+--
+-- Name: hz_fop_collected_entities_expr_idx2; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_collected_entities_expr_idx2 ON hz_workbench_read.hz_fop_collected_entities USING gin (((raw -> 'bills'::text))) WHERE (entity_type = 'api_bill_relations'::text);
+
+
+--
+-- Name: hz_fop_collected_orders_batch_id_exception_type_owner_emplo_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_collected_orders_batch_id_exception_type_owner_emplo_idx ON hz_workbench_read.hz_fop_collected_orders USING btree (batch_id, exception_type, owner_employee_id, paid_at, source_id) WHERE is_exception;
+
+
+--
+-- Name: hz_fop_collected_orders_batch_id_order_number_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_collected_orders_batch_id_order_number_idx ON hz_workbench_read.hz_fop_collected_orders USING btree (batch_id, order_number);
+
+
+--
+-- Name: hz_fop_collected_orders_batch_id_owner_employee_id_paid_at__idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_collected_orders_batch_id_owner_employee_id_paid_at__idx ON hz_workbench_read.hz_fop_collected_orders USING btree (batch_id, owner_employee_id, paid_at DESC, source_id);
+
+
+--
+-- Name: hz_fop_collected_orders_batch_id_owner_employee_id_warehou_idx1; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_collected_orders_batch_id_owner_employee_id_warehou_idx1 ON hz_workbench_read.hz_fop_collected_orders USING btree (batch_id, owner_employee_id, warehouse_code, paid_at, source_id) WHERE (raw @? '$."hzkj_orders_billentry"[*]?(@."hzkj_entrypurc_status" == "3" || @."hzkj_entrypurc_status" == "4")'::jsonpath);
+
+
+--
+-- Name: hz_fop_collected_orders_batch_id_owner_employee_id_warehous_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_collected_orders_batch_id_owner_employee_id_warehous_idx ON hz_workbench_read.hz_fop_collected_orders USING btree (batch_id, owner_employee_id, warehouse_code, paid_at, source_id) WHERE (((raw ->> 'hzkj_purchase_status'::text) = ANY (ARRAY['1'::text, '4'::text])) OR ((raw ->> 'hzkj_purchase_status_title'::text) = ANY (ARRAY['部分发货'::text, '已发货'::text])));
+
+
+--
+-- Name: hz_fop_collected_orders_batch_id_raw_bill_status_raw_paymen_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_collected_orders_batch_id_raw_bill_status_raw_paymen_idx ON hz_workbench_read.hz_fop_collected_orders USING btree (batch_id, raw_bill_status, raw_payment_status, raw_order_status);
+
+
+--
+-- Name: hz_fop_collected_orders_batch_id_raw_order_status_consumer__idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_collected_orders_batch_id_raw_order_status_consumer__idx ON hz_workbench_read.hz_fop_collected_orders USING btree (batch_id, raw_order_status, consumer_paid_at DESC NULLS LAST, source_id) INCLUDE (owner_employee_id, warehouse_code, country_code, total_quantity) WHERE ((raw_order_status = ANY (ARRAY['no'::text, '1'::text])) AND (
+CASE
+    WHEN jsonb_exists(raw, 'hzkj_fulfillment_status'::text) THEN (raw ->> 'hzkj_fulfillment_status'::text)
+    WHEN ((((display -> 'salesSourceStatus'::text) ->> 'source'::text) = 'fulfillment_capture'::text) AND (((display -> 'salesSourceStatus'::text) ->> 'sourceId'::text) = source_id) AND (((display -> 'salesSourceStatus'::text) ->> 'orderStatus'::text) = raw_order_status)) THEN ((display -> 'salesSourceStatus'::text) ->> 'fulfillmentStatus'::text)
+    ELSE NULL::text
+END IS DISTINCT FROM 'fulfilled'::text) AND COALESCE((
+CASE
+    WHEN jsonb_exists(raw, 'hzkj_sourcepayststus'::text) THEN (raw ->> 'hzkj_sourcepayststus'::text)
+    WHEN ((((display -> 'salesSourcePaymentStatus'::text) ->> 'source'::text) = 'fulfillment_capture'::text) AND (((display -> 'salesSourcePaymentStatus'::text) ->> 'sourceId'::text) = source_id) AND (((display -> 'salesSourcePaymentStatus'::text) ->> 'orderStatus'::text) = raw_order_status)) THEN ((display -> 'salesSourcePaymentStatus'::text) ->> 'paymentStatus'::text)
+    ELSE NULL::text
+END <> ALL (ARRAY['refunded'::text, 'voided'::text, 'expired'::text, 'unpaid'::text])), true));
+
+
+--
+-- Name: hz_fop_collected_orders_batch_id_source_id_owner_employee_i_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_collected_orders_batch_id_source_id_owner_employee_i_idx ON hz_workbench_read.hz_fop_collected_orders USING btree (batch_id, source_id) INCLUDE (owner_employee_id) WHERE ((raw_order_status = '6'::text) OR (raw_order_status IS NULL) OR (raw_order_status <> ALL (ARRAY['0'::text, '1'::text, '2'::text, '3'::text, '4'::text, '5'::text, '6'::text, 'no'::text])) OR ((raw_order_status = ANY (ARRAY['2'::text, '3'::text, '4'::text, '5'::text])) AND ((raw_payment_status IS NULL) OR (raw_payment_status <> ALL (ARRAY['0'::text, '1'::text])))) OR ((raw_payment_status = '1'::text) AND (paid_at IS NULL)) OR (COALESCE(((display -> 'exception'::text) ->> 'type'::text), ''::text) <> ''::text) OR ((display -> 'nativeAssociationIssues'::text) ?| ARRAY['parent_version_conflict'::text, 'dispatch_relationship_conflict'::text, 'allocation_relationship_conflict'::text]) OR ((display -> 'nativeProcurementAssociationIssues'::text) ? 'current_purchase_relationship_conflict'::text) OR ((raw_delivery_status = '1'::text) AND (((display -> 'businessStatus'::text) ->> 'outbound'::text) = 'unknown'::text)) OR ((raw_order_status = ANY (ARRAY['2'::text, '3'::text])) AND ((display ->> 'dispatchTaskStatus'::text) = 'dispatch_synced'::text)) OR ((raw_bill_status = 'C'::text) AND (raw_order_status = ANY (ARRAY['2'::text, '3'::text]))) OR ((raw_bill_status = 'C'::text) AND (raw_order_status = ANY (ARRAY['4'::text, '5'::text])) AND ((NOT COALESCE(jsonb_path_exists(raw, 'strict $."hzkj_logistics_info"[*]?(@."hzkj_tracking_number".type() == "string" && @."hzkj_tracking_number" like_regex "[^ \\t\\n\\r]")'::jsonpath, '{}'::jsonb, true), false)) OR jsonb_exists(((display -> 'moneyCapture'::text) -> 'values'::text), 'hzkj_logistics_info'::text) OR COALESCE(jsonb_path_exists(display, 'strict $."dispatchDocuments"[*]?((@."deliveryStatus" == "SYNC_FAILED" || @."deliveryStatus" == "TRACKING_OBTAINED") || exists (@."trackingNumbers"[*]?((@."type" == "full" || @."type" == "first_mile") || @."type" == "last_mile")) && !(exists (@."trackingNumbers"[*]?((@."type" == "full" && @."number".type() == "string") && @."number" like_regex "[^ \\t\\n\\r]"))))'::jsonpath, '{}'::jsonb, true), false))));
+
+
+--
+-- Name: hz_fop_collected_stock_consump_batch_id_order_number_sku_id_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_collected_stock_consump_batch_id_order_number_sku_id_idx ON hz_workbench_read.hz_fop_collected_stock_consumptions USING btree (batch_id, order_number, sku_id);
+
+
+--
+-- Name: hz_fop_document_relations_company_id_dataset_id_from_docume_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_document_relations_company_id_dataset_id_from_docume_idx ON hz_workbench_read.hz_fop_document_relations USING btree (company_id, dataset_id, from_document_id);
+
+
+--
+-- Name: hz_fop_document_relations_company_id_dataset_id_holder_docu_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_document_relations_company_id_dataset_id_holder_docu_idx ON hz_workbench_read.hz_fop_document_relations USING btree (company_id, dataset_id, holder_document_id);
+
+
+--
+-- Name: hz_fop_document_relations_company_id_dataset_id_id_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE UNIQUE INDEX hz_fop_document_relations_company_id_dataset_id_id_idx ON hz_workbench_read.hz_fop_document_relations USING btree (company_id, dataset_id, id);
+
+
+--
+-- Name: hz_fop_document_relations_company_id_dataset_id_to_document_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_document_relations_company_id_dataset_id_to_document_idx ON hz_workbench_read.hz_fop_document_relations USING btree (company_id, dataset_id, to_document_id);
+
+
+--
+-- Name: hz_fop_document_relations_dataset_id_holder_document_id_fro_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE UNIQUE INDEX hz_fop_document_relations_dataset_id_holder_document_id_fro_idx ON hz_workbench_read.hz_fop_document_relations USING btree (dataset_id, holder_document_id, from_document_id, COALESCE((from_line_id)::text, ''::text), to_document_id, COALESCE((to_line_id)::text, ''::text), relation_type) WHERE ((source_relation_id IS NULL) AND (removed_at IS NULL));
+
+
+--
+-- Name: hz_fop_document_relations_dataset_id_holder_document_id_sou_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE UNIQUE INDEX hz_fop_document_relations_dataset_id_holder_document_id_sou_idx ON hz_workbench_read.hz_fop_document_relations USING btree (dataset_id, holder_document_id, source_relation_id) WHERE (source_relation_id IS NOT NULL);
+
+
+--
+-- Name: hz_fop_document_relations_from_document_id_relation_type_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_document_relations_from_document_id_relation_type_idx ON hz_workbench_read.hz_fop_document_relations USING btree (from_document_id, relation_type) WHERE (removed_at IS NULL);
+
+
+--
+-- Name: hz_fop_document_relations_from_line_id_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_document_relations_from_line_id_idx ON hz_workbench_read.hz_fop_document_relations USING btree (from_line_id);
+
+
+--
+-- Name: hz_fop_document_relations_to_document_id_relation_type_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_document_relations_to_document_id_relation_type_idx ON hz_workbench_read.hz_fop_document_relations USING btree (to_document_id, relation_type) WHERE (removed_at IS NULL);
+
+
+--
+-- Name: hz_fop_document_relations_to_line_id_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_document_relations_to_line_id_idx ON hz_workbench_read.hz_fop_document_relations USING btree (to_line_id);
+
+
+--
+-- Name: hz_fop_fulfillment_orders_company_id_document_id_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE UNIQUE INDEX hz_fop_fulfillment_orders_company_id_document_id_idx ON hz_workbench_read.hz_fop_fulfillment_orders USING btree (company_id, document_id);
+
+
+--
+-- Name: hz_fop_order_relation_paths_relation_id_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_order_relation_paths_relation_id_idx ON hz_workbench_read.hz_fop_order_relation_paths USING btree (relation_id);
+
+
+--
+-- Name: hz_fop_source_documents_company_id_dataset_id_entity_code_d_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_source_documents_company_id_dataset_id_entity_code_d_idx ON hz_workbench_read.hz_fop_source_documents USING btree (company_id, dataset_id, entity_code, document_number);
+
+
+--
+-- Name: hz_fop_source_documents_company_id_dataset_id_entity_code_s_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_source_documents_company_id_dataset_id_entity_code_s_idx ON hz_workbench_read.hz_fop_source_documents USING btree (company_id, dataset_id, entity_code, source_modified_at, id);
+
+
+--
+-- Name: hz_fop_source_documents_company_id_dataset_id_id_entity_cod_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE UNIQUE INDEX hz_fop_source_documents_company_id_dataset_id_id_entity_cod_idx ON hz_workbench_read.hz_fop_source_documents USING btree (company_id, dataset_id, id, entity_code);
+
+
+--
+-- Name: hz_fop_source_documents_company_id_dataset_id_id_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE UNIQUE INDEX hz_fop_source_documents_company_id_dataset_id_id_idx ON hz_workbench_read.hz_fop_source_documents USING btree (company_id, dataset_id, id);
+
+
+--
+-- Name: hz_fop_source_documents_dataset_id_entity_code_source_id_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE UNIQUE INDEX hz_fop_source_documents_dataset_id_entity_code_source_id_idx ON hz_workbench_read.hz_fop_source_documents USING btree (dataset_id, entity_code, source_id);
+
+
+--
+-- Name: hz_fop_source_lines_company_id_dataset_id_document_id_id_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE UNIQUE INDEX hz_fop_source_lines_company_id_dataset_id_document_id_id_idx ON hz_workbench_read.hz_fop_source_lines USING btree (company_id, dataset_id, document_id, id);
+
+
+--
+-- Name: hz_fop_source_lines_company_id_dataset_id_id_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE UNIQUE INDEX hz_fop_source_lines_company_id_dataset_id_id_idx ON hz_workbench_read.hz_fop_source_lines USING btree (company_id, dataset_id, id);
+
+
+--
+-- Name: hz_fop_source_lines_company_id_dataset_id_sku_code_document_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_source_lines_company_id_dataset_id_sku_code_document_idx ON hz_workbench_read.hz_fop_source_lines USING btree (company_id, dataset_id, sku_code, document_id);
+
+
+--
+-- Name: hz_fop_source_lines_company_id_document_id_id_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE UNIQUE INDEX hz_fop_source_lines_company_id_document_id_id_idx ON hz_workbench_read.hz_fop_source_lines USING btree (company_id, document_id, id);
+
+
+--
+-- Name: hz_fop_source_lines_company_id_id_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE UNIQUE INDEX hz_fop_source_lines_company_id_id_idx ON hz_workbench_read.hz_fop_source_lines USING btree (company_id, id);
+
+
+--
+-- Name: hz_fop_source_lines_document_id_entry_entity_source_entry_i_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE UNIQUE INDEX hz_fop_source_lines_document_id_entry_entity_source_entry_i_idx ON hz_workbench_read.hz_fop_source_lines USING btree (document_id, entry_entity, source_entry_id);
+
+
+--
+-- Name: hz_fop_source_lines_document_id_sequence_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX hz_fop_source_lines_document_id_sequence_idx ON hz_workbench_read.hz_fop_source_lines USING btree (document_id, sequence);
+
+
+--
+-- Name: hz_fop_stock_orders_company_id_document_id_idx; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE UNIQUE INDEX hz_fop_stock_orders_company_id_document_id_idx ON hz_workbench_read.hz_fop_stock_orders USING btree (company_id, document_id);
 
 
 --

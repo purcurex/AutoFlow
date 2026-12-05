@@ -6,23 +6,33 @@ import { workbenchRoles } from '@/utils/workbench'
 // This is a display snapshot only. Every workbench navigation refreshes it from the server.
 const access = shallowRef<WorkbenchAccess>()
 let requestId = 0
-export function clearWorkbenchAccess() { requestId++; access.value = undefined }
+let inFlight: Promise<WorkbenchAccess> | undefined
+export function clearWorkbenchAccess() { requestId++; access.value = undefined; inFlight = undefined }
 onSessionReset(clearWorkbenchAccess)
 export async function refreshWorkbenchAccess() {
+  if (inFlight) return inFlight
   const session = captureSession()
   const request = ++requestId
   // Keep this session's display structure while the server rechecks authorization.
   // Data endpoints still enforce permissions on every query; errors/revocation clear the snapshot.
+  const flight = (async () => {
+    try {
+      const result = await getWorkbenchAccess()
+      assertCurrentSession(session)
+      if (request !== requestId) throw new Error('Workbench access request superseded')
+      const orderedAccess = { ...result, roles: workbenchRoles.filter(role => result.roles.includes(role)) }
+      access.value = orderedAccess
+      return orderedAccess
+    } catch (cause) {
+      if (request === requestId) access.value = undefined
+      throw cause
+    }
+  })()
+  inFlight = flight
   try {
-    const result = await getWorkbenchAccess()
-    assertCurrentSession(session)
-    if (request !== requestId) throw new Error('Workbench access request superseded')
-    const orderedAccess = { ...result, roles: workbenchRoles.filter(role => result.roles.includes(role)) }
-    access.value = orderedAccess
-    return orderedAccess
-  } catch (cause) {
-    if (request === requestId) access.value = undefined
-    throw cause
+    return await flight
+  } finally {
+    if (inFlight === flight) inFlight = undefined
   }
 }
 export function useWorkbenchAccess() {

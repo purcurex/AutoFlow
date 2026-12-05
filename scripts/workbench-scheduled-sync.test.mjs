@@ -267,3 +267,38 @@ test('the overrun timer counts from cycle start, including claim and setup time'
  await runScheduledCycle({...f.options,now:()=>new Date(now().getTime()+(clockReads++?120000:0)),scheduleOverrun:(_fn,ms)=>{delay=ms;return()=>{}}})
  assert.equal(delay,480000)
 })
+
+test('publishes frontend data only after all entities and catalogues finish', async () => {
+ const f=fixture(); let visible='old'; const sequence=[]
+ const result=await runScheduledCycle({...f.options,
+  publish:async()=>{sequence.push('projection');assert.equal(visible,'old');return {available:true}},
+  runSupplemental:async()=>{sequence.push('catalogues');assert.equal(visible,'old');return {catalogues:[{status:'succeeded'}]}},
+  publishRead:async()=>{sequence.push('read');visible='new';return {revision:2}}
+ })
+ assert.equal(result.status,'succeeded');assert.equal(visible,'new');assert.deepEqual(sequence,['projection','catalogues','read'])
+})
+test('source failure and catalogue backoff retain the published frontend version', async () => {
+ for(const failure of ['source','catalogue']){
+  const f=fixture(failure==='source'?{entityError:ENTITIES[0]}:{});let published=0
+  const result=await runScheduledCycle({...f.options,publish:async()=>({available:true}),
+   runSupplemental:async()=>({catalogues:[{status:failure==='catalogue'?'backoff':'succeeded'}]}),
+   publishRead:async()=>{published++}
+  })
+  assert.equal(published,0);assert.equal(result.status,'failed')
+ }
+})
+test('interrupted collection resumes capture instead of exposing partially projected facts',async()=>{
+ const f=fixture({state:{lastStatus:'running',publicationPending:true,lastAttemptAt:'2026-11-18T00:00:00Z'}})
+ await runScheduledCycle({...f.options,publish:async()=>({available:true}),publishRead:async()=>({revision:2})})
+ assert.ok(f.events.includes('authenticate'));for(const entity of ENTITIES)assert.ok(f.events.includes(entity))
+})
+test('failed final read publication retries locally with no new FOP calls',async()=>{
+ const f=fixture({state:{lastStatus:'failed',readPublicationReady:true,lastAttemptAt:'2026-11-18T00:00:00Z'}});let calls=0
+ const result=await runScheduledCycle({...f.options,publish:async()=>{throw Error('unexpected projection')},publishRead:async()=>{calls++;return {revision:2}}})
+ assert.equal(result.status,'succeeded');assert.equal(calls,1);assert.ok(!f.events.includes('authenticate'));assert.equal(result.readPublicationReady,false)
+})
+
+test('a projection gap requires the next capture/rebuild instead of endlessly retrying final publication',async()=>{
+ const f=fixture();const result=await runScheduledCycle({...f.options,publish:async()=>({available:true}),publishRead:async()=>{throw Error('read_publication_projection_pending')}})
+ assert.equal(result.status,'failed');assert.equal(result.readPublicationReady,false)
+})

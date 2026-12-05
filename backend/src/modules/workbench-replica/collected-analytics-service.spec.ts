@@ -27,7 +27,7 @@ it.each([false,true])('uses a stable read snapshot and rechecks live authorizati
  if(revoked)await expect(operation).rejects.toMatchObject({response:{code:'business_scope_changed'}})
  else await expect(operation).resolves.toHaveProperty('replica.readMode','local')
  expect(runner.startTransaction).toHaveBeenCalledWith('REPEATABLE READ')
- expect(runner.release).toHaveBeenCalledTimes(1)
+ expect(runner.release).toHaveBeenCalledTimes(2)
  expect(contextSpy).toHaveBeenCalledTimes(4)
 })
 

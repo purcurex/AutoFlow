@@ -3170,5 +3170,187 @@
       ".runtime/zero-paid-date-build-20261204.log"
     ],
     "cacheVersionUpdated": true
+  },
+  "loginLoadingRecovery20261205": {
+    "date": "2026-12-05",
+    "scope": "首次登录、重新打开页面及首页首轮本地数据读取",
+    "findings": [
+      "本地数据版本更新清空计数缓存时，在途成功计数被误判为local_data_changed",
+      "待办统计临时失败使整个首页聚合Promise失败，隐藏已读取的图表",
+      "并发用户资料和工作台权限请求重复执行，临时资料读取失败误清会话",
+      "图表首轮临时失败未携带恢复间隔，需人工再次进入",
+      "已安装限流组件结束一组冷却时，按策略名清除所有组的过期定时器；跨接口及跨客户端旧计数不再正常到期，触发连续429。两项回归已复现。"
+    ],
+    "changes": [
+      "数据版本失效不拒绝同一会话在途计数，且不写回新缓存；会话及授权失效仍拦截",
+      "待办与图表独立保留成功结果，未知计数为null；409、429及临时故障按既有退避恢复",
+      "同会话并发资料、权限查询合并；401/403清会话，网络及临时服务故障保留会话",
+      "首页传递force选项，普通初始化允许复用同权限同条件的已校验缓存",
+      "以独立滚动窗口替换原进程内限流存储；保留原Guard、接口限额、客户端识别及冷却配置，不再跨组取消计数过期。"
+    ],
+    "checks": {
+      "frontendRegression": {
+        "passed": 1543,
+        "skipped": 2,
+        "failed": 0
+      },
+      "frontendBuild": "passed",
+      "themeAssets": "passed",
+      "redBeforeFix": {
+        "cacheAndDashboardFailures": 4,
+        "profileAndAccessFailures": 2,
+        "analyticsRecoveryFailures": 3,
+        "throttleIsolationFailures": 2
+      },
+      "coverage": [
+        "首次计数在途遇到另一图表读取新数据版本",
+        "首次待办失败仍显示已授权图表",
+        "图表首轮503/429仍保留待办并定时恢复",
+        "同时失败取较长恢复间隔",
+        "60秒退避后恢复且不提交采集任务",
+        "并发初始化、会话切换和权限撤销"
+      ],
+      "backendRegression": {
+        "passed": 2881,
+        "skipped": 269,
+        "failed": 0,
+        "passedSuites": 232,
+        "skippedSuites": 30
+      },
+      "backendBuild": "passed",
+      "rateLimitCoverage": [
+        "跨接口窗口到期",
+        "跨客户端窗口到期",
+        "登录10次额度及冷却",
+        "滑动窗口",
+        "冷却长于TTL",
+        "命名策略隔离",
+        "真实Nest Guard默认及路由专属额度"
+      ],
+      "ui": {
+        "theme": "purple/light",
+        "viewport": "2560x1440",
+        "freshPageWithExistingSession": true,
+        "dashboardCounts": [
+          177,
+          419,
+          3165,
+          1884,
+          1046
+        ],
+        "visibleAnalyticsPanels": 6,
+        "dashboardErrorAlerts": 0,
+        "salesReviewTotal": 177,
+        "result": "更新本地服务后，新页面首页卡片及六图表完整加载，无加载失败提示；销售待审核清单正常展示。"
+      }
+    },
+    "boundaries": {
+      "sourceCollectionTriggered": false,
+      "serverThrottlingUnchanged": true,
+      "credentialLogin": "旧私有测试凭据返回401；页面验证沿用已登录会话并新建页面，不记录凭据。登录及账号切换逻辑通过自动化测试验证。",
+      "backendCodeUpdated": true,
+      "businessDataModified": false,
+      "rateLimitStorageChanged": true,
+      "localServiceRestarted": true,
+      "localHealth": "ok/database up"
+    },
+    "evidence": [
+      ".runtime/login-loading-20261205/red-tests.log",
+      ".runtime/login-loading-20261205/session-red.log",
+      ".runtime/login-loading-20261205/recovery-red.log",
+      ".runtime/login-loading-20261205/concurrent-tests.log",
+      ".runtime/login-loading-20261205/frontend-tests-final.log",
+      ".runtime/login-loading-20261205/frontend-build-final.log",
+      ".runtime/login-loading-20261205/throttle-red.log",
+      ".runtime/login-loading-20261205/backend-tests-final.log",
+      ".runtime/login-loading-20261205/backend-build-final.log",
+      ".runtime/login-loading-20261205/restart.log",
+      ".runtime/login-loading-20261205/dashboard-verified.jpg"
+    ]
+  },
+  "durablePublishedReads20261205": {
+    "date": "2026-12-05",
+    "scope": "五工作台、Dashboard、详情、计数、查询与Excel导出",
+    "mechanism": [
+      "public采集区与hz_workbench_read已发布区分离，源端分页、补采及中断不改变展示结果",
+      "配置内主单与目录采集完成后，本地事务原子发布14张业务查询表及版本；关系补偿未完成项保留待核查",
+      "发布失败全量回滚；最终发布重试不重复采集；归属投影待完成则恢复采集与重算",
+      "每次列表与整批导出使用只读可重复读快照；当前账户及组织、图表授权在返回前复核",
+      "展示事实未变化时发布版本不变；首次迁移需已有采集结束，无未完成标记"
+    ],
+    "verification": {
+      "frontend": {
+        "passed": 1543,
+        "skipped": 2
+      },
+      "backend": {
+        "passed": 2881,
+        "skipped": 274
+      },
+      "postgresIntegration": {
+        "passed": 10,
+        "database": "disposable",
+        "cases": [
+          "分批写入不改变新查询与刷新结果",
+          "原子切换多表与版本",
+          "在途读取和导出快照稳定",
+          "发布回滚与本地重试",
+          "实时撤权阻断",
+          "表结构不一致时保留旧版",
+          "拒绝以未完成采集创建升级基线",
+          "无变化轮次不推进展示版本"
+        ]
+      },
+      "scheduler": {
+        "passed": 34
+      },
+      "frontendBuild": "passed",
+      "backendBuild": "passed",
+      "focusedReadRegression": {
+        "passed": 130
+      },
+      "cleanDatabase": {
+        "migrations": 86,
+        "rerunExecuted": 0,
+        "publishedReadTables": 15,
+        "invalidIndexes": 0,
+        "bootstrapVerified": true
+      }
+    },
+    "localDeployment": {
+      "migration": "1796510000000-PublishedWorkbenchReads",
+      "applied": true,
+      "health": "ok",
+      "database": "up",
+      "runtime": {
+        "capturedAt": "2026-12-05T11:21:33.222Z",
+        "revision": "1",
+        "reason": "upgrade_baseline",
+        "published_at": "2026-12-05T11:17:43.192Z",
+        "sync_status": "running",
+        "started": "2026-12-05T11:19:29.091Z",
+        "orders": 79418,
+        "entities": 169688,
+        "analytics": 120753
+      },
+      "restartAfterInterruptedCapture": "health ok; stable published snapshot retained"
+    },
+    "ui": {
+      "theme": "purple/light",
+      "viewport": "2560x1440",
+      "dashboard": "六类图表完成加载",
+      "procurement": {
+        "total": 1254,
+        "pageRows": 1000,
+        "duringSync": "刷新后显示同步进行中；重新打开页面仍显示相同清单数量",
+        "freshSession": "使用既有有效登录会话新开页面；未重置账号密码"
+      }
+    },
+    "limitations": [
+      "此次通过数据库集成测试验证完整发布与失败回滚；真实FOP采集仍按现有时点与限流运行，不将采集进行中记为本轮来源全部完成",
+      "源端缺失字段、关系待核查等数据缺口保持原状态；人工审核回读随下一次完整发布进入清单",
+      "已应用本地数据库与服务，未部署远程Web服务"
+    ],
+    "evidenceDirectory": ".runtime/published-reads-20261205"
   }
 }

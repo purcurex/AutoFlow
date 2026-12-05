@@ -159,18 +159,19 @@ async function refresh(force = false) {
   try {
     const result = await getFopDashboard(submitted, undefined, counts => { if (id === requestId) pendingData.value = counts }, { force })
     if (id !== requestId) return
-    if(result.analyticsUnavailable && data.value && appliedRange.value===`${submitted.from} — ${submitted.to}`)throw {statusCode:503}
+    if(result.analyticsUnavailable && data.value && appliedRange.value===`${submitted.from} — ${submitted.to}`)throw {statusCode:503,retryAfterMs:result.retryAfterMs}
     saveDashboardSnapshot(submitted,result)
     data.value = result
-    retryAfterMs.value=result.queryStale?10000:undefined
-    if(result.queryStale)error.value=text('更新暂未完成，当前显示上次成功结果。','Update pending. Showing the last successful result.')
+    retryAfterMs.value=result.retryAfterMs??(result.queryStale?10000:undefined)
+    if(result.pendingUnavailable)pendingData.value=undefined
+    // Cached results remain usable while the local query retries; this is not a page error.
     dashboardMode.value = result.localAnalytics ? 'local' : 'remote'
     if (!result.receipts.departments.some(department => department.id === selectedDepartmentId.value)) selectedDepartmentId.value = result.receipts.departments[0]?.id ?? 'sales1'
     if (registrationScope.value !== 'marketing' && !result.registrationDepartments?.some(department => department.id === registrationScope.value)) registrationScope.value = 'marketing'
     appliedRange.value = `${submitted.from} — ${submitted.to}`
     appliedYear.value = submitted.year
   } catch (cause) {
-    if (id === requestId) { retryAfterMs.value=localQueryRetryDelay(cause);if(isWorkbenchScopeError(cause)){clearDashboardSnapshots();data.value=undefined;pendingData.value=undefined} error.value = fopAccessError(cause, zh.value) }
+    if (id === requestId) { retryAfterMs.value=(cause as {retryAfterMs?:number})?.retryAfterMs??localQueryRetryDelay(cause);if(isWorkbenchScopeError(cause)){clearDashboardSnapshots();data.value=undefined;pendingData.value=undefined} error.value = fopAccessError(cause, zh.value) }
   } finally { if (id === requestId) busy.value = false }
 }
 type IndependentChart = keyof typeof chartRequests
