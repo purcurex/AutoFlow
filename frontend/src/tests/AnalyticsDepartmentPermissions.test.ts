@@ -11,9 +11,9 @@ const departments=[{id:'marketing',name:'营销中心'},...['一','二','三','�
 const data={source:'local',asOf:'2026-11-25T00:00:00Z',summaryOnly:false,rows:[],orderCount:0,departments,defaultDepartmentId:'marketing',warehouses:[{id:'HZ',name:'杭州仓'},{id:'SZ',name:'深圳仓'}],currencies:[]}
 beforeEach(()=>{vi.useFakeTimers();mocks.access=shallowRef({businessRole:'salesperson',businessDepartment:{id:'d2',name:'业务二部'},isAdmin:false});mocks.get.mockReset();mocks.get.mockResolvedValue(data)})
 afterEach(()=>vi.useRealTimers())
-it.each(['salesperson'])('keeps %s department choices within own department even with a stale broad option response',async role=>{
+it.each(['salesperson'])('keeps %s personal-only charts within own department even with a stale broad option response',async role=>{
  mocks.access.value={...mocks.access.value,businessRole:role}
- for(const chartId of ['registrations','department_receipts','salesperson_receipts','order_volume','customer_orders'] as const){
+ for(const chartId of ['registrations','customer_orders'] as const){
   mocks.get.mockClear()
   const w=mount(LocalDashboardAnalytics,{props:{chartId,title:'统计'}});await flushPromises()
   const select=w.get('select[aria-label="业务部门"]')
@@ -24,6 +24,17 @@ it.each(['salesperson'])('keeps %s department choices within own department even
   expect(mocks.get.mock.calls.slice(1).every(([query])=>query.departmentId==='d2')).toBe(true)
   w.unmount()
  }
+})
+it.each(['department_receipts','salesperson_receipts','order_volume'] as const)('uses server-granted department summaries for salesperson %s without expanding personal charts',async chartId=>{
+ mocks.get.mockResolvedValue({...data,departments:departments.slice(0,3)})
+ const w=mount(LocalDashboardAnalytics,{props:{chartId,title:'统计'}});await flushPromises()
+ expect(mocks.get.mock.calls[0][0].departmentId).toBeUndefined()
+ const select=w.get('select[aria-label="业务部门"]')
+ expect(select.findAll('option').map(o=>o.text())).toEqual(['营销中心','业务一部','业务二部'])
+ expect((select.element as HTMLSelectElement).value).toBe('marketing')
+ await select.setValue('d1');await w.get('form').trigger('submit');await flushPromises()
+ expect(mocks.get.mock.lastCall?.[0].departmentId).toBe('d1')
+ w.unmount()
 })
 it('preserves marketing and four departments for administrators with an employee assignment',async()=>{
  mocks.access.value={...mocks.access.value,isAdmin:true}
@@ -68,8 +79,8 @@ it.each(['registrations','department_receipts','salesperson_receipts','order_vol
  w.unmount()
 })
 
-it('submits the salesperson own department on the initial request',async()=>{
- const w=mount(LocalDashboardAnalytics,{props:{chartId:'order_volume',title:'统计'}});await flushPromises()
+it('submits the salesperson own department on the initial personal customer request',async()=>{
+ const w=mount(LocalDashboardAnalytics,{props:{chartId:'customer_orders',title:'统计'}});await flushPromises()
  expect(mocks.get.mock.calls[0][0]).toMatchObject({departmentId:'d2',entityType:'fulfillment'})
  const q=mocks.get.mock.calls[0][0];expect(q.from.slice(0,7)).toBe(q.to.slice(0,7));expect(q.from.endsWith('-01')).toBe(true)
  expect((w.get('select[aria-label="仓库"]').element as HTMLInputElement).value).toBe('')

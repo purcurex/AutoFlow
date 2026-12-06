@@ -7,6 +7,7 @@ it('narrows manager lists, charts and CRM without changing the PC preference',as
  await mobileQueryContext.run(true,async()=>{
   expect(effectiveBusinessScope(manager).role).toBe('salesperson')
   expect(resolveChartAccess(manager).filter(x=>x.visible).every(x=>x.dataScope==='self')).toBe(true)
+  expect(resolveChartAccess(manager).every(x=>x.summaryDepartments.length===0&&!x.summaryOnly)).toBe(true)
   const db:any={getRepository:()=>({findOne:async()=>manager})}
   expect((await readBusinessOwners(db,'m')).ids).toEqual(['m'])
  })

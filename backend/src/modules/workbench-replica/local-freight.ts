@@ -159,9 +159,10 @@ export function aggregateLocalFreight(buckets:Bucket[],query:LocalFreightQueryDt
   const rank=(id:string)=>{const index=['业务一部','业务二部','业务三部','业务四部'].indexOf(member(id)?.departmentName??'');return index<0?99:index}
   ids.sort((a,b)=>rank(a)-rank(b))
  }
- const top=owners?ids:ids.slice(0,10)
+ const limit=query.dimension==='country'?12:10
+ const top=owners?ids:ids.slice(0,limit)
  const series=top.map(id=>({id,label:byId.get(id)![0].label,...(owners?{departmentId:member(id)?.departmentId??null,departmentName:member(id)?.departmentName??null,englishName:member(id)?.englishName??null}:{}),...total(byId.get(id)!)}))
- if(!owners&&ids.length>10)series.push({id:'__others',label:'其他',...total(rows.filter(r=>!top.includes(r.dimension_id)))})
+ if(!owners&&ids.length>limit)series.push({id:'__others',label:'其他',...total(rows.filter(r=>!top.includes(r.dimension_id)))})
  const departmentSeries=owners?[...new Set(ids.map(id=>member(id)?.departmentId??'unknown'))].map(id=>({id,label:members.find(m=>m.departmentId===id)?.departmentName??'归属待确认',...total(rows.filter(r=>(member(r.dimension_id)?.departmentId??'unknown')===id))})):undefined
  const all=total(rows), amount=sum(current,'amount'),weight=sum(current,'weight_kg')
  return {source:'local' as const,currency:query.currency??'CNY',query,periods,series,...(owners?{departmentSeries}:{}),...all,
@@ -171,7 +172,7 @@ export function aggregateLocalFreight(buckets:Bucket[],query:LocalFreightQueryDt
   dateBasis:'freight_confirmed_at',timeZone:'UTC+8'}
 }
 
-/** Reuse the same daily buckets; references include the displayed top-ten/other and owner subtotal bars. */
+/** Reuse daily buckets with the same displayed groups, other totals and owner subtotals. */
 export function freightAxisReference(buckets:Bucket[],query:LocalFreightQueryDto,now=new Date(),members:readonly FreightMember[]=[]) {
  const queries=freightAxisQueries(query,now)
  if(!queries.length)return undefined

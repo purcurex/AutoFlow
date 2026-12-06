@@ -1,3 +1,4 @@
+import { businessScope } from '../users/business-scope'
 import { ForbiddenException } from '@nestjs/common'
 import { localDepartments, localEmployeeFilter } from '../fop-data/local-workbench-scope'
 import { resolveChartAccess, resolveChartSummaryPolicy, type ChartId } from '../users/chart-permissions'
@@ -7,7 +8,8 @@ import { collectedAnalyticsScope } from './collected-analytics-scope'
 
 /** Own-department records and independently authorized department summaries; list preferences do not expand either grant. */
 export function managerDashboardScope(user: User, org: LocalWorkbenchOrganization, query: { departmentId?: string; ownerId?: string }, chartId: ChartId) {
-  if (user.role === 'admin' || user.businessRole !== 'department_manager' || !org.analyticsPeers) return undefined
+  const role = businessScope(user).role
+  if (user.role === 'admin' || !org.analyticsPeers || role !== 'department_manager' && !(role === 'salesperson' && ['department_receipts','salesperson_receipts','order_volume'].includes(chartId))) return undefined
   const access = resolveChartAccess(user).find(p => p.chartId === chartId)
   if (!access?.visible || query.ownerId) throw new ForbiddenException('Manager dashboard scope is not authorized')
   const directory: LocalWorkbenchOrganization = { ...org, ...org.analyticsPeers, employeeIds: null }

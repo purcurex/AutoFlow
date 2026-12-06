@@ -292,6 +292,7 @@ function validate(json, body, operation) {
   if(operation==='current-inventory')return object(data)&&Array.isArray(data.items)&&validIds(data)?null:'invalid-response'
   if (!object(data) || !Array.isArray(data.rows) || data.pageNo !== body.pageNo || data.pageSize !== body.pageSize || !Number.isSafeInteger(data.totalCount) || data.totalCount < 0 || typeof data.lastPage !== 'boolean' || data.rows.length > data.pageSize || data.rows.length > data.totalCount) return 'invalid-response'
   if (data.rows.some(row => !object(row) || (operation==='purchase-material-return' ? typeof row.billno!=='string'||!row.billno.trim()||(body.data.billno!==undefined&&row.billno!==body.data.billno) : typeof row.id !== 'string' || !row.id) || !validIds(row))) return 'invalid-id'
+  if(operation==='order-list'&&body.data.billno!==undefined&&data.rows.some(row=>row.billno!==body.data.billno))return 'filter-mismatch'
   return null
 }
 

@@ -34,7 +34,7 @@ it('hides ungranted peer departments when an account has a narrower summary over
 })
 it('requires a verified manager directory and keeps collaboration accounts summary-only',()=>{
  const {user,org}=fixture()
- expect(managerDashboardScope({...user,businessRole:'salesperson'},org,{},'order_volume')).toBeUndefined()
+ expect(()=>managerDashboardScope({...user,businessRole:'salesperson'},org,{},'order_volume')).toThrow()
  expect(managerDashboardScope(user,{...org,analyticsPeers:undefined},{},'order_volume')).toBeUndefined()
  expect(managerDashboardScope({...user,businessRole:'admin',chartPermissions:collaborationChartPermissions()},org,{},'order_volume')).toBeUndefined()
 })
@@ -54,4 +54,16 @@ it('retains the assigned department option when it has no verified members or ac
  expect(scope.departments).toEqual([{id:'d1',name:'业务一部'}])
  expect(scope.employeeIds).toEqual([]);expect(scope.summaryEmployeeIds).toEqual([])
  expect(()=>managerDashboardScope(user,org,{departmentId:'d2'},'order_volume')).toThrow()
+})
+it('salespeople receive all four department totals but only their own detail employee ID',()=>{
+ const {user,org}=fixture(2);user.businessRole='salesperson';user.businessEmployeeId='21';org.employeeId='21';org.employeeIds=['21'];org.members=org.members.filter(m=>m.employeeId==='21')
+ for(const chart of ['department_receipts','salesperson_receipts','order_volume'] as const){
+  const result=managerDashboardScope(user,org,{},chart)!
+  expect(result).toBeDefined();expect(result.employeeIds).toEqual(chart==='department_receipts'?[]:['21'])
+  expect(result.summaryEmployeeIds).toEqual(['11','12','21','22','31','32','41','42'])
+  expect(managerDashboardScope(user,org,{departmentId:'d3'},chart)?.employeeIds).toEqual([])
+  expect(()=>managerDashboardScope(user,org,{ownerId:'31'},chart)).toThrow()
+ }
+ expect(managerDashboardScope(user,org,{},'customer_orders')).toBeUndefined()
+ expect(managerDashboardScope(user,org,{},'registrations')).toBeUndefined()
 })

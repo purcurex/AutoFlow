@@ -97,11 +97,11 @@
     },
     {
       "path": "backend/src/modules/workbench-replica/collected-workbench.service.ts",
-      "sha256": "b49c42055ac7530f9b31d92d1745be519207f7f3cc034398a95fb8754cb4df2a"
+      "sha256": "08374b1b2186019df86a9490627b9dda805fdd995367dcd85cb0f2f39d42a016"
     },
     {
       "path": "backend/src/modules/workbench-replica/dashboard-analytics-query.ts",
-      "sha256": "168bd0c94840a716a39641b2a2d84700732566c9ea3f8d5c8a6e62f7813db43e"
+      "sha256": "08c6826c849ba0267a906edd6c434e2744963e12cef7de63d013cb123c34b90c"
     },
     {
       "path": "backend/src/modules/workbench-replica/order-progress.ts",
@@ -181,15 +181,15 @@
     },
     {
       "path": "scripts/workbench-authorized-catalog-import.mjs",
-      "sha256": "560ccbbc9efb3e0f0caea7fa56aa805531d64e92066fb4592338fb359a33a17c"
+      "sha256": "0c435795f566c120bc0711ebdaff3087600ba1926008ec71bbc9407e3fb5f2c0"
     },
     {
       "path": "scripts/workbench-automatic-catalog.mjs",
-      "sha256": "36bf9602c93ab5824b3f73cebdf5f1ea3672bb5a58ead2115ed1b4032232389f"
+      "sha256": "3deaed44bf8ec419c7bca7908ada3226236df4131d8d02c25e945e1ef126b9d4"
     },
     {
       "path": "scripts/workbench-automatic-relations.mjs",
-      "sha256": "4cab30774da68757c150498a04c2dfea2bb1e0c0b167abb708eb494404f806e7"
+      "sha256": "bc5996d62b2b09a6c375eceb0e7b156dc1f213e2d6a808f71e087a1a3de1c7ea"
     },
     {
       "path": "scripts/workbench-scheduled-sync.mjs",

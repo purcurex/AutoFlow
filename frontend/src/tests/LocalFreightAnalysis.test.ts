@@ -20,6 +20,8 @@ it('shares freight month ticks while six months stays independent, including neg
  vi.mocked(getLocalFreight).mockResolvedValue({...sample,axisReference:{periods,bounds:periods.flatMap(p=>['amount','delta'].map(metric=>({period:p.id,dimension:'carrier',metric,currency:'CNY',min:metric==='delta'?-100:0,max:p.id==='halfYear'?300:p.id==='previous'?100:20})))}} as any)
  const w=mountView();await flushPromises()
  const axis=()=>{const {min,max,interval}=w.findComponent(EChartStub).props('option').yAxis as {min:number;max:number;interval:number};return {min,max,interval}}
+ expect(axis()).toEqual({min:0,max:400,interval:100})
+ await w.findAll('.month-shortcuts button').find(b=>b.text()==='本月')!.trigger('click');await flushPromises()
  const monthly={...axis()}
  const choose=async(label:string)=>{await w.findAll('.month-shortcuts button').find(b=>b.text()===label)!.trigger('click');await flushPromises()}
  expect(monthly).toEqual({min:0,max:120,interval:20})
@@ -30,6 +32,22 @@ it('shares freight month ticks while six months stays independent, including neg
  w.unmount()
 })
 describe('real local freight chart',()=>{
+ it('keeps country/month detail targets while showing tooltip rows in the monthly bar order',async()=>{
+  const series=[['US',[10,40]],['DE',[30,20]],['NL',[20,30]],['__others',[100,100]]].map(([id,amounts])=>({...sample.series[0],id,label:id,values:(amounts as number[]).map(amount=>({...measure,amount:String(amount)}))}))
+  const periods=[{...sample.periods[0],id:'oct',label:'10月'},{...sample.periods[0],id:'nov',label:'11月'}]
+  vi.mocked(getLocalFreight).mockResolvedValue({...sample,canViewDetails:true,periods,series,values:[measure,measure]} as any)
+  const w=mountView();await flushPromises();await w.get('[aria-label="运费统计维度"]').setValue('country');await flushPromises()
+  const chart=w.findComponent(EChartStub),option=chart.props('option') as any
+  expect(option.series.map((s:any)=>s.id)).toEqual(['US','DE','NL','__others'])
+  for(const [period,ids] of [[0,['DE','NL','US','__others']],[1,['US','NL','DE','__others']]] as const){
+   const tip=option.tooltip.formatter(series.map((s,seriesIndex)=>({seriesName:s.label,seriesIndex,dataIndex:period})))
+   const positions=ids.map(id=>tip.indexOf(`>${id}</span>`))
+   expect(positions.every(p=>p>=0)).toBe(true);expect(positions).toEqual([...positions].sort((a,b)=>a-b))
+  }
+  chart.vm.$emit('select',{seriesIndex:1,dataIndex:1});await flushPromises()
+  expect(w.findComponent(FreightDetailsDialog).props('query')).toMatchObject({dimension:'country',dimensionId:'DE',periodId:'nov'})
+  w.unmount()
+ })
  it('drills chart cells into actual source records only when the backend advertises capability',async()=>{
   vi.mocked(getLocalFreight).mockResolvedValue({...sample,canViewDetails:true,canExport:true} as any)
   const w=mountView();await flushPromises()
@@ -73,14 +91,14 @@ describe('real local freight chart',()=>{
     await w.get('input[type=checkbox]').setValue(true)
     const option=w.findComponent(EChartStub).props('option') as any
     expect(option.xAxis.data).toEqual([grain])
-    expect(option.series[0].data).toEqual([2.34])
+    expect(option.series[0].data).toEqual(dim==='country'?[[0,2.34]]:[2.34])
     const tip=option.tooltip.formatter([{seriesName:'实际渠道中文名称',seriesIndex:0,dataIndex:0,value:2.34}])
     expect(tip).toContain('订单量：2')
     expect(tip).toContain('上期订单量：1')
     expect(tip).toContain('当期');expect(tip).toContain('12.34');expect(tip).toContain('上期');expect(tip).toContain('10.00');expect(tip).toContain('23.40%')
     expect(w.get('tbody').text()).toContain('2.34');expect(w.get('tbody').text()).toContain('23.40%')
     await w.get('input[type=checkbox]').setValue(false)
-    expect((w.findComponent(EChartStub).props('option') as any).series[0].data).toEqual([12.34])
+    expect((w.findComponent(EChartStub).props('option') as any).series[0].data).toEqual(dim==='country'?[[0,12.34]]:[12.34])
     const compact=(w.findComponent(EChartStub).props('option') as any).tooltip.formatter([{seriesName:'万邦物流',seriesIndex:0,dataIndex:0}])
     expect(compact).toContain('display:grid')
     expect(compact).toContain('text-align:right')
@@ -178,11 +196,10 @@ it.each([
  await w.get('[aria-label="运费仓库"]').setValue('HangZhou');await flushPromises()
  const buttons=w.findAll('.month-shortcuts button')
  const recent=buttons.find(b=>b.text()==='近半年')!,thisMonth=buttons.find(b=>b.text()==='本月')!,lastMonth=buttons.find(b=>b.text()==='上月')!
- const defaultMonth=now.startsWith('2026-11')?current:previous
- expect(recent.attributes('aria-pressed')).toBe('false')
- expect(thisMonth.attributes('aria-pressed')).toBe(String(defaultMonth===current))
- expect(vi.mocked(getLocalFreight).mock.lastCall?.[0]).toMatchObject({grain:'month',monthOf:defaultMonth})
- expect(vi.mocked(getLocalFreight).mock.lastCall?.[0].range).toBeUndefined()
+ expect(recent.attributes('aria-pressed')).toBe('true')
+ expect(thisMonth.attributes('aria-pressed')).toBe('false')
+ expect(vi.mocked(getLocalFreight).mock.lastCall?.[0]).toMatchObject({grain:'month',range:'last6months',year:Number(current.slice(0,4))})
+ expect(vi.mocked(getLocalFreight).mock.lastCall?.[0].monthOf).toBeUndefined()
  await lastMonth.trigger('click');await flushPromises()
  vi.mocked(getLocalFreight).mockClear()
  await thisMonth.trigger('click');await flushPromises()
@@ -214,23 +231,24 @@ it.each([['1.23','$1.23'],['0','$0.00'],[null,''],[undefined,''],['invalid','']]
 
 
 it.each([
- ['2026-11-30T16:00:00Z','2026-11',2026,'上月'],
- ['2026-12-13T15:59:59Z','2026-11',2026,'上月'],
- ['2026-12-13T16:00:00Z','2026-12',2026,'本月'],
- ['2026-12-31T16:00:00Z','2026-12',2026,'上月'],
- ['2027-01-10T16:00:00Z','2027-01',2027,'本月'],
- ['2026-06-02T02:00:00Z','2026-06',2026,'本月'],
-])('uses the shared full-week initial month for freight at %s',async(now,monthOf,year,label)=>{
+ ['2026-11-30T16:00:00Z',2026],
+ ['2026-12-13T15:59:59Z',2026],
+ ['2026-12-13T16:00:00Z',2026],
+ ['2026-12-31T16:00:00Z',2027],
+ ['2027-01-10T16:00:00Z',2027],
+ ['2026-06-02T02:00:00Z',2026],
+])('defaults freight to six months independently of the shared monthly rule at %s',async(now,year)=>{
  vi.setSystemTime(new Date(now))
  const w=mountView();await flushPromises()
- expect(vi.mocked(getLocalFreight).mock.calls[0]![0]).toMatchObject({grain:'month',monthOf,year})
- expect(vi.mocked(getLocalFreight).mock.calls[0]![0].range).toBeUndefined()
- expect(w.findAll('.month-shortcuts [aria-pressed="true"]').map(b=>b.text())).toEqual([label])
+ expect(vi.mocked(getLocalFreight).mock.calls[0]![0]).toMatchObject({grain:'month',range:'last6months',year})
+ expect(vi.mocked(getLocalFreight).mock.calls[0]![0].monthOf).toBeUndefined()
+ expect(w.findAll('.month-shortcuts [aria-pressed="true"]').map(b=>b.text())).toEqual(['近半年'])
  w.unmount()
 })
 it('preserves a manually selected freight month when refreshing past the default week boundary',async()=>{
  vi.setSystemTime(new Date('2026-12-13T02:00:00Z'))
  const w=mountView();await flushPromises()
+ await w.findAll('.month-shortcuts button').find(b=>b.text()==='上月')!.trigger('click');await flushPromises()
  vi.setSystemTime(new Date('2026-12-14T02:00:00Z'))
  await w.get('select[aria-label="运费仓库"]').setValue('HangZhou');await flushPromises()
  await w.setProps({revision:1});await flushPromises()

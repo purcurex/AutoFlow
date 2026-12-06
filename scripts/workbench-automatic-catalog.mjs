@@ -5,6 +5,8 @@ import {catalogOperations,captureCatalog,incrementalCatalogueBillTypes} from './
 import {importCatalogues} from './workbench-authorized-catalog-import.mjs'
 import {syncScope,syncRuntimeRequire} from './workbench-sync-runtime.mjs'
 import {seedRelationCompensation,refreshRelations,fatalRelationRead} from './workbench-automatic-relations.mjs'
+import {repairReferencedCustomers} from './workbench-customer-reference-repair.mjs'
+import {compensateDispatches} from './workbench-dispatch-compensation.mjs'
 /** Shared scheduler lock spans working-table capture, projection and relation work.
  * These writes are not visible until the scheduler publishes hz_workbench_read. */
 export async function runAutomaticCatalogues({config,db,batchId,prepared,enabled,operations=catalogOperations,getSourceBlock=()=>null,now=()=>new Date()}){
@@ -63,10 +65,15 @@ export async function runAutomaticCatalogues({config,db,batchId,prepared,enabled
   const importStart=Date.now()
   const [result]=await importCatalogues({config,db,directory:dir,only:[operation]})
   if(!result?.imported)throw Error(result?.error||'catalog_import_failed')
+  if(operation==='customer-registrations')result.customerReferences=await repairReferencedCustomers({
+   db,batchId,scope,query:prepared.query,normalize:rt('fop-data/collected-customer-registration').normalizeCustomerRegistration,
+   enabled:()=>enabled()&&!getSourceBlock(),
+  })
   const importMs=Date.now()-importStart
   changed ||= !result.unchanged
   const status=result.consumptionIssue?'partial':'succeeded'
   state[operation]={checkedAt:now().toISOString(),rows:result.rows,failures:0,nextAttemptAt:null,status,
+   ...(result.customerReferences?{customerReferences:result.customerReferences}:{}),
    ...(result.scheduledWindow?{watermark:result.consumptionIssue?prior?.watermark:result.scheduledWindow.watermark}:{}),
    ...(result.consumptionIssue?{error:result.consumptionIssue}: {})}
   await saveState()
@@ -87,6 +94,7 @@ export async function runAutomaticCatalogues({config,db,batchId,prepared,enabled
  }
  if(fatal)throw fatal
  }
+ if(enabled()&&!getSourceBlock())reports.push(await compensateDispatches({config,db,batchId,query:prepared.query,enabled:()=>enabled()&&!getSourceBlock()}))
  // Rebuild once per catalogue cycle, including dirty sources left by interrupted publication.
  const [{count}]=await db.query('SELECT count(*)::int count FROM hz_fop_relation_dirty_sources WHERE batch_id=$1',[batchId]);
  if(changed||count||b.metadata?.catalogPartialPublication){

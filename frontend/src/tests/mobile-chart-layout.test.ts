@@ -16,3 +16,9 @@ it('does not add paging to a small chart and removes drag sliders',()=>{
  const page=mobileChartPage({xAxis:{type:'category',data:['a','b']},dataZoom:[{type:'slider'}]},0)
  expect(page.pages).toBe(1);expect(page.option.dataZoom).toEqual([])
 })
+it('pages independently ranked country bars without rewriting series or period indexes',()=>{
+ const series=Array.from({length:13},()=>({type:'custom',coordinateSystem:'cartesian2d',data:[[0,10],[1,20],[2,30],[3,40]]}))
+ const page=mobileChartPage({xAxis:{type:'category',data:['a','b','c','d']},series},1)
+ expect(page.pages).toBe(2);expect(page.start).toBe(3);expect(page.end).toBe(3)
+ expect(page.option.series).toBe(series)
+})

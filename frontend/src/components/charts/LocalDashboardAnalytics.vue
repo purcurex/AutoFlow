@@ -23,17 +23,18 @@ import { getLocalDashboardAnalytics, type LocalAnalyticsQuery, type LocalChartId
 import { localDate } from '@/api/fop-dashboard'
 import { onSessionReset } from '@/utils/session'
 import { useWorkbenchAccess } from '@/composables/useWorkbenchAccess'
-import { useDateRangeQuery } from '@/composables/useDateRangeQuery'
+import { useDateRangeQuery, validDateRange } from '@/composables/useDateRangeQuery'
 import { formatChartCurrency, formatKnownCurrency } from '@/utils/currency'
-import { compareBusinessDepartments, salespersonGroupedChart, salespersonRows } from '@/utils/salesperson-revenue-chart'
+import { compareBusinessDepartments, salespersonGroupedChart, salespersonRows, stableSalespersonRows } from '@/utils/salesperson-revenue-chart'
 const props=defineProps<{chartId:LocalChartId;title:string;workbench?:boolean;revision?:number;availableWindow?:{from:string;to:string;asOf:string}}>()
 const { access }=useWorkbenchAccess()
 const today=ref(localDate(new Date()))
 const availableEnd=computed(()=>props.chartId==='registrations'&&props.availableWindow? [today.value,props.availableWindow.to].sort()[0]! : today.value)
 const availableStart=computed(()=>[BUSINESS_START_DATE,props.chartId==='registrations'?props.availableWindow?.from??'':''].sort().at(-1)!)
-const defaultRange=()=>initialAnalyticsRange(today.value,{min:availableStart.value,max:availableEnd.value})
+const defaultRange=()=>props.chartId==='registrations'?{...analyticsDateRange(today.value,'last6months',{min:availableStart.value,max:availableEnd.value}),shortcut:'last6months' as const}:initialAnalyticsRange(today.value,{min:availableStart.value,max:availableEnd.value})
+const departmentSummaries=['department_receipts','salesperson_receipts','order_volume'].includes(props.chartId)
 const initialRange=defaultRange()
-const from=ref(initialRange.from),to=ref(initialRange.to),department=ref(!access.value?.isAdmin&&access.value?.businessRole==='salesperson'?access.value.businessDepartment?.id??'':''),warehouse=ref('')
+const from=ref(initialRange.from),to=ref(initialRange.to),department=ref(!departmentSummaries&&!access.value?.isAdmin&&access.value?.businessRole==='salesperson'?access.value.businessDepartment?.id??'':''),warehouse=ref('')
 const comparison=ref<''|ComparisonMode>(''),comparisonAnchor=ref(availableEnd.value)
 const comparisonRange=computed(()=>comparison.value?comparisonDates(comparison.value,comparisonAnchor.value,availableEnd.value):undefined)
 const displayFrom=computed({get:()=>comparisonRange.value?.from??from.value,set:(value:string)=>{const end=displayTo.value;comparison.value='';from.value=value;to.value=end}})
@@ -68,10 +69,10 @@ function receiptRangeSelected(shortcut:DateShortcut='current'){
 const entity=ref<'fulfillment'|'stock'>('fulfillment'),metric=ref('orders')
 const filters=ref<Pick<LocalAnalyticsResult,'departments'|'warehouses'|'currencies'>>({departments:[],warehouses:[],currencies:[]})
 const warehouseChoices=computed(()=>warehouse.value&&!filters.value.warehouses.some(w=>w.id===warehouse.value)?[...filters.value.warehouses,{id:warehouse.value,name:warehouseName(warehouse.value)}]:filters.value.warehouses)
-// Server options include separately granted manager summaries; salespeople only retain their own department.
+// Summary choices come from the server grant; other charts retain personal department scope.
 const departmentChoices=computed(()=>{
  const current=access.value
- if(current&&!current.isAdmin&&current.businessRole==='salesperson')return filters.value.departments.filter(d=>d.id===current.businessDepartment?.id)
+ if(current&&!current.isAdmin&&current.businessRole==='salesperson'&&!departmentSummaries)return filters.value.departments.filter(d=>d.id===current.businessDepartment?.id)
  return filters.value.departments
 })
 const initialDepartmentLabel=computed(()=>department.value&&access.value?.businessRole==='salesperson'?access.value.businessDepartment?.name??uiText('本部门'):uiText('正在加载筛选条件'))
@@ -103,7 +104,7 @@ const dimensions=computed(()=>{
  if(registration.value)return [{id:'day',name:uiText('注册日期')},...people,...monthly]
  return [...people,{id:'customer',name:uiText('客户')},{id:'warehouse',name:uiText('仓库')},{id:'country',name:uiText('国家')},...monthly]
 })
-const displayRows=computed(()=>(result.value?.rows??[]).map(row=>({...row,label:['department','person_department','warehouse','country'].includes(row.dimension)?uiText(row.label):row.label,departmentName:row.departmentName?uiText(row.departmentName):row.departmentName,customerDepartmentName:row.customerDepartmentName?uiText(row.customerDepartmentName):row.customerDepartmentName})))
+const displayRows=computed(()=>stableSalespersonRows(result.value?.rows??[],result.value?.chartLayout).map(row=>({...row,label:['department','person_department','warehouse','country'].includes(row.dimension)?uiText(row.label):row.label,departmentName:row.departmentName?uiText(row.departmentName):row.departmentName,customerDepartmentName:row.customerDepartmentName?uiText(row.customerDepartmentName):row.customerDepartmentName})))
 const dimensionRows=computed(()=>displayRows.value.filter(r=>r.dimension===dimension.value&&(!summaryOnly.value||!['person','customer','person_department'].includes(r.dimension))&&(!monetary.value||r.currency==='USD')))
 const rows=computed(()=>{
  const values=dimensionRows.value
@@ -111,8 +112,8 @@ const rows=computed(()=>{
 })
 const categoriesTruncated=computed(()=>!groupedSalespeople.value&&!result.value?.comparison?.available&&rows.value.length<dimensionRows.value.length)
 const comparisonPeople=computed(()=>!!result.value?.comparison?.available&&salespersonGrouping.value)
-const hasData=computed(()=>!!result.value?.comparison?.available||(groupedSalespeople.value?salespersonRows(result.value?.rows??[]):rows.value).some(r=>monetary.value?r.amount!==null:!registration.value&&metric.value==='quantity'?r.quantity!==null:true))
-const comparisonOption=computed(()=>result.value?comparisonChart({...result.value,rows:displayRows.value},dimension.value,metric.value,monetary.value):undefined)
+const hasData=computed(()=>!!result.value?.comparison?.available||(groupedSalespeople.value?salespersonRows(result.value?.rows??[]):rows.value).some(r=>!r.layoutPlaceholder&&(monetary.value?r.amount!==null:!registration.value&&metric.value==='quantity'?r.quantity!==null:true)))
+const comparisonOption=computed(()=>result.value?comparisonChart({...result.value,rows:displayRows.value,comparison:result.value.comparison?{...result.value.comparison,previousData:result.value.comparison.previousData?{...result.value.comparison.previousData,rows:stableSalespersonRows(result.value.comparison.previousData.rows,result.value.chartLayout)}:null}:undefined},dimension.value,metric.value,monetary.value):undefined)
 const registrationReference=ref<LocalAnalyticsResult>()
 const baseOption=computed(()=>{
  const compared=comparisonOption.value
@@ -140,11 +141,11 @@ const baseOption=computed(()=>{
   if(!monetary.value&&metric.value==='quantity')lines.push(`${uiText("商品件数：")}${row.quantity===null?'—':Number(row.quantity).toLocaleString('zh-CN')}`)
   return lines.join('\n')
  }}:{}
- return {tooltip:{trigger:'axis' as const,renderMode:'richText' as const,...(usdOnly?{valueFormatter:usd}:{}),...moneyTooltip,...customerTooltip},legend:{show:monetary.value&&!departmentRevenue.value},grid:{left:usdOnly?16:65,right:25,bottom:70,top:40,containLabel:usdOnly},
+ return {tooltip:{trigger:'axis' as const,renderMode:'richText' as const,...(usdOnly?{valueFormatter:usd}:{}),...moneyTooltip,...customerTooltip},legend:{show:monetary.value&&!departmentRevenue.value&&props.chartId!=='customer_orders'},grid:{left:80,right:24,bottom:70,top:40,containLabel:false},
  xAxis:{type:'category' as const,data:labels,axisLabel:{rotate:labels.length>8?25:0,width:100,overflow:'truncate' as const}},
  yAxis:{type:'value' as const,minInterval:monetary.value?undefined:1,...(usdOnly?{axisLabel:{formatter:usd}}:{})},
- series:currencies.map(code=>({name:monetary.value?(currencies.length===1?uiText('收款业绩'):`${uiText("收款业绩（")}${code}）`):code,type:['day','month'].includes(dimension.value)?'line' as const:'bar' as const,smooth:true,barMaxWidth:32,...(monetary.value&&code==='USD'?{tooltip:{valueFormatter:usd}}:{}),
- data:ids.map(id=>{const r=rows.value.find(r=>r.id===id&&(!monetary.value||r.currency===code));const value=r?(monetary.value?r.amount:registration.value?r.registrationCount??r.orderCount:metric.value==='quantity'?r.quantity:r.orderCount):null;return value===null?null:Number(value)})}))}
+ series:currencies.map(code=>({name:monetary.value?(currencies.length===1?uiText('收款业绩'):`${uiText("收款业绩（")}${code}）`):code,type:['day','month'].includes(dimension.value)?'line' as const:'bar' as const,smooth:true,barWidth:24,barMaxWidth:24,...(monetary.value&&code==='USD'?{tooltip:{valueFormatter:usd}}:{}),
+ data:ids.map(id=>{const r=rows.value.find(r=>r.id===id&&(!monetary.value||r.currency===code));const value=r&&!r.layoutPlaceholder?(monetary.value?r.amount:registration.value?r.registrationCount??r.orderCount:metric.value==='quantity'?r.quantity:r.orderCount):null;return value===null?null:Number(value)})}))}
 })
 const option=computed(()=>{
  const chart=baseOption.value
@@ -229,6 +230,19 @@ const stop=onSessionReset(()=>{
  dateQuery.markApplied();filterQuery.cancel();error.value='';busy.value=false
 })
 onBeforeUnmount(()=>{generation++;stop()})
+// Apply the default only when entering monthly view; later manual date edits remain authoritative.
+watch(dimension,(next,previous)=>{
+ if(next!=='month'||previous==='month')return
+ today.value=localDate(new Date())
+ const halfYear=quickReceiptRange('last6months')
+ const selected={from:displayFrom.value,to:displayTo.value}
+ const limits={min:availableStart.value,max:availableEnd.value}
+ if(validDateRange(selected.from,selected.to,limits)&&Date.parse(selected.to)-Date.parse(selected.from)>=Date.parse(halfYear.to)-Date.parse(halfYear.from)){
+  if(comparison.value){comparison.value='';from.value=selected.from;to.value=selected.to;void load()}
+  return
+ }
+ chooseReceiptRange('last6months')
+})
 watch(()=>[props.chartId,props.revision],()=>load(!!props.revision),{immediate:true})
 watch(department,value=>{if(result.value?.personalDepartmentId&&value!==result.value.personalDepartmentId)warehouse.value=''}, {flush:'sync'})
 </script>
@@ -238,9 +252,9 @@ watch(department,value=>{if(result.value?.personalDepartmentId&&value!==result.v
  <p v-if="registration&&availableWindow" class="available-range">{{ uiText("可查询至") }} {{ availableEnd }} · UTC+8</p>
  <form @submit.prevent="load(true)">
   <div class="receipt-month-shortcuts" role="group" :aria-label="registration?uiText('注册日期快捷选择'):uiText('收款日期快捷选择')">
+   <button type="button" :aria-pressed="receiptRangeSelected('last6months')" :disabled="quickReceiptRange('last6months').from>quickReceiptRange('last6months').to" @click="chooseReceiptRange('last6months')">{{ uiText("近半年") }}</button>
    <button type="button" :aria-pressed="receiptRangeSelected()" :disabled="quickReceiptRange().from>quickReceiptRange().to" @click="chooseReceiptRange()">{{ uiText("本月") }}</button>
    <button type="button" :aria-pressed="receiptRangeSelected('previous')" :disabled="quickReceiptRange('previous').from>quickReceiptRange('previous').to" @click="chooseReceiptRange('previous')">{{ uiText("上月") }}</button>
-   <button type="button" :aria-pressed="receiptRangeSelected('last6months')" :disabled="quickReceiptRange('last6months').from>quickReceiptRange('last6months').to" @click="chooseReceiptRange('last6months')">{{ uiText("近半年") }}</button>
   </div>
   <label>{{ registration?uiText('客户创建时间'):uiText('收款日期') }}<input v-model="displayFrom" type="date" required :min="comparisonRange?.from ?? availableStart" :max="displayTo"></label><span>—</span><input v-model="displayTo" :aria-label="registration?uiText('客户创建结束日期'):uiText('收款结束日期')" type="date" required :min="displayFrom" :max="availableEnd">
   <label>{{ uiText("业务部门") }}<select v-model="department" @change="filterQuery.schedule()" :aria-label='uiText("业务部门")' :disabled="busy||!departmentChoices.length"><option v-if="!departmentChoices.length" :value="department">{{ initialDepartmentLabel }}</option><option v-for="d in departmentChoices" :key="d.id" :value="d.id">{{ uiText(d.name) }}</option></select></label>

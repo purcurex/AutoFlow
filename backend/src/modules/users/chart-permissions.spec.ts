@@ -17,15 +17,15 @@ describe('account chart policy', () => {
     expect(validateChartPermissions(user.chartPermissions)).toBe(true)
     expect(access(user, 'order_volume')).toMatchObject({ visible: true, dataScope: 'none', summaryOnly: true, canViewDetails: false, summaryDepartments: ['sales1', 'sales2', 'sales3', 'sales4'] })
   })
-  it('keeps salespeople on their own records and does not fabricate department totals', () => {
+  it('keeps salespeople records private while exposing department totals', () => {
     expect(access(account(), 'customer_orders')).toMatchObject({ visible: true, dataScope: 'self', canViewDetails: true, summaryDepartments: [] })
-    expect(access(account(), 'department_receipts')).toMatchObject({ visible: false, dataScope: 'none', canViewDetails: false })
+    expect(access(account(), 'department_receipts')).toMatchObject({ visible: true, dataScope: 'none', canViewDetails: false })
     expect(access(account(), 'registrations')).toMatchObject({ visible: true, dataScope: 'self', summaryOnly: false })
   })
 
   it('管理员统一全部部门，业务员仅本人，非管理员未开通业务的账号继续关闭', () => {
     expect(access(account({ role: UserRole.ADMIN }), 'freight')?.dataScope).toBe('all')
-    expect(access(account(), 'freight')).toMatchObject({visible:false,dataScope:'none',canViewDetails:false,canExport:false})
+    expect(access(account(), 'freight')).toMatchObject({visible:true,dataScope:'self',canViewDetails:true,canExport:true})
     expect(resolveChartAccess(account({ businessRole: 'none', chartPermissions: [override({ visibility: 'allow' })] })).every(chart => !chart.visible && chart.dataScope === 'none' && !chart.canExport)).toBe(true)
   })
 
@@ -73,7 +73,7 @@ describe('account chart policy', () => {
 
   it('业务员不能通过指定部门汇总读取其他人员的数据', () => {
     const user = account({ chartPermissions: [override({ chartId: 'department_receipts', summaryMode: 'selected', summaryDepartments: ['sales2', 'sales4'], details: 'allow' })] })
-    expect(access(user, 'department_receipts')).toMatchObject({ visible: false, dataScope: 'none', summaryDepartments: [] })
+    expect(access(user, 'department_receipts')).toMatchObject({ visible: true, dataScope: 'none', summaryDepartments: ['sales2','sales4'], canViewDetails:false })
     expect(access(user, 'customer_orders')?.dataScope).toBe('self')
   })
 
@@ -82,7 +82,7 @@ describe('account chart policy', () => {
     for(const chartId of ['registrations','salesperson_receipts','order_volume','customer_orders']) {
       expect(access(manager,chartId)).toMatchObject({dataScope:'department',summaryOnly:false,summaryDepartments:['sales1','sales2','sales3','sales4']})
     }
-    expect(access(manager,'freight')?.visible).toBe(false)
+    expect(access(manager,'freight')).toMatchObject({visible:true,dataScope:'self'})
     const limited=account({...manager,chartPermissions:[override({chartId:'order_volume',summaryMode:'selected',summaryDepartments:['sales2']})]})
     expect(resolveChartSummaryPolicy(limited,'order_volume')).toEqual({mode:'selected',departments:['sales2']})
   })
@@ -130,8 +130,15 @@ describe('chart override validation', () => {
   })
 })
 
-it.each(['salesperson','department_manager','admin'] as const)('never grants freight to a nonadministrator %s through an explicit override',businessRole=>{
+it.each(['salesperson','department_manager','admin'] as const)('limits a nonadministrator %s freight override to self',businessRole=>{
  const user=account({businessRole,workbenchRoles:['sales','dispatch','procurement','allocation','warehouse'],chartPermissions:[override({chartId:'freight',visibility:'allow',details:'allow',export:'allow'})]})
- expect(access(user,'freight')).toMatchObject({visible:false,dataScope:'none',canViewDetails:false,canExport:false})
+ expect(access(user,'freight')).toMatchObject({visible:true,dataScope:'self',canViewDetails:true,canExport:true})
  expect(access({...user,role:UserRole.ADMIN},'freight')).toMatchObject({visible:true,dataScope:'all',canViewDetails:true,canExport:true})
+})
+it('opens department aggregates and self freight for a salesperson without granting colleague records',()=>{
+ const user=account()
+ expect(access(user,'department_receipts')).toMatchObject({visible:true,summaryOnly:true,dataScope:'none',canViewDetails:false})
+ expect(access(user,'salesperson_receipts')).toMatchObject({dataScope:'self',summaryDepartments:['sales1','sales2','sales3','sales4']})
+ expect(access(user,'order_volume')).toMatchObject({dataScope:'self',summaryDepartments:['sales1','sales2','sales3','sales4']})
+ expect(access(user,'freight')).toMatchObject({visible:true,dataScope:'self'})
 })

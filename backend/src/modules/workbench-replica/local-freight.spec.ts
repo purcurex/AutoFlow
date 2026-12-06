@@ -41,6 +41,22 @@ describe('rolling six-month freight range',()=>{
  })
 })
 describe('local dispatch freight', () => {
+ it('shows twelve countries by current freight and keeps the remaining others and other dimensions consistent',()=>{
+  const codes=['US','DE','FR','CH','AU','GB','CA','ES','IT','AT','BE','NL','AE']
+  const buckets=codes.map((id,i)=>row({dimension_id:id,label:id,amount:String(13-i)}))
+  buckets.push(row({day:'2026-10-09',dimension_id:'BE',label:'BE',amount:'9999'}))
+  const q={...query,dimension:'country' as const,monthOf:'2026-11'}
+  const result=aggregateLocalFreight(buckets,q,now)
+  expect(result.series.map(s=>s.id)).toEqual([...codes.slice(0,12),'__others'])
+  expect(result.series[10].totals).toMatchObject({amount:'3',previousAmount:'9999'})
+  expect(result.series[11]).toMatchObject({id:'NL',billCount:1,totals:{amount:'2',previousAmount:'0'}})
+  expect(result.series[12]).toMatchObject({id:'__others',billCount:1,totals:{amount:'1',previousAmount:'0'}})
+  expect(result.series.reduce((n,s)=>n+Number(s.totals.amount),0)).toBe(Number(result.totals.amount))
+  const carrier=aggregateLocalFreight(buckets,{...q,dimension:'carrier'},now)
+  expect(carrier.series.map(s=>s.id)).toEqual([...codes.slice(0,10),'__others'])
+  expect(carrier.totals).toEqual(result.totals)
+  expect(aggregateLocalFreight(buckets.slice(0,12),q,now).series.map(s=>s.id)).toEqual(codes.slice(0,12))
+ })
  it('keeps department order independent of revenue ranking',()=>{
   const labels=['业务四部','业务三部','业务二部','业务一部']
   const result=aggregateLocalFreight(labels.map((label,i)=>row({dimension_id:String(i),label,amount:String(100-i)})),{...query,dimension:'department'},now)

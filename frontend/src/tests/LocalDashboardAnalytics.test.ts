@@ -14,6 +14,7 @@ it.each(['registrations','department_receipts','salesperson_receipts','customer_
  get.mockImplementation(async(q:any)=>({...value,chartId,warehouses:[{id:'HangZhou',name:'杭州仓'}],rows:[{...value.rows[0],dimension,orderCount:10,registrationCount:10,amount:'10',currency:monetary?'USD':null}],axisReference:{periods,bounds:periods.map(p=>({period:p.id,dimension,metric:monetary?'amount':chartId==='registrations'?'registrations':'orders',currency:monetary?'USD':null,min:0,max:(p.id==='current'?10:p.id==='previous'?100:300)*(q.warehouseCode?2:1)}))}}))
  const w=mount(LocalDashboardAnalytics,{props:{chartId,title:'分析'}});await flushPromises()
  const axis=()=>w.findComponent({name:'EChart'}).props('option').yAxis
+ if(chartId==='registrations'){await w.findAll('.receipt-month-shortcuts button').find(b=>b.text()==='本月')!.trigger('click');await flushPromises()}
  const current={...axis()}
  const choose=async(name:string)=>{await w.findAll('.receipt-month-shortcuts button').find(b=>b.text()===name)!.trigger('click');await flushPromises()}
  await choose('上月');expect(axis()).toEqual(current)
@@ -71,8 +72,8 @@ it('groups registrations by department with scoped counts, English names and no 
  const w=mount(LocalDashboardAnalytics,{props:{chartId:'registrations',title:'客户注册统计'}});await flushPromises()
  await w.find('.analysis-controls select').setValue('person')
  const chart=w.findComponent({name:'EChart'}).props('option')
- expect(chart.xAxis.data).toEqual(['业务一部','Wendy','Alex','','业务二部','Alex'])
- expect(chart.series[0].data.map((d:any)=>d===null?null:d.value)).toEqual([5,3,2,null,4,4])
+ expect(chart.xAxis.data).toEqual(['业务一部','Alex','Wendy','','业务二部','Alex'])
+ expect(chart.series[0].data.map((d:any)=>d===null?null:d.value)).toEqual([5,2,3,null,4,4])
  expect(chart.yAxis).toMatchObject({minInterval:1});expect(chart.yAxis.name).toBeUndefined()
  expect(chart.tooltip.formatter([{dataIndex:1,seriesIndex:0,value:3}])).toContain('注册客户数：3')
  expect(w.find('.analysis-controls').text()).toContain('9 位注册客户')
@@ -90,8 +91,8 @@ it('groups salesperson bars by department with a subtotal first, English labels 
  ]})
  const w=mount(LocalDashboardAnalytics,{props:{chartId:'salesperson_receipts',title:'业务员业绩收入'}});await flushPromises()
  const chart=()=>w.findComponent({name:'EChart'}).props('option')
- expect(chart().xAxis.data).toEqual(['业务一部','Wendy','Alex','','业务二部','Alex'])
- expect(chart().series[0].data.map((d:any)=>d===null?null:d.value)).toEqual([70.7,40.4,30.3,null,100,100])
+ expect(chart().xAxis.data).toEqual(['业务一部','Alex','Wendy','','业务二部','Alex'])
+ expect(chart().series[0].data.map((d:any)=>d===null?null:d.value)).toEqual([70.7,30.3,40.4,null,100,100])
  expect(chart().series[0].data[0].itemStyle.color).not.toBe(chart().series[0].data[1].itemStyle.color)
  expect(chart().tooltip.formatter([{dataIndex:5,seriesIndex:0,value:100}])).toContain('业务二部')
  expect(chart().tooltip.formatter([{dataIndex:5,seriesIndex:0,value:100}])).toContain('订单量：1 笔')
@@ -362,7 +363,7 @@ it('defaults registrations to the captured business day after the calendar advan
   get.mockResolvedValue({...value,rows:[{...value.rows[0],dimension:'day',id:'2026-11-09',label:'2026-11-09',registrationCount:42}],registrationCount:42})
   const w=mount(LocalDashboardAnalytics,{props:{chartId:'registrations',title:'客户注册统计',availableWindow:{from:'1970-01-01',to:'2026-11-16',asOf:'2026-11-16T10:41:50Z'}}})
   await flushPromises()
-  expect(get.mock.lastCall?.[0]).toMatchObject({from:'2026-11-01',to:'2026-11-16'})
+  expect(get.mock.lastCall?.[0]).toMatchObject({from:'2026-06-01',to:'2026-11-16'})
   expect((w.get('input[aria-label="客户创建结束日期"]').element as HTMLInputElement).value).toBe('2026-11-16')
   expect(w.get('input[aria-label="客户创建结束日期"]').attributes('max')).toBe('2026-11-16')
   expect(w.text()).toContain('可查询至 2026-11-16');expect(w.text()).toContain('42 位注册客户')
@@ -449,7 +450,7 @@ it.each(['registrations','salesperson_receipts','order_volume','customer_orders'
  ]})
  const w=mount(LocalDashboardAnalytics,{props:{chartId,title:'统计'}});await flushPromises()
  await w.get('[aria-label="展示维度"]').setValue('person')
- expect(w.findComponent({name:'EChart'}).props('option').xAxis.data).toEqual(['业务一部','Cici','Alex','','业务二部'])
+ expect(w.findComponent({name:'EChart'}).props('option').xAxis.data).toEqual(['业务一部','Alex','Cici','','业务二部'])
  expect(w.get('.analysis-controls > span').text()).toContain('13 ')
  if(chartId==='salesperson_receipts')expect(w.get('.income-total').text()).toContain('$13.00')
  await w.get('[aria-label="展示维度"]').setValue('month')
@@ -558,16 +559,16 @@ it.each([
  const other=mount(LocalDashboardAnalytics,{props:{chartId:'salesperson_receipts',title:'业务员'}})
  await flushPromises()
  const untouched=(other.find('input[type="date"]').element as HTMLInputElement).value
- const alreadyCurrent=first.get('.receipt-month-shortcuts button').attributes('aria-pressed')==='true'
+ const alreadyCurrent=first.findAll('.receipt-month-shortcuts button').find(b=>b.text()==='本月')!.attributes('aria-pressed')==='true'
  get.mockClear()
- await first.get('.receipt-month-shortcuts button').trigger('click');await flushPromises()
+ await first.findAll('.receipt-month-shortcuts button').find(b=>b.text()==='本月')!.trigger('click');await flushPromises()
  expect(get).toHaveBeenCalledTimes(alreadyCurrent?0:1)
  expect((first.find('input[type="date"]').element as HTMLInputElement).value).toBe(start)
  expect((first.findAll('input[type="date"]')[1]!.element as HTMLInputElement).value).toBe(end)
  expect((first.get('select[aria-label="业务部门"]').element as HTMLSelectElement).value).toBe('d1')
  expect((other.find('input[type="date"]').element as HTMLInputElement).value).toBe(untouched)
  get.mockClear()
- await first.findAll('.receipt-month-shortcuts button')[1]!.trigger('click');await flushPromises()
+ await first.findAll('.receipt-month-shortcuts button').find(b=>b.text()==='上月')!.trigger('click');await flushPromises()
  expect(get).toHaveBeenCalledTimes(1)
  expect(get.mock.calls[0]![0]).toMatchObject({from:previousStart,to:previousEnd,comparison:undefined})
  await vi.advanceTimersByTimeAsync(400)
@@ -576,13 +577,15 @@ it.each([
 })
 it('offers registration month shortcuts using the registration date basis',async()=>{
  const w=mount(LocalDashboardAnalytics,{props:{chartId:'registrations',title:'注册'}});await flushPromises()
- expect(w.get('.receipt-month-shortcuts').attributes('aria-label')).toBe('注册日期快捷选择');expect(w.get('.receipt-month-shortcuts button').attributes('aria-pressed')).toBe('true');w.unmount()
+ expect(w.get('.receipt-month-shortcuts').attributes('aria-label')).toBe('注册日期快捷选择');expect(w.findAll('.receipt-month-shortcuts [aria-pressed="true"]').map(b=>b.text())).toEqual(['近半年']);w.unmount()
 })
 
 it('avoids re-querying the selected receipt month and lets a newer month supersede a slow request',async()=>{
  const w=mount(LocalDashboardAnalytics,{props:{chartId:'department_receipts',title:'部门'}})
  await flushPromises()
- const buttons=w.findAll('.receipt-month-shortcuts button')
+ const shortcuts=w.findAll('.receipt-month-shortcuts button')
+ expect(shortcuts.map(b=>b.text())).toEqual(['近半年','本月','上月'])
+ const buttons=['本月','上月'].map(label=>shortcuts.find(b=>b.text()===label)!)
  await buttons[0]!.trigger('click');await flushPromises()
  get.mockClear()
  await buttons[0]!.trigger('click');await flushPromises()
@@ -600,15 +603,15 @@ it('avoids re-querying the selected receipt month and lets a newer month superse
  w.unmount()
 })
 
-it.each(['registrations','department_receipts','salesperson_receipts','order_volume','customer_orders'] as const)('initially queries this month and selects its shortcut for %s',async chartId=>{
+it.each(['department_receipts','salesperson_receipts','order_volume','customer_orders'] as const)('initially queries this month and selects its shortcut for %s',async chartId=>{
  vi.setSystemTime(new Date('2026-11-25T02:00:00Z'))
  const w=mount(LocalDashboardAnalytics,{props:{chartId,title:'分析'}});await flushPromises()
  expect(get.mock.calls[0]![0]).toMatchObject({from:'2026-11-01',to:'2026-11-25'})
- expect(w.get('.receipt-month-shortcuts button').attributes('aria-pressed')).toBe('true')
+ expect(w.findAll('.receipt-month-shortcuts button').find(b=>b.text()==='本月')!.attributes('aria-pressed')).toBe('true')
  w.unmount()
 })
 
-it.each(['registrations','department_receipts','salesperson_receipts','order_volume','customer_orders'] as const)('offers an immediate six-month query while keeping the month default for %s',async chartId=>{
+it.each(['department_receipts','salesperson_receipts','order_volume','customer_orders'] as const)('offers an immediate six-month query while keeping the month default for %s',async chartId=>{
  vi.setSystemTime(new Date('2026-11-25T02:00:00Z'))
  const w=mount(LocalDashboardAnalytics,{props:{chartId,title:'分析',workbench:true}});await flushPromises()
  expect(get.mock.calls[0]![0]).toMatchObject({from:'2026-11-01',to:'2026-11-25'})
@@ -640,7 +643,7 @@ it.each([
  const w=mount(LocalDashboardAnalytics,{props:{chartId:'registrations',title:'注册',availableWindow}});await flushPromises()
  const recent=w.findAll('.receipt-month-shortcuts button').find(b=>b.text()==='近半年')
  expect(recent).toBeDefined()
- expect(w.findAll('.receipt-month-shortcuts [aria-pressed="true"]').map(b=>b.text())).toEqual(now.startsWith('2026-12-31')||availableWindow?['上月']:['本月'])
+ expect(w.findAll('.receipt-month-shortcuts [aria-pressed="true"]').map(b=>b.text())).toEqual(['近半年'])
  await recent!.trigger('click');await flushPromises()
  expect(get.mock.lastCall?.[0]).toMatchObject({from:start,to:end})
  expect(w.findAll('.receipt-month-shortcuts [aria-pressed="true"]').map(b=>b.text())).toEqual(['近半年'])
@@ -701,7 +704,7 @@ it('order volume adds customer after person and ranks 20 customers with archive 
 })
 
 
-it.each(['registrations','department_receipts','salesperson_receipts','order_volume','customer_orders'] as const)('defaults %s to last month through the first full week, then this month',async chartId=>{
+it.each(['department_receipts','salesperson_receipts','order_volume','customer_orders'] as const)('defaults %s to last month through the first full week, then this month',async chartId=>{
  for(const [now,from,to,label] of [
   ['2026-11-30T16:00:00Z','2026-11-01','2026-11-30','上月'],
   ['2026-12-13T15:59:59Z','2026-11-01','2026-11-30','上月'],
@@ -726,11 +729,35 @@ it('keeps a manual month through a week boundary, filter and revision refresh',a
  expect(get.mock.lastCall?.[0]).toMatchObject({from:'2026-12-01',to:'2026-12-13',warehouseCode:'HangZhou'})
  w.unmount()
 })
-it('loads December as last month on January 1 with December coverage and disables uncaptured current month',async()=>{
+it('defaults registrations to six months clipped to available coverage and disables uncaptured current month',async()=>{
  vi.setSystemTime(new Date('2027-01-01T02:00:00Z'))
  const w=mount(LocalDashboardAnalytics,{props:{chartId:'registrations',title:'注册',availableWindow:{from:'2026-01-01',to:'2026-12-31',asOf:'2027-01-01T00:00:00Z'}}});await flushPromises()
- expect(get.mock.calls[0]![0]).toMatchObject({from:'2026-12-01',to:'2026-12-31'})
- expect(w.findAll('.receipt-month-shortcuts [aria-pressed="true"]').map(b=>b.text())).toEqual(['上月'])
+ expect(get.mock.calls[0]![0]).toMatchObject({from:'2026-08-01',to:'2026-12-31'})
+ expect(w.findAll('.receipt-month-shortcuts [aria-pressed="true"]').map(b=>b.text())).toEqual(['近半年'])
  expect(w.findAll('.receipt-month-shortcuts button').find(b=>b.text()==='本月')!.attributes('disabled')).toBeDefined()
+ w.unmount()
+})
+
+it.each(['registrations','department_receipts','salesperson_receipts','customer_orders','order_volume'] as const)('%s defaults monthly trends to six months with a single cached query',async chartId=>{
+ const w=mount(LocalDashboardAnalytics,{props:{chartId,title:'统计'}});await flushPromises()
+ await w.findAll('.receipt-month-shortcuts button').find(b=>b.text()==='本月')!.trigger('click');await flushPromises()
+ get.mockClear()
+ await w.get('.analysis-controls select').setValue('month');await flushPromises();await vi.advanceTimersByTimeAsync(400)
+ expect(get).toHaveBeenCalledTimes(1)
+ expect(get.mock.calls[0]![0]).toMatchObject({from:'2026-06-01',to:'2026-11-25'})
+ expect(get.mock.calls[0]![1]).toEqual({force:false})
+ expect(w.findAll('.receipt-month-shortcuts button').find(b=>b.text()==='近半年')!.attributes('aria-pressed')).toBe('true')
+ w.unmount()
+})
+it('preserves longer custom dates on monthly selection and subsequent manual edits',async()=>{
+ const w=mount(LocalDashboardAnalytics,{props:{chartId:'order_volume',title:'统计'}});await flushPromises()
+ const dates=w.findAll('input[type="date"]')
+ await dates[0]!.setValue('2026-01-01');await dates[1]!.setValue('2026-10-31');await vi.advanceTimersByTimeAsync(400);await flushPromises()
+ get.mockClear();await w.get('.analysis-controls select').setValue('month');await flushPromises()
+ expect((dates[0]!.element as HTMLInputElement).value).toBe('2026-01-01')
+ expect((dates[1]!.element as HTMLInputElement).value).toBe('2026-10-31')
+ expect(get).not.toHaveBeenCalled()
+ await dates[1]!.setValue('2026-11-25');await vi.advanceTimersByTimeAsync(400);await flushPromises()
+ expect(get.mock.calls.at(-1)![0]).toMatchObject({from:'2026-01-01',to:'2026-11-25'})
  w.unmount()
 })

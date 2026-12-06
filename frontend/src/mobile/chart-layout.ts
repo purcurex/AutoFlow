@@ -5,7 +5,7 @@ export function mobileChartPage(option:EChartsCoreOption, page:number) {
  const axis=Array.isArray(option.xAxis)?option.xAxis[0]:option.xAxis
  const count=axis?.type==='category'&&Array.isArray(axis.data)?axis.data.length:0
  const series=Array.isArray(option.series)?option.series:option.series?[option.series]:[]
- const bars=series.filter((item:any)=>item.type==='bar').length
+ const bars=series.filter((item:any)=>item.type==='bar'||item.type==='custom'&&item.coordinateSystem==='cartesian2d').length
  const size=bars>3?3:bars?5:7
  const pages=Math.max(1,Math.ceil(count/size))
  const current=Math.max(0,Math.min(page,pages-1)), start=current*size, end=Math.min(count-1,start+size-1)

@@ -6,10 +6,11 @@ export async function seedRelationCompensation(db,batchId){
  UNION ALL SELECT batch_id,'stock',source_id,display->>'stockNumber',0,-1 FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type='stock_orders' AND coalesce(display->>'stockNumber','')<>''
  ON CONFLICT DO NOTHING`,[batchId])
 }
-export async function refreshRelations({db,batchId,query,normalize,limit=500,enabled=()=>true,number=null}){
+export async function refreshRelations({db,batchId,query,normalize,limit=500,enabled=()=>true,number=null,numbers=null}){
  const tasks=await db.query(`SELECT * FROM hz_fop_relation_refresh WHERE batch_id=$1 AND next_attempt_at<=now() AND ($3::text IS NULL OR root_number=$3)
+ AND ($4::text[] IS NULL OR root_number=ANY($4::text[]))
  AND (requested_version<>published_version OR checked_at IS NULL OR checked_at<now()-interval '24 hours')
- ORDER BY (requested_version>0 AND requested_version<>published_version) DESC,checked_at ASC NULLS FIRST,updated_at,root_id LIMIT $2`,[batchId,limit,number])
+ ORDER BY (requested_version>0 AND requested_version<>published_version) DESC,checked_at ASC NULLS FIRST,updated_at,root_id LIMIT $2`,[batchId,limit,number,numbers])
  const report={requested:0,published:0,incomplete:0,failed:0,superseded:0}
  for(const task of tasks){if(!enabled())break;report.requested++
  try{

@@ -1,6 +1,6 @@
 import { ForbiddenException } from '@nestjs/common'
 import { localEmployeeFilter } from '../fop-data/local-workbench-scope'
-import { resolveChartSummaryPolicy, validateChartPermissions, ChartId } from '../users/chart-permissions'
+import { resolveChartAccess, resolveChartSummaryPolicy, validateChartPermissions, ChartId } from '../users/chart-permissions'
 import type { LocalWorkbenchOrganization } from '../users/local-workbench-organization'
 import type { User } from '../users/user.entity'
 
@@ -11,8 +11,8 @@ export function collectedAnalyticsScope(user: User, org: LocalWorkbenchOrganizat
   // Department controls are chart capabilities, not a route to other departments' empty or summary results.
   if (user.role !== 'admin' && ['salesperson', 'department_manager'].includes(user.businessRole)
     && query.departmentId && query.departmentId !== (org.departmentId ?? user.businessDepartmentId)) denied()
-  if (chartId === 'freight' && user.role !== 'admin') denied()
   if (user.role !== 'admin' && !validateChartPermissions(user.chartPermissions ?? [])) denied()
+  if(chartId === 'freight' && !resolveChartAccess(user).find(p=>p.chartId==='freight')?.visible) denied()
   const policy = user.role === 'admin' ? undefined : user.chartPermissions?.find(p => p.chartId === chartId)
   if (policy?.visibility === 'deny') denied()
   const summaryOnly = policy?.dataScope === 'none'
@@ -28,11 +28,11 @@ export function collectedAnalyticsScope(user: User, org: LocalWorkbenchOrganizat
     const permittedDepartments = org.departments.filter(d => roots.some(root => d.pathIds.includes(root.id)))
     if (query.departmentId && !permittedDepartments.some(d => d.id === query.departmentId)) denied()
     employeeIds = org.members.filter(m => permittedDepartments.some(d => d.id === m.departmentId) && (employeeIds === null || employeeIds.includes(m.employeeId))).map(m => m.employeeId)
-  } else if (policy?.dataScope === 'department') {
+  } else if (policy?.dataScope === 'department' && chartId !== 'freight') {
     if (!user.businessDepartmentId) denied()
     const narrowed = localEmployeeFilter(org, { departmentId: user.businessDepartmentId! })
     employeeIds = (narrowed.employeeIds ?? []).filter(id => employeeIds === null || employeeIds.includes(id))
-  } else if (policy?.dataScope === 'self') {
+  } else if (policy?.dataScope === 'self' || chartId === 'freight' && user.role !== 'admin') {
     const id = org.employeeId ?? user.fopBindingDetails?.employeeMasterId
     const member = org.members.find(m => m.employeeId === id && (org.employeeId === id || m.localEmployeeId === user.fopBindingDetails?.localEmployeeId))
     if (!member || employeeIds !== null && !employeeIds.includes(member.employeeId)) denied()

@@ -10,6 +10,7 @@ import { marketingDepartments } from '../users/marketing-departments'
 /** Business-directory verification is independent of FOP authentication-proxy verification. */
 export function buildReplicaOrganization(user: User, workspaceOwner: string, nodes: LocalRow[], employees: LocalRow[], company: { tenant_id: string; source_company_id: string }, options: { managerAnalytics?: boolean } = {}): LocalWorkbenchOrganization {
   const deny=(message: string): never=>{throw new ForbiddenException({code:'local_organization_scope_required',message})}
+  const analyticsDirectory=options.managerAnalytics&&['department_manager','salesperson'].includes(businessScope(user).role)
   const managerAnalytics=options.managerAnalytics&&businessScope(user).role==='department_manager'
   const scope=managerAnalytics?businessScope(user):effectiveBusinessScope(user)
   if(user.accountDisabled || scope.role==='none') deny('Local business access is disabled')
@@ -72,9 +73,9 @@ export function buildReplicaOrganization(user: User, workspaceOwner: string, nod
     if(!member)deny('Verified local employee directory mapping is required')
     departmentId=member!.departmentId;employeeId=member!.employeeId;visible=[member!];departments=departments.filter(node=>node.id===departmentId)
   }
-  const version=createHash('sha256').update(JSON.stringify([workspaceOwner,user.id,company.tenant_id,company.source_company_id,user.role,user.businessRole,user.businessDepartmentId,user.dataDisplayScope,scope.role,!!managerAnalytics,nodes,members,own.map(e=>[e.id,e.department_id])])).digest('hex')
+  const version=createHash('sha256').update(JSON.stringify([workspaceOwner,user.id,company.tenant_id,company.source_company_id,user.role,user.businessRole,user.businessDepartmentId,user.dataDisplayScope,scope.role,!!managerAnalytics,!!analyticsDirectory,nodes,members,own.map(e=>[e.id,e.department_id])])).digest('hex')
   const marketingScope=marketingDepartments(nodes.filter(node=>node.kind==='department').map(node=>({id:node.id,name:node.name,parentId:node.parent_id})))
-  const analyticsPeers=managerAnalytics&&departmentId&&marketingScope.departmentIds.includes(departmentId)?{
+  const analyticsPeers=analyticsDirectory&&departmentId&&marketingScope.departmentIds.includes(departmentId)?{
     departments:nodes.filter(node=>node.id===marketingScope.rootId||marketingScope.departmentIds.includes(node.id)).map(node=>({id:node.id,name:node.name,parentId:node.parent_id,pathIds:paths.get(node.id)!})),
     members:members.filter(member=>marketingScope.departmentIds.includes(member.departmentId)),
   }:undefined

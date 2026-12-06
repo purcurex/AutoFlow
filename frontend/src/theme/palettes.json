@@ -74,6 +74,34 @@
         "outbound_exception": "#EDAE7D",
         "delivery_exception": "#8ACED0"
       }
+    },
+    "countrySeries": {
+      "light": {
+        "navy": "#3C4F87",
+        "royalBlue": "#2856A3",
+        "blue": "#2479B8",
+        "sky": "#378FA9",
+        "red": "#D52B32",
+        "scarlet": "#B91C36",
+        "maroon": "#8C2742",
+        "gold": "#AA7B09",
+        "green": "#19814A",
+        "orange": "#BA6714",
+        "neutral": "#65798E"
+      },
+      "dark": {
+        "navy": "#8C9ED6",
+        "royalBlue": "#7EA5EE",
+        "blue": "#67B7EC",
+        "sky": "#7EC8DE",
+        "red": "#F37177",
+        "scarlet": "#EC667F",
+        "maroon": "#D891AB",
+        "gold": "#E7BD52",
+        "green": "#63C38B",
+        "orange": "#EEA25E",
+        "neutral": "#A9B9CF"
+      }
     }
   },
   "green": {
@@ -150,6 +178,34 @@
         "procurement_exception": "#C6ADE8",
         "outbound_exception": "#EDAE7D",
         "delivery_exception": "#8ACED0"
+      }
+    },
+    "countrySeries": {
+      "light": {
+        "navy": "#3C4F87",
+        "royalBlue": "#2856A3",
+        "blue": "#2479B8",
+        "sky": "#378FA9",
+        "red": "#D52B32",
+        "scarlet": "#B91C36",
+        "maroon": "#8C2742",
+        "gold": "#AA7B09",
+        "green": "#19814A",
+        "orange": "#BA6714",
+        "neutral": "#65798E"
+      },
+      "dark": {
+        "navy": "#8C9ED6",
+        "royalBlue": "#7EA5EE",
+        "blue": "#67B7EC",
+        "sky": "#7EC8DE",
+        "red": "#F37177",
+        "scarlet": "#EC667F",
+        "maroon": "#D891AB",
+        "gold": "#E7BD52",
+        "green": "#63C38B",
+        "orange": "#EEA25E",
+        "neutral": "#A9B9CF"
       }
     }
   },
@@ -228,6 +284,34 @@
         "outbound_exception": "#EDAE7D",
         "delivery_exception": "#8ACED0"
       }
+    },
+    "countrySeries": {
+      "light": {
+        "navy": "#3C4F87",
+        "royalBlue": "#2856A3",
+        "blue": "#2479B8",
+        "sky": "#378FA9",
+        "red": "#D52B32",
+        "scarlet": "#B91C36",
+        "maroon": "#8C2742",
+        "gold": "#AA7B09",
+        "green": "#19814A",
+        "orange": "#BA6714",
+        "neutral": "#65798E"
+      },
+      "dark": {
+        "navy": "#8C9ED6",
+        "royalBlue": "#7EA5EE",
+        "blue": "#67B7EC",
+        "sky": "#7EC8DE",
+        "red": "#F37177",
+        "scarlet": "#EC667F",
+        "maroon": "#D891AB",
+        "gold": "#E7BD52",
+        "green": "#63C38B",
+        "orange": "#EEA25E",
+        "neutral": "#A9B9CF"
+      }
     }
   },
   "orange": {
@@ -304,6 +388,34 @@
         "procurement_exception": "#C6ADE8",
         "outbound_exception": "#EDAE7D",
         "delivery_exception": "#8ACED0"
+      }
+    },
+    "countrySeries": {
+      "light": {
+        "navy": "#3C4F87",
+        "royalBlue": "#2856A3",
+        "blue": "#2479B8",
+        "sky": "#378FA9",
+        "red": "#D52B32",
+        "scarlet": "#B91C36",
+        "maroon": "#8C2742",
+        "gold": "#AA7B09",
+        "green": "#19814A",
+        "orange": "#BA6714",
+        "neutral": "#65798E"
+      },
+      "dark": {
+        "navy": "#8C9ED6",
+        "royalBlue": "#7EA5EE",
+        "blue": "#67B7EC",
+        "sky": "#7EC8DE",
+        "red": "#F37177",
+        "scarlet": "#EC667F",
+        "maroon": "#D891AB",
+        "gold": "#E7BD52",
+        "green": "#63C38B",
+        "orange": "#EEA25E",
+        "neutral": "#A9B9CF"
       }
     }
   }

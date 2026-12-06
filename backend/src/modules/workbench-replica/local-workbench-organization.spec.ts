@@ -57,7 +57,10 @@ it('exposes a separate verified marketing directory only for manager analytics, 
  expect(chart.employeeIds).toEqual(['123','124'])
  expect(chart.analyticsPeers?.members.map(m=>m.employeeId)).toEqual(['123','124','125'])
  expect(chart.analyticsPeers?.departments.map(d=>d.id)).toEqual(['marketing','dept','peer'])
- expect(buildReplicaOrganization(user,'workspace',marketing,employees,company,{managerAnalytics:true})).not.toHaveProperty('analyticsPeers')
+ const salesperson=buildReplicaOrganization(user,'workspace',marketing,employees,company,{managerAnalytics:true})
+ expect(salesperson.analyticsPeers?.members.map(m=>m.employeeId)).toEqual(['123','124','125'])
+ expect(salesperson.employeeIds).toEqual(['123'])
+ expect(salesperson.members.map(m=>m.employeeId)).toEqual(['123'])
 })
 it('目录撤销经理本人后不能继续查看同部门同事数据',()=>{
  const manager={...user,businessRole:'department_manager',dataDisplayScope:'department'} as User

@@ -334,7 +334,7 @@ export class CollectedWorkbenchService {
 
   const c=await this.context(userId)
   const authorizationVersion=createHash('sha256').update(JSON.stringify([c.user.id,c.user.sessionVersion,c.user.role,c.user.dataDisplayScope,effectiveWorkbenchRoles(c.user),businessScope(c.user),c.org.version,c.org.employeeIds,c.user.chartPermissions,c.batch.id,c.batch.tenant_id,c.batch.company_id,c.batch.workspace_owner_id])).digest('hex')
-  const version=createHash('sha256').update(JSON.stringify(['chart-grants-v12-published-local-read','paid-zero-date-warning-v1',authorizationVersion,localReadVersion(c.batch)])).digest('hex')
+  const version=createHash('sha256').update(JSON.stringify(['chart-grants-v13-sales-summary-self-freight','paid-zero-date-warning-v1','stock-volume-refund-exclusion-v1','stock-revenue-empty-refund-v1',authorizationVersion,localReadVersion(c.batch)])).digest('hex')
   return {cacheable:true,version,authorizationVersion}
  }
  async freightAnalytics(userId:string,query:LocalFreightQueryDto):Promise<Row>{
@@ -363,8 +363,8 @@ export class CollectedWorkbenchService {
   const current=aggregates?.[query.dimension??'carrier']??aggregate(query.dimension??'carrier')
   return {...current,...(aggregates?{dimensionSeries:Object.fromEntries(Object.entries(aggregates).map(([d,a])=>[d,{series:a.series,departmentSeries:a.departmentSeries,axisReference:a.axisReference}]))}:{}),asOf:capture.capturedAt,
    quality:{missingCurrencyCount:result.missing_currency,missingDateCount:result.missing_date},
-   currencies:result.currencies,warehouses:result.warehouses,warehouseOptions:result.warehouse_options,chartAccess:{...access,canViewDetails:(query.currency??'CNY')==='CNY',canExport:(query.currency??'CNY')==='CNY'},
-   canViewDetails:(query.currency??'CNY')==='CNY',canExport:(query.currency??'CNY')==='CNY'}
+   currencies:result.currencies,warehouses:result.warehouses,warehouseOptions:result.warehouse_options,chartAccess:{...access,canViewDetails:access.canViewDetails&&(query.currency??'CNY')==='CNY',canExport:access.canExport&&(query.currency??'CNY')==='CNY'},
+   canViewDetails:access.canViewDetails&&(query.currency??'CNY')==='CNY',canExport:access.canExport&&(query.currency??'CNY')==='CNY'}
  }
  async freightDetails(userId:string,query:LocalFreightDetailsDto,exportAll=false):Promise<Row>{
   if(this.needsSnapshot)return this.snapshotRead(userId,undefined,query,false,()=>this.freightDetails(userId,query,exportAll))
@@ -518,7 +518,11 @@ export class CollectedWorkbenchService {
   const previous=mixed&&result.previous?withDepartmentSummary(result.previous,result.previousDepartmentSummary,query.chartId==='customer_orders'):result.previous
   const contributionMembers=query.chartId==='customer_orders'&&access.canViewDetails&&!scope.summaryOnly?members.filter(m=>scope.employeeIds===null||scope.employeeIds.includes(m.employeeId)):[]
   const customerContributionTargets=[...new Set(contributionMembers.map(m=>m.departmentId))].map(id=>({dimension:'department',id})).concat(contributionMembers.map(m=>({dimension:'person',id:m.employeeId})))
-  return {...current,...(query.chartId==='customer_orders'?{customerContributionTargets}:{}),...(periods?{comparison:{...periods,available:previousCovered&&!!previous,previousData:previous??null,
+  const chartLayout=['department_receipts','salesperson_receipts','order_volume'].includes(query.chartId)?{
+   departments:departments.filter(d=>d.name!=='营销中心'),
+   people:c.org.members.filter(m=>optionScope.employeeIds===null||optionScope.employeeIds.includes(m.employeeId)).map(m=>({id:m.employeeId,name:m.name,englishName:m.englishName,departmentId:m.departmentId})),
+  }:undefined
+  return {...current,...chartLayout?{chartLayout}:{},...(query.chartId==='customer_orders'?{customerContributionTargets}:{}),...(periods?{comparison:{...periods,available:previousCovered&&!!previous,previousData:previous??null,
    metrics:previousCovered&&previous?comparisonMetrics(current,previous,query.chartId):[],
    ...mixed&&result.previousDepartmentSummary?{departmentMetrics:comparisonMetrics(result.departmentSummary,result.previousDepartmentSummary,query.chartId)}:{}}}:{}),
    departments,defaultDepartmentId,selectedDepartmentId,...manager?{personalDepartmentId:manager.personalDepartmentId}:{},window,chartId:query.chartId,summaryOnly:scope.summaryOnly||!!trend&&trend.dimension==='department'&&!!manager&&trend.id!==manager.personalDepartmentId,source:'local',asOf:analyticsAsOf,

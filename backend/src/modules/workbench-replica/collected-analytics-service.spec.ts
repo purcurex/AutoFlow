@@ -488,3 +488,16 @@ it.each([true,undefined])('does not advance analytics from uncommitted or unknow
  await expect(service.dashboardAnalytics('u',{chartId:'salesperson_receipts',from:'2026-12-01',to:'2026-12-05',currency:'USD',comparison:'month'})).rejects.toMatchObject({response:{code:'comparison_window_not_captured'}})
  expect(db.query).not.toHaveBeenCalled()
 })
+
+it.each(['department_receipts','salesperson_receipts','order_volume'] as const)('salesperson %s uses separate department aggregates and never returns peer employee slots',async chartId=>{
+ const {service,db,context}=setup()
+ context.user={role:'user',businessRole:'salesperson',businessEmployeeId:'70',businessDepartmentId:'d1',workbenchRoles:['sales'],chartPermissions:[]}
+ context.org={...context.org,marketingScope:{rootId:'marketing',departmentIds:['d1','d2']},departmentId:'d1',employeeId:'70',employeeIds:['70'],analyticsPeers:{departments:context.org.departments,members:context.org.members},members:[context.org.members[0]],departments:context.org.departments.filter((d:any)=>d.id==='d1')}
+ db.query.mockResolvedValue([{analytics:{rows:chartId==='department_receipts'?[{dimension:'department',id:'d1'},{dimension:'department',id:'d2'}]:[{dimension:'person',id:'70'}]},departmentSummary:{rows:[{dimension:'department',id:'d1'},{dimension:'department',id:'d2'}]}}])
+ const result=await service.dashboardAnalytics('u',{...query,chartId})
+ expect(result.departments.map((d:any)=>d.id)).toEqual(['marketing','d1','d2'])
+ expect(result.chartLayout.people.map((p:any)=>p.id)).toEqual(chartId==='department_receipts'?[]:['70'])
+ expect(result.rows.filter((r:any)=>r.dimension==='person').map((r:any)=>r.id)).toEqual(chartId==='department_receipts'?[]:['70'])
+ expect(db.query.mock.calls[0][1].filter(Array.isArray)).toContainEqual(['70','71'])
+ await expect(service.dashboardTrend('u',{...query,chartId,dimension:'person',id:'71',grain:'month'})).rejects.toThrow()
+})

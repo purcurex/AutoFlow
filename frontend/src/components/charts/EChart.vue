@@ -7,12 +7,12 @@ import { useChartCapabilities } from '@/composables/useChartAccess'
 import { useTheme } from '@/composables/useTheme'
 import { applyChartTheme } from '@/utils/chartTheme'
 import { init, use, type EChartsCoreOption, type EChartsType } from 'echarts/core'
-import { BarChart, LineChart } from 'echarts/charts'
+import { BarChart, LineChart, CustomChart } from 'echarts/charts'
 import { AriaComponent, DataZoomComponent, GridComponent, LegendComponent, MarkLineComponent, TooltipComponent, ToolboxComponent } from 'echarts/components'
 import { SVGRenderer } from 'echarts/renderers'
 
-use([BarChart, LineChart, AriaComponent, DataZoomComponent, GridComponent, LegendComponent, MarkLineComponent, TooltipComponent, ToolboxComponent, SVGRenderer])
-const props = withDefaults(defineProps<{ option: EChartsCoreOption; label: string; canExport?: boolean; logisticsColors?: boolean }>(), { canExport: undefined })
+use([BarChart, LineChart, CustomChart, AriaComponent, DataZoomComponent, GridComponent, LegendComponent, MarkLineComponent, TooltipComponent, ToolboxComponent, SVGRenderer])
+const props = withDefaults(defineProps<{ option: EChartsCoreOption; label: string; canExport?: boolean; logisticsColors?: boolean; countryColors?: boolean }>(), { canExport: undefined })
 const { canExport: inheritedExport } = useChartCapabilities()
 const { isDark, palette } = useTheme()
 const allowExport = computed(() => !isMobileQueryMode() && (props.canExport ?? inheritedExport.value))
@@ -56,7 +56,7 @@ function renderOption(preserveRange = false, styleOnly = false) {
     return { ...item, feature }
   }
   const toolbox = source.toolbox
-  const themed = applyChartTheme({ ...source, ...(toolbox ? { toolbox: Array.isArray(toolbox) ? toolbox.map(filterToolbox) : filterToolbox(toolbox) } : {}), dataZoom: sliders }, isDark.value, palette.value, props.logisticsColors)
+  const themed = applyChartTheme({ ...source, ...(toolbox ? { toolbox: Array.isArray(toolbox) ? toolbox.map(filterToolbox) : filterToolbox(toolbox) } : {}), dataZoom: sliders }, isDark.value, palette.value, props.logisticsColors, props.countryColors, element.value?.clientWidth || undefined)
   if (styleOnly) {
     // Recolor the existing scene; preserve legend selection and avoid entry animations.
     const current = chart.getOption()
@@ -66,7 +66,7 @@ function renderOption(preserveRange = false, styleOnly = false) {
       themed.legend = legends.map((legend, index) => ({ ...legend, selected: previous[index]?.selected }))
     }
     chart.setOption({ ...themed, animation: false }, { notMerge: false })
-  } else chart.setOption(themed, { notMerge: true })
+  } else chart.setOption({...themed,animation:false,animationDurationUpdate:0}, { notMerge: true })
   dragged = false
   rememberRange()
 }
@@ -100,12 +100,15 @@ onMounted(() => {
   window.addEventListener('pointercancel', endDrag, true)
   observer = new ResizeObserver(() => {
     if (frame !== undefined) cancelAnimationFrame(frame)
-    frame = requestAnimationFrame(() => chart?.resize())
+    frame = requestAnimationFrame(() => {
+      chart?.resize()
+      if (props.countryColors) renderOption(true, true)
+    })
   })
   observer.observe(element.value)
 })
-watch([() => props.option, allowExport, isDark, palette, () => props.logisticsColors], ([option, access, dark, color, logistics], [previousOption, previousAccess, previousDark, previousColor, previousLogistics]) => {
-  const styleOnly = option === previousOption && access === previousAccess && (dark !== previousDark || color !== previousColor || logistics !== previousLogistics)
+watch([() => props.option, allowExport, isDark, palette, () => props.logisticsColors, () => props.countryColors], ([option, access, dark, color, logistics, countries], [previousOption, previousAccess, previousDark, previousColor, previousLogistics, previousCountries]) => {
+  const styleOnly = option === previousOption && access === previousAccess && (dark !== previousDark || color !== previousColor || logistics !== previousLogistics || countries !== previousCountries)
   if(option!==previousOption)mobilePage.value=0
   renderOption(styleOnly, styleOnly)
 })

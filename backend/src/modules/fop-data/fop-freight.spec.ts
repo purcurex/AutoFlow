@@ -100,12 +100,14 @@ describe('independent freight resource authorization', () => {
     expect((await empty.service.getFreight('u', query)).billCount).toBe(0)
     expect(empty.provider.listFreight).not.toHaveBeenCalled()
   })
-  it.each(['salesperson','department_manager','admin'])('denies a nonadministrator %s before fetching freight even with an explicit chart grant', businessRole => {
-    const {service,provider}=setup(undefined,{}, {role:'user',businessRole,businessEmployeeId:'e1',businessDepartmentId:'d1',chartPermissions:[{chartId:'freight',visibility:'allow',dataScope:'inherit',summaryMode:'inherit',summaryDepartments:[],details:'allow',export:'allow'}]})
-    return Promise.all([
-      expect(service.getFreight('u',query)).rejects.toMatchObject({status:403}),
-      expect(service.getFreightDetails('u',{...query,workbenchRole:'dispatch',page:1,pageSize:20})).rejects.toMatchObject({status:403}),
-    ]).then(()=>{expect(provider.listFreight).not.toHaveBeenCalled()})
+  it.each(['salesperson','department_manager','admin'])('limits a nonadministrator %s with an explicit freight grant to own records', async businessRole => {
+    const records=[row('own'),row('colleague',{owner:{id:'e2',name:'Colleague'}}),row('peer',{owner:{id:'e3',name:'Peer'},department:{id:'d2',name:'业务二部'}})]
+    const {service,provider}=setup(records,{}, {role:'user',businessRole,businessEmployeeId:'e1',businessDepartmentId:'d1',chartPermissions:[{chartId:'freight',visibility:'allow',dataScope:'inherit',summaryMode:'inherit',summaryDepartments:[],details:'allow',export:'allow'}]})
+    expect(await service.getFreight('u',query)).toMatchObject({billCount:1,totals:{amount:100},chartAccess:{dataScope:'self'}})
+    const details=await service.getFreightDetails('u',{...query,workbenchRole:'dispatch',page:1,pageSize:20})
+    expect(details.items.map(item=>item.id)).toEqual(['own'])
+    expect(details.totals).toMatchObject({billCount:1,amount:100})
+    expect(provider.listOrders).not.toHaveBeenCalled()
   })
   it('gives system administrators company scope while retaining independent freight grants', async () => {
     const records = [row('own'), row('other', { owner: { id: 'e2', name: 'Other' } }), row('not-granted'), row('foreign', { tenantId: 'another' })]

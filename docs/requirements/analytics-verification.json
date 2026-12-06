@@ -3352,5 +3352,585 @@
       "已应用本地数据库与服务，未部署远程Web服务"
     ],
     "evidenceDirectory": ".runtime/published-reads-20261205"
+  },
+  "customerOwnershipRepair20261205": {
+    "checkedAt": "2026-12-06T01:57:26.108Z",
+    "window": {
+      "from": "2026-11-01",
+      "to": "2026-11-30",
+      "timeBasis": "receipt_date",
+      "timezone": "Asia/Shanghai"
+    },
+    "source": "FOP customer archive hzkj_biz_user_id",
+    "repair": {
+      "completedAt": "2026-12-06T01:56:53.364Z",
+      "batchId": "ce79b730-2b01-4f12-8cce-8696c538285b",
+      "requested": 22,
+      "imported": 22,
+      "remaining": 0,
+      "requests": 1,
+      "publication": {
+        "revision": 7,
+        "changed": 23
+      },
+      "replay": {
+        "requested": 0,
+        "imported": 0,
+        "remaining": 0
+      }
+    },
+    "affectedOrders": 209,
+    "affectedCustomers": 12,
+    "reassignedAmount": "6342.01",
+    "unmatchedAfter": 0,
+    "totalOrderCount": 17382,
+    "totalAmount": "287477.16",
+    "sourceFallbackToOrderOwner": false,
+    "byOwner": [
+      {
+        "salesperson": "辛安冉（Stella）",
+        "department": "业务二部",
+        "orders": 13,
+        "amount": "222.89"
+      },
+      {
+        "salesperson": "袁倩倩（Wendy）",
+        "department": "业务三部",
+        "orders": 155,
+        "amount": "4959.56"
+      },
+      {
+        "salesperson": "刘梦（Dolly）",
+        "department": "业务二部",
+        "orders": 35,
+        "amount": "384.88"
+      },
+      {
+        "salesperson": "申璐娜（Luna）",
+        "department": "业务四部",
+        "orders": 2,
+        "amount": "61.25"
+      },
+      {
+        "salesperson": "叶力铭（Jennie）",
+        "department": "业务三部",
+        "orders": 3,
+        "amount": "150.21"
+      },
+      {
+        "salesperson": "刘朵朵（Iris）",
+        "department": "业务三部",
+        "orders": 1,
+        "amount": "563.22"
+      }
+    ],
+    "validation": {
+      "nodeTestsPassed": 64,
+      "nodeConditionalSkipped": 1,
+      "backendTestsPassed": 72,
+      "backendConditionalSkipped": 7,
+      "missingReferenceScanMs": 465,
+      "scopeAndIdempotency": true
+    }
+  },
+  "dispatchCompensation20261205": {
+    "status": "local_implemented_backfill_published_source_gaps_retained",
+    "scope": "2026-11 original receipt cohort; production FOP read APIs and local database only",
+    "sourceCapture": {
+      "dispatches": 7085,
+      "relationQueries": 199,
+      "relationFailures": 0,
+      "missingSourceParentRepaired": "TO261118065455",
+      "exactBillnoFilterIgnoredBySource": true
+    },
+    "outcomes": {
+      "capturedAt": "2026-12-06T02:32:19.108Z",
+      "totalLocalDispatches": 34211,
+      "unsettled": {
+        "total": 3471,
+        "matched": 3471,
+        "missing": 0,
+        "customerConflict": 0,
+        "projected": 3471,
+        "positiveConfirmed": 23,
+        "stillUnsettled": 3448
+      },
+      "missing": {
+        "total": 3783,
+        "matched": 3584,
+        "missing": 199,
+        "customerConflict": 0,
+        "projected": 3584,
+        "positiveConfirmed": 3510,
+        "stillUnsettled": 74
+      }
+    },
+    "remainingRelations": {
+      "counts": {
+        "complete_without_dispatch": 199
+      },
+      "statuses": {
+        "2": 136,
+        "3": 10,
+        "4": 53
+      }
+    },
+    "sourceGap": {
+      "unsettledFreightOrders": 3448,
+      "fulfilledUnsettledFreightOrders": 3398,
+      "fulfilledOrdersWithoutApiDispatchRelation": 53,
+      "allWritePathTimestampVerification": "pending_fop",
+      "physicalDeleteContract": "pending_fop"
+    },
+    "runtime": {
+      "restartedAt": "2026-12-06T02:31:50.477Z",
+      "pid": 10493,
+      "health": {
+        "status": "ok",
+        "database": "up",
+        "workflowQueue": {
+          "stale": 0
+        },
+        "timestamp": "2026-12-06T02:31:50.471Z"
+      }
+    },
+    "databaseVerification": {
+      "at": "2026-12-06T02:32:46.019Z",
+      "publication": {
+        "revision": "9",
+        "published_at": "2026-12-06T02:31:26.214Z"
+      },
+      "watermarks": [
+        {
+          "entity_code": "hzkj_deliver_bill",
+          "watermark": "2026-12-06T01:58:16.000000000Z"
+        },
+        {
+          "entity_code": "hzkj_orders",
+          "watermark": "2026-12-06T01:58:16.000000000Z"
+        }
+      ],
+      "parent": [
+        {
+          "order_number": "TO261118065455",
+          "dispatches": 1
+        }
+      ],
+      "pendingTarget": [
+        {
+          "source_id": "2615482744465059840",
+          "state": "applied",
+          "reason": null
+        },
+        {
+          "source_id": "2615538193910526976",
+          "state": "applied",
+          "reason": null
+        }
+      ],
+      "compensation": {
+        "count": 8072,
+        "progress": 10,
+        "pendingProjection": [
+          "2513962767594081280"
+        ]
+      },
+      "public": {
+        "count": 7254,
+        "linked": 7055
+      },
+      "hz_workbench_read": {
+        "count": 7254,
+        "linked": 7055
+      }
+    },
+    "boundedCompensation": {
+      "operation": "dispatch-compensation",
+      "status": "succeeded",
+      "processed": 10,
+      "remaining": 8062,
+      "pendingProjection": 1
+    },
+    "protection": {
+      "companyLock": true,
+      "sharedRateLimiter": true,
+      "maxDispatchDetailsPerCycle": 500,
+      "maxIdsPerRequest": 100,
+      "maxParentLookupsPerCycle": 10,
+      "parentLookupFairness": "least_recently_checked",
+      "preserveWatermarks": true,
+      "olderSourceVersionDoesNotOverwriteNewer": true,
+      "missingDirectoryIdDoesNotMeanDeletion": true,
+      "unresolvedProjectionQuarantinedWithDurableRetry": true
+    },
+    "validation": {
+      "scriptTestsPassed": 103,
+      "backendTestsPassed": 53,
+      "parentResolverRealApiReplay": {
+        "validation": "captured_real_api_replay",
+        "resolved": [
+          {
+            "id": "2615482744465059840",
+            "number": "TO261118065455"
+          }
+        ],
+        "unresolved": []
+      },
+      "publicationRevision": 9,
+      "publishedAndWorkingCohortCountsEqual": true
+    },
+    "executionIssues": {
+      "repair8GiBHeapExhausted": true,
+      "recoveredWith12GiBHeap": true,
+      "initialEmptyWatermarkCommitFixed": true,
+      "automaticDispatchInitializationCompleted": true
+    },
+    "evidenceDirectory": ".runtime/nov-freight-repair/capture"
+  },
+  "stockVolumeRefundExclusion20261205": {
+    "date": "2026-12-05",
+    "implementation": "dashboardAnalyticsQuery source scope; refunded stock excluded for order_volume only",
+    "window": {
+      "from": "2026-11-01",
+      "to": "2026-11-30",
+      "timeBasis": "receipt_date",
+      "timezone": "Asia/Shanghai"
+    },
+    "beforeStockOrders": 119,
+    "excludedRefundedOrders": 13,
+    "excludedRefundedFullStock": 11,
+    "excludedRefundedDepositStock": 2,
+    "afterStockOrders": 106,
+    "revenueStockOrders": 105,
+    "revenueStockAmount": "32317.03",
+    "customerRevenueTotalOrders": 17383,
+    "customerRevenueAmount": "287486.93",
+    "fulfillmentOrderCount": 17278,
+    "blankRefundStatusOrder": {
+      "number": "IO20261018000003",
+      "amount": "47.71",
+      "refundStatus": "",
+      "includedInVolume": true,
+      "includedInRevenue": false
+    },
+    "publicationRevision": 11,
+    "upstreamCalls": 0,
+    "sourceFactsChanged": false,
+    "cacheRuleVersion": "stock-volume-refund-exclusion-v1",
+    "validation": {
+      "targetedTestsPassed": 81,
+      "postgresTempTableTestsPassed": 14,
+      "fullBackendTests": "passed",
+      "compiledRuntimeVerified": true,
+      "backendBuildPassed": true,
+      "localHealth": "ok",
+      "exactRemovedRowsVerified": true,
+      "fullBackendPassed": 2896,
+      "fullBackendConditionalSkipped": 264,
+      "fullBackendFailed": 0
+    }
+  },
+  "stockRevenueEmptyRefund20261205": {
+    "date": "2026-12-05",
+    "rule": "Paid full-payment stock defaults empty/whitespace/null/absent refund status to none for revenue; partial/refunded/nonempty unknown states remain excluded",
+    "window": {
+      "from": "2026-11-01",
+      "to": "2026-11-30",
+      "timezone": "Asia/Shanghai",
+      "timeBasis": "receipt_date"
+    },
+    "charts": {
+      "department_receipts": {
+        "before": {
+          "orders": 17383,
+          "fulfillment": 17278,
+          "stock": 105,
+          "stockAmount": "32317.03",
+          "amount": "287486.93"
+        },
+        "after": {
+          "orders": 17384,
+          "fulfillment": 17278,
+          "stock": 106,
+          "stockAmount": "32364.74",
+          "amount": "287534.64"
+        }
+      },
+      "salesperson_receipts": {
+        "before": {
+          "orders": 17383,
+          "fulfillment": 17278,
+          "stock": 105,
+          "stockAmount": "32317.03",
+          "amount": "287486.93"
+        },
+        "after": {
+          "orders": 17384,
+          "fulfillment": 17278,
+          "stock": 106,
+          "stockAmount": "32364.74",
+          "amount": "287534.64"
+        }
+      },
+      "customer_orders": {
+        "before": {
+          "orders": 17383,
+          "fulfillment": 17278,
+          "stock": 105,
+          "stockAmount": "32317.03",
+          "amount": "287486.93"
+        },
+        "after": {
+          "orders": 17384,
+          "fulfillment": 17278,
+          "stock": 106,
+          "stockAmount": "32364.74",
+          "amount": "287534.64"
+        }
+      }
+    },
+    "includedOrder": {
+      "number": "IO20261018000003",
+      "amount": "47.71",
+      "sourceRefundStatus": "",
+      "sourceOrderStatus": "2"
+    },
+    "stockVolume": 106,
+    "publicationRevision": 11,
+    "rawFactsPreserved": true,
+    "upstreamCalls": 0,
+    "cacheRuleVersion": "stock-revenue-empty-refund-v1",
+    "validation": {
+      "targetedTestsPassed": 84,
+      "postgresTempTableTestsPassed": 17,
+      "compiledRuntimeVerified": true,
+      "backendBuildPassed": true,
+      "fullBackendTests": "passed",
+      "fullBackendPassed": 2899,
+      "fullBackendConditionalSkipped": 264,
+      "fullBackendFailed": 0,
+      "localServiceUpdated": true,
+      "localHealth": "ok"
+    }
+  },
+  "freightDefaultsAndCountryColors20261205": {
+    "scope": "物流运费独立默认近半年，国家维度按国旗代表色稳定配色；其他图表默认规则不变",
+    "defaultRange": "last6months：本月前五个月月初至北京时间当天，受2026-06-01业务起点限制",
+    "themeModes": 8,
+    "minimumCountryColorContrast": 3.71,
+    "frontendTests": {
+      "passed": 172,
+      "skipped": 1,
+      "failed": 0
+    },
+    "frontendBuild": "passed",
+    "requirementsValidation": "passed",
+    "browserVerification": "当前浏览器未登录，未完成登录后页面截图复核",
+    "upstreamCalled": false,
+    "businessDataChanged": false
+  },
+  "freightCountryFlagRendering20261205": {
+    "scope": "物流运费国家图例完整国旗及柱形纵向国旗拼接",
+    "frontendTests": {
+      "passed": 178,
+      "skipped": 1,
+      "failed": 0
+    },
+    "frontendBuild": "passed",
+    "themeModes": 8,
+    "visualVerification": {
+      "environment": "独立图表验收页，演示数据，不读取业务接口",
+      "palette": "purple",
+      "viewports": [
+        "2560x1440",
+        "1280x800"
+      ],
+      "modes": [
+        "light",
+        "dark"
+      ],
+      "results": [
+        "完整国旗图例",
+        "等比纵向国旗拼接",
+        "图例点击隐藏国家",
+        "主题及尺寸变化保留筛选状态"
+      ]
+    },
+    "svgRendererVerified": true,
+    "negativeValuesPreserved": true,
+    "defaultRange": "last6months，其他图表默认范围不变",
+    "upstreamCalled": false,
+    "businessDataChanged": false
+  },
+  "freightCountryTopEleven20261205": {
+    "scope": "物流运费国家前11名＋其他，其他维度不变",
+    "from": "2026-07-01",
+    "to": "2026-12-06",
+    "addedCountry": {
+      "id": "BE",
+      "label": "BE",
+      "amount": "25440.87",
+      "billCount": 356,
+      "rank": 11
+    },
+    "shareOfPreviousOthersPercent": "11.87",
+    "previousOthersAmount": "214304.14",
+    "verification": {
+      "newCountry": "BE",
+      "newCountryDetail": 356,
+      "remainingOther": "188863.27",
+      "otherDetail": 2874,
+      "totalPreserved": true,
+      "otherDetailExcludesNewCountry": true
+    },
+    "totalAmount": "1369143.4",
+    "currency": "CNY",
+    "backendTests": {
+      "passed": 36,
+      "failed": 0
+    },
+    "frontendTests": {
+      "passed": 31,
+      "failed": 0
+    },
+    "localPublishedSnapshot": [
+      {
+        "revision": "12",
+        "published_at": "2026-12-06T03:41:47.119Z"
+      }
+    ],
+    "upstreamCalled": false,
+    "businessDataChanged": false
+  },
+  "freightCountryTopTwelve20261205": {
+    "scope": "物流运费国家前12名＋其他，其他维度不变",
+    "from": "2026-07-01",
+    "to": "2026-12-06",
+    "addedCountry": {
+      "id": "NL",
+      "label": "NL",
+      "amount": "20625.20",
+      "billCount": 283,
+      "rank": 12
+    },
+    "shareOfPreviousOthersPercent": "10.92",
+    "previousOthersAmount": "188863.27",
+    "verification": {
+      "newCountry": "NL",
+      "newCountryDetail": 283,
+      "remainingOther": "168238.07",
+      "otherDetail": 2591,
+      "totalPreserved": true,
+      "otherDetailExcludesNewCountry": true
+    },
+    "totalAmount": "1369143.4",
+    "currency": "CNY",
+    "backendTests": {
+      "passed": 36,
+      "failed": 0
+    },
+    "frontendTests": {
+      "passed": 31,
+      "failed": 0
+    },
+    "localPublishedSnapshot": [
+      {
+        "revision": "12",
+        "published_at": "2026-12-06T03:41:47.119Z"
+      }
+    ],
+    "upstreamCalled": false,
+    "businessDataChanged": false
+  },
+  "salespersonSummaryAndFreight20261205": {
+    "verifiedAt": "2026-12-06T03:52:33.936Z",
+    "source": "current local published database",
+    "fopCalls": 0,
+    "peerTrendDenied": true,
+    "departmentSummaries": [
+      "department_receipts",
+      "salesperson_receipts",
+      "order_volume"
+    ],
+    "freightScope": "verified_employee_self",
+    "registrationDefault": "last6months",
+    "uiVerification": {
+      "viewport": "2560x1440",
+      "palette": "purple",
+      "mode": "light",
+      "accountRole": "salesperson",
+      "fourDepartmentTotalsAndSelfVisible": true,
+      "orderQuantitySwitchXAxisUnchanged": true,
+      "selfFreightVisible": true
+    },
+    "evidence": ".runtime/chart-grants-20261205/verification.json"
+  },
+  "freightCountryMonthlyRanking20261205": {
+    "scope": "物流运费国家维度各月独立排序",
+    "order": [
+      "当月实际运费降序",
+      "订单量降序",
+      "国家代码升序"
+    ],
+    "othersAlwaysLast": true,
+    "topCountrySelection": "查询范围内运费前12名，保持原口径",
+    "comparisonOrder": "仍按当月实际运费排序，柱高为环比差额",
+    "frontendTests": {
+      "files": 5,
+      "passed": 39,
+      "failed": 0
+    },
+    "verified": [
+      "实际SVG绘制逐月排序",
+      "图例筛选后重新排布",
+      "原国家与月份明细对应",
+      "悬浮提示顺序",
+      "环比负值与不可比数据",
+      "移动端分页保留月份索引"
+    ],
+    "frontendBuild": "passed",
+    "uiVerification": {
+      "source": "隔离组件合成数据，非登录业务页",
+      "lightViewport": "2560x1440",
+      "palette": "purple",
+      "modes": [
+        "light",
+        "dark"
+      ],
+      "monthlyDescending": true,
+      "othersLast": true,
+      "flagLegendAndTiles": true,
+      "clickTarget": "NL · 2026-07",
+      "legendSelectionPreservedOnThemeSwitch": true
+    },
+    "upstreamCalled": false,
+    "businessDataChanged": false
+  },
+  "mainPrePushValidation20261205": {
+    "frontend": {
+      "passed": 1559,
+      "failed": 0,
+      "skipped": 2
+    },
+    "backend": {
+      "passed": 2890,
+      "failed": 0,
+      "skipped": 281
+    },
+    "syncScripts": {
+      "passed": 204,
+      "failed": 0,
+      "skipped": 3
+    },
+    "build": "frontend/backend/package passed",
+    "regressionFix": "保持移动端仅本人范围；部门汇总授权仅适用PC；权限测试与已确认规则同步",
+    "lint": {
+      "passed": false,
+      "backendErrors": 5,
+      "backendWarnings": 21,
+      "frontendErrors": 5,
+      "scope": "错误所在文件与提交前基线相同，本次未修改"
+    },
+    "upstreamCalled": false
   }
 }

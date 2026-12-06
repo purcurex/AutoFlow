@@ -92,7 +92,8 @@ export function dashboardAnalyticsQuery(o:DashboardAnalyticsOptions){
  ${customerMetadata?`CROSS JOIN customer_lookup cl
  LEFT JOIN LATERAL jsonb_to_record(cl.owners->(f.facts->'customer'->>'id'))
  AS c(customer_owner_id text,customer_owner_name text,customer_owner_department_id text,customer_owner_department_name text,customer_owner_english_name text) ON true`:''}
- WHERE batch_id=$1 AND company_id=$2 AND ${money?"(entity_type='fulfillment' OR (entity_type='stock' AND f.raw->>'hzkj_stock_type'='1' AND f.raw->>'hzkj_refund_status'='none')) AND (CASE WHEN entity_type='stock' THEN f.raw->>'hzkj_orderstatus'='2' ELSE f.raw->>'hzkj_receipt_status'='1' END) AND $9::text IS NOT NULL":'entity_type=$9'}
+ WHERE batch_id=$1 AND company_id=$2 AND ${money?"(entity_type='fulfillment' OR (entity_type='stock' AND f.raw->>'hzkj_stock_type'='1' AND COALESCE(NULLIF(BTRIM(f.raw->>'hzkj_refund_status'),''),'none')='none')) AND (CASE WHEN entity_type='stock' THEN f.raw->>'hzkj_orderstatus'='2' ELSE f.raw->>'hzkj_receipt_status'='1' END) AND $9::text IS NOT NULL":'entity_type=$9'}
+ ${o.chartId==='order_volume'?"AND (f.entity_type <> 'stock' OR f.raw->>'hzkj_refund_status' IS DISTINCT FROM 'refunded')":''}
  AND ($3::text[] IS NULL OR ${o.customerOwnershipScope&&customerOwners?'c.customer_owner_id':'owner_employee_id'} = ANY($3::text[]))
  ${o.customerOwnershipScope&&customerOwners?'AND owner_employee_id = ANY($10::text[])':''}
  AND facts->'scope'->>'verified'='true' AND facts->'scope'->>'companyId'=$2

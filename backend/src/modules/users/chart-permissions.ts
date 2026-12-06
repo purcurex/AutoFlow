@@ -29,6 +29,7 @@ export interface ChartSummaryPolicy { mode: 'none' | 'department' | 'selected' |
 
 const DEPARTMENTS: SalesDepartmentCode[] = ['sales1', 'sales2', 'sales3', 'sales4']
 const SUMMARY_CHARTS: readonly ChartId[] = ['registrations', 'department_receipts', 'order_volume']
+const SALESPERSON_SUMMARY_CHARTS: readonly ChartId[] = ['department_receipts', 'salesperson_receipts', 'order_volume']
 const MANAGER_SUMMARY_CHARTS: readonly ChartId[] = [...SUMMARY_CHARTS, 'salesperson_receipts', 'customer_orders']
 const FIELDS = ['chartId', 'visibility', 'dataScope', 'summaryMode', 'summaryDepartments', 'details', 'export']
 const isIn = (value: unknown, allowed: readonly string[]): boolean => typeof value === 'string' && allowed.includes(value)
@@ -64,13 +65,16 @@ export function validateChartPermissions(value: unknown): value is ChartPermissi
 export function resolveChartSummaryPolicy(user: ChartPolicyUser, chartId: ChartId): ChartSummaryPolicy {
   const none: ChartSummaryPolicy = { mode: 'none', departments: [] }
   if (user.role === 'admin') return SUMMARY_CHARTS.includes(chartId) ? { mode: 'marketing', departments: [] } : none
+  // Mobile retains personal-only reads even when PC department summaries are granted.
+  if (isMobileQuery()) return none
   const scope = businessScope(user)
-  const summaryCharts = scope.role === 'department_manager' ? MANAGER_SUMMARY_CHARTS : SUMMARY_CHARTS
+  const summaryCharts = scope.role === 'department_manager' ? MANAGER_SUMMARY_CHARTS : scope.role === 'salesperson' ? SALESPERSON_SUMMARY_CHARTS : SUMMARY_CHARTS
   if (scope.role === 'none' || !summaryCharts.includes(chartId) || !validateChartPermissions(user.chartPermissions ?? [])) return none
   const override = user.chartPermissions?.find(row => row.chartId === chartId)
   if (override?.visibility === 'deny' || override?.summaryMode === 'none') return none
   // Managers may compare authorized department totals; record grants stay within their own department.
-  if (scope.role === 'salesperson') return none
+  if (scope.role === 'salesperson') return !scope.departmentId || !scope.employeeId ? none : override?.summaryMode === 'selected'
+    ? { mode: 'selected', departments: [...override.summaryDepartments] } : { mode: 'marketing', departments: [] }
   if (scope.role === 'department_manager') return !scope.departmentId ? none : override?.summaryMode === 'selected'
     ? { mode: 'selected', departments: [...override.summaryDepartments] } : { mode: 'marketing', departments: [] }
   if (override?.summaryMode === 'selected') return { mode: 'selected', departments: [...override.summaryDepartments] }
@@ -101,9 +105,10 @@ export function resolveChartAccess(user: ChartPolicyUser): EffectiveChartAccess[
   return CHART_IDS.map(chartId => {
     const override = validPolicy && !isAdmin ? user.chartPermissions?.find(row => row.chartId === chartId) : undefined
     const summary = resolveChartSummaryPolicy(user, chartId)
-    const scope = chartId === 'department_receipts' ? 'none' : recordScope(user, override)
+    const scope = chartId === 'department_receipts' ? 'none' : chartId === 'freight' && !isAdmin
+      ? recordScope(user, {...override, dataScope: override?.dataScope === 'none' ? 'none' : 'self'} as ChartPermissionOverride) : recordScope(user, override)
     const hasSummary = summary.mode !== 'none'
-    const visible = (chartId !== 'freight' || isAdmin) && validPolicy && businessScope(user).role !== 'none' && override?.visibility !== 'deny'
+    const visible = validPolicy && businessScope(user).role !== 'none' && override?.visibility !== 'deny'
       && (override?.visibility === 'allow' || templateEnabled) && (scope !== 'none' || hasSummary)
     const summaryDepartments = !visible ? [] : summary.mode === 'selected' ? summary.departments
       : summary.mode === 'marketing' ? [...DEPARTMENTS]

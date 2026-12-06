@@ -1,14 +1,27 @@
 import palettes from '@/theme/palettes.json'
 import type { EChartsCoreOption } from 'echarts/core'
+import { countryChartFlag, countryFlagBarWidth, countryFlagPattern } from './country-chart-flags'
 
 type ComponentOption = Record<string, any>
+
+// Representative flag hues, keyed by country rather than ranking or series position.
+const countryHues: Record<string, keyof typeof palettes.blue.countrySeries.light> = {}
+for (const [hue, codes] of Object.entries({
+  navy: 'US USA AU AUS NZ NZL', royalBlue: 'FR FRA GB GBR UK NL NLD RU RUS RS',
+  blue: 'FI SE GR IS IL EE EU', sky: 'AR UY HN SV GT KZ SO',
+  red: 'CH CHE JP JPN CN CHN TR TUR DK DNK NO NOR',
+  scarlet: 'CA CAN AT AUT ID MC PL POL SG VN AL',
+  maroon: 'LV QA GE', gold: 'DE DEU ES ESP BE BEL UA RO LT CO EC',
+  green: 'IT ITA BR BRA IE IRL PT PRT MX MEX NG PK SA ZA DZ BD',
+  orange: 'IN IND CI NE BT',
+})) for (const code of codes.split(' ')) countryHues[code] = hue as keyof typeof palettes.blue.countrySeries.light
 
 function mapComponents(value: any, transform: (item: ComponentOption) => ComponentOption) {
   return Array.isArray(value) ? value.map(transform) : transform(value)
 }
 
 /** Resolve shared chart colors and chrome without changing data, callbacks or caller-owned options. */
-export function applyChartTheme(option: EChartsCoreOption, dark: boolean, palette: keyof typeof palettes = 'blue', logistics = false): EChartsCoreOption {
+export function applyChartTheme(option: EChartsCoreOption, dark: boolean, palette: keyof typeof palettes = 'blue', logistics = false, countries = false, viewportWidth?: number): EChartsCoreOption {
   const tokens = palettes[palette][dark ? 'dark' : 'light']
   const detail = palettes[palette].chartDetail[dark ? 'dark' : 'light']
   // Replace only the standard comparison hues; semantic categories retain their colors.
@@ -37,6 +50,23 @@ export function applyChartTheme(option: EChartsCoreOption, dark: boolean, palett
     }
     option = { ...option, color: palettes[palette].logisticsSeries[dark ? 'dark' : 'light'],
       ...(option.series ? { series: mapComponents(option.series, carrierColor) } : {}) }
+  }
+  if (countries && option.series) {
+    const colors = palettes[palette].countrySeries[dark ? 'dark' : 'light']
+    const width = countryFlagBarWidth(option, viewportWidth)
+    const rows: ComponentOption[] = Array.isArray(option.series) ? option.series : [option.series]
+    const legendEntries = rows.map(series => {
+      const flag = countryChartFlag(series.id ?? series.name)
+      return { name: series.name, icon: flag ? `image://${flag}` : 'roundRect' }
+    })
+    option = { ...option, series: mapComponents(option.series, series => {
+      const code = String(series.id ?? series.name ?? '').trim().toUpperCase()
+      const color = colors[countryHues[code] ?? 'neutral']
+      const flag = countryChartFlag(code)
+      return { ...series, ...(series.type === 'bar' ? { barWidth: width } : {}),
+        itemStyle: { ...series.itemStyle, color: flag && ['bar', 'custom'].includes(series.type) ? countryFlagPattern(flag, width) : color },
+        lineStyle: { ...series.lineStyle, color } }
+    }), ...(option.legend ? { legend: mapComponents(option.legend, legend => ({ ...legend, itemWidth: 20, itemHeight: 15, data: legendEntries })) } : {}) }
   }
   const themed: EChartsCoreOption = { ...option, backgroundColor: dark ? '#18222E' : '#FFFFFF', darkMode: dark }
   const axis = (item: ComponentOption) => ({

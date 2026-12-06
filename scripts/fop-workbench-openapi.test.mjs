@@ -132,6 +132,13 @@ test('rejects every numeric ID without rounding and can preserve raw query bytes
     assert.equal(invalid.report.errorCategory, 'invalid-id')
   }
 })
+test('rejects order-list responses that ignore an exact document number filter',async()=>{
+ const query={operation:'order-list',orgNumber:'hyperzone',billno:'TO1'}
+ const wrong=await api.runQuery(config,query,async()=>response(envelope([{id:'1',billno:'TO2'}])))
+ assert.equal(wrong.report.success,false);assert.equal(wrong.report.errorCategory,'filter-mismatch');assert.deepEqual(wrong.rows,[])
+ const exact=await api.runQuery(config,query,async()=>response(envelope([{id:'1',billno:'TO1'}])))
+ assert.equal(exact.report.success,true)
+})
 
 test('enforces a 4 MiB stream limit even when content-length is missing or false', async () => {
   for (const headers of [{}, { 'content-length': '1' }, { 'content-length': '4194305' }]) {

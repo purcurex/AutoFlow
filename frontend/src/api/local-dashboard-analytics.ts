@@ -4,8 +4,10 @@ import api from './index'
 import { assertCurrentSession, captureSession } from '@/utils/session'
 export type LocalChartId = 'registrations'|'department_receipts'|'salesperson_receipts'|'order_volume'|'customer_orders'
 export interface LocalAnalyticsQuery {chartId:LocalChartId;from:string;to:string;comparison?:'week'|'month';departmentId?:string;warehouseCode?:string;currency?:string;entityType?:'fulfillment'|'stock'}
-export interface AnalyticsRow {fulfillmentAmount?:string|null;fullStockAmount?:string|null;dimension:string;id:string;label:string;currency:string|null;orderCount:number;amount:string|null;quantity:string|null;registrationCount?:number;customerOwnerName?:string|null;customerDepartmentName?:string|null;departmentId?:string|null;departmentName?:string|null;englishName?:string|null}
+export interface AnalyticsRow {layoutPlaceholder?:boolean;fulfillmentAmount?:string|null;fullStockAmount?:string|null;dimension:string;id:string;label:string;currency:string|null;orderCount:number;amount:string|null;quantity:string|null;registrationCount?:number;customerOwnerName?:string|null;customerDepartmentName?:string|null;departmentId?:string|null;departmentName?:string|null;englishName?:string|null}
+export interface ChartLayout {departments:{id:string;name:string}[];people:{id:string;name?:string;englishName?:string|null;departmentId:string}[]}
 export interface LocalAnalyticsResult {
+ chartLayout?:ChartLayout
  fulfillmentOrderCount?:number
  fullStockAmount?:string|null
  axisReference?:AxisReference

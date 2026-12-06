@@ -5,11 +5,11 @@ import { logisticsProviderName } from '@/utils/business-display'
 import { uiText } from '@/i18n/ui-text'
 import { localQueryRetryDelay } from '@/api/fop-access'
 import { analyticsIsStale } from '@/utils/analytics-cache'
-import { initialAnalyticsRange } from '@/utils/analytics-date-default'
 import { comparisonAxis } from '@/utils/chart-axis'
 import { isWorkbenchScopeError } from '@/api/workbench-dashboard'
 import { useChartQuerySchedule } from '@/composables/useChartQuerySchedule'
 import { freightBarLayout } from '@/utils/freight-chart-layout'
+import { freightCountryOrder, freightCountrySeries } from '@/utils/freight-country-ranking'
 import { warehouseName } from '@/utils/warehouse'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -30,9 +30,8 @@ const {locale}=useI18n()
 const t=(cn:string,en:string)=>String(locale.value).startsWith('zh')?cn:en
 const businessToday=()=>new Date(Date.now()+8*3600000).toISOString().slice(0,10)
 const today=ref(businessToday()),currentYear=computed(()=>Number(today.value.slice(0,4)))
-const initialRange=initialAnalyticsRange(today.value,{min:'2026-06-01'})
-const year=ref(Number(initialRange.from.slice(0,4))),grain=ref<LocalFreightQuery['grain']>('month'),weekOf=ref(today.value),warehouse=ref(''),dimension=ref<FreightDimension>('carrier'),compare=ref(false)
-const shortcut=ref<''|'current'|'previous'|'last6months'>(initialRange.shortcut)
+const year=ref(currentYear.value),grain=ref<LocalFreightQuery['grain']>('month'),weekOf=ref(today.value),warehouse=ref(''),dimension=ref<FreightDimension>('carrier'),compare=ref(false)
+const shortcut=ref<''|'current'|'previous'|'last6months'>('last6months')
 const selectedMonth=computed(()=>{
  const [y,m]=today.value.split('-').map(Number)
  return new Date(Date.UTC(y!,m!-1-(shortcut.value==='previous'?1:0),1)).toISOString().slice(0,7)
@@ -113,7 +112,9 @@ function comparisonText(value:FreightMeasure|undefined,separator='<br>'){
  return [`${t('当期','Current')}：${money(value.amount)}`,`${t('上期','Previous')}：${money(value.previousAmount)}`,`${t('差额','Change')}：${money(value.delta)}`,`${t('环比','Period comparison')}：${percent(value.percent)}`].join(separator)
 }
 function freightTooltip(items:any[],rows:LocalFreightResult['series']){
- const cells=items.map(x=>{
+ const order=data.value?.query.dimension==='country'?freightCountryOrder(rows,items[0]?.dataIndex??0):undefined
+ const sorted=order?[...items].sort((a,b)=>order.indexOf(a.seriesIndex)-order.indexOf(b.seriesIndex)):items
+ const cells=sorted.map(x=>{
   const value=rows[x.seriesIndex]?.values[x.dataIndex]
   const label=String(x.seriesName??'')
   const short=data.value?.query.dimension==='carrier'&&String(locale.value)==='en'?logisticsProviderName(label):data.value?.query.dimension==='carrier'?(['原飞航','万邦','云途','燕文','递四方','极速'].find(name=>label.includes(name))??label):label
@@ -132,7 +133,7 @@ function chartOption(group?:string){
  return {tooltip:{trigger:'axis',confine:true,formatter:(items:any[])=>freightTooltip(items,rows)},
   legend:{type:'scroll',bottom:0},grid:{left:75,right:24,top:25,bottom:65},xAxis:{type:'category',data:d.periods.map(p=>p.label)},
   yAxis:{type:'value',axisLabel:{formatter:(v:number)=>v.toLocaleString(String(locale.value))}},
-  series:rows.map(s=>({id:s.id,name:d.query.dimension==='carrier'?logisticsProviderName(s.label):s.label,type:group&&!compare.value?'line':'bar',...freightBarLayout,data:s.values.map(v=>compare.value?v.delta===null?null:Number(v.delta):Number(v.amount)),emphasis:{focus:'series'}}))}
+  series:d.query.dimension==='country'&&!group?freightCountrySeries(rows,compare.value):rows.map(s=>({id:s.id,name:d.query.dimension==='carrier'?logisticsProviderName(s.label):s.label,type:group&&!compare.value?'line':'bar',...freightBarLayout,data:s.values.map(v=>compare.value?v.delta===null?null:Number(v.delta):Number(v.amount)),emphasis:{focus:'series'}}))}
 }
 const fixedAxis=computed(()=>{
  const d=data.value;if(!d||!d.query.monthOf&&!d.query.range)return undefined
@@ -188,12 +189,12 @@ const displayPeriods=computed(()=>data.value?.periods.map((p,index)=>({...p,inde
    </div>
    <p v-if="compare&&data.values.every(v=>v.previousAmount===null)" class="comparison-note">{{t('上期无可比数据','No comparable previous period')}}</p>
    <div v-if="ownerChart" class="owner-legend"><span><i class="department-swatch"/>{{t('部门汇总','Department')}}</span><span><i class="person-swatch"/>{{t('业务员','Salesperson')}}</span></div>
-   <div class="freight-chart" :class="{'owner-groups':ownerChart}"><EChart :logistics-colors="['channel', 'carrier'].includes(data?.query.dimension ?? '')" :option="option" @select="selectChart" :style="ownerChart?{minWidth:`${ownerChart.minWidth}px`}:undefined" :label="t('实际物流运费统计','Actual freight statistics')" /></div>
+   <div class="freight-chart" :class="{'owner-groups':ownerChart}"><EChart :country-colors="data?.query.dimension === 'country'" :logistics-colors="['channel', 'carrier'].includes(data?.query.dimension ?? '')" :option="option" @select="selectChart" :style="ownerChart?{minWidth:`${ownerChart.minWidth}px`}:undefined" :label="t('实际物流运费统计','Actual freight statistics')" /></div>
    <div v-if="data.canViewDetails" class="freight-trend-actions"><button class="ov-link" :disabled="busy" @click="openDetails()">{{mobileReadOnly?t('全部发运单','All dispatches'):t('查看发运单明细 / 导出','Dispatch details / Export')}}</button><button v-for="s in data.series" :key="s.id" class="ov-link" :disabled="busy" @click="openDetails(s.id)">{{s.label}}<template v-if="!mobileReadOnly"> · {{t('明细','Details')}}</template></button></div>
    <div class="freight-trend-actions"><span>{{t('分组趋势','Group trends')}}</span><button v-for="s in data.series" :key="s.id" class="ov-link" @click="selected=s.id">{{s.label}} ↗</button></div>
    <details><summary>{{t('运费统计表','Freight statistics')}}</summary><div class="ov-table-scroll"><table class="ov-table"><thead><tr><th>{{t('统计周期','Period')}}</th><th>{{compare?t('合计差额','Total change'):t('合计','Total')}}</th><th v-for="s in data.series" :key="s.id">{{s.label}}</th></tr></thead><tbody><tr v-for="p in displayPeriods" :key="p.id"><th>{{p.label}} <small v-if="p.partial">{{t('非完整周期','Partial')}}</small></th><td>{{money(compare?data.values[p.index]!.delta:data.values[p.index]!.amount)}}<small v-if="compare">{{percent(data.values[p.index]!.percent)}}</small><small class="dispatch-count">{{countText(data.values[p.index])}}</small></td><td v-for="s in data.series" :key="s.id">{{money(compare?s.values[p.index]!.delta:s.values[p.index]!.amount)}}<small v-if="compare">{{percent(s.values[p.index]!.percent)}}</small><small class="dispatch-count">{{countText(s.values[p.index])}}</small></td></tr></tbody></table></div></details>
    <FreightDetailsDialog v-if="detail" :query="detail.query" :name="detail.name" @close="detail=undefined" />
-   <FreightTrendDialog v-if="selected" :name="selectedName" scope="CNY · UTC+8" @close="selected=''"><div class="freight-chart"><EChart :logistics-colors="['channel', 'carrier'].includes(data?.query.dimension ?? '')" :option="trend" :label="selectedName" /></div></FreightTrendDialog>
+   <FreightTrendDialog v-if="selected" :name="selectedName" scope="CNY · UTC+8" @close="selected=''"><div class="freight-chart"><EChart :country-colors="data?.query.dimension === 'country'" :logistics-colors="['channel', 'carrier'].includes(data?.query.dimension ?? '')" :option="trend" :label="selectedName" /></div></FreightTrendDialog>
   </template>
  </section>
 </template>

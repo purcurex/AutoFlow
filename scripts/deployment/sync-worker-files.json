@@ -8,6 +8,7 @@
   "fop-openapi-smoke.mjs",
   "fop-confirmed-origin.mjs",
   "workbench-automatic-catalog.mjs",
+  "workbench-customer-reference-repair.mjs",
   "workbench-automatic-relations.mjs",
   "workbench-authorized-catalog-capture.mjs",
   "workbench-authorized-catalog-import.mjs",
@@ -17,5 +18,8 @@
   "workbench-customer-registrations-capture.mjs",
   "fop-interface-policy.cjs",
   "fop-budgeted-fetch.mjs",
-  "workbench-directory-sync.mjs"
+  "workbench-directory-sync.mjs",
+  "workbench-dispatch-repair.mjs",
+  "workbench-dispatch-compensation.mjs",
+  "workbench-dispatch-parents.mjs"
 ]

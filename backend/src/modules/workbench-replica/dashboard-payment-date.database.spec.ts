@@ -91,6 +91,77 @@ integration('dashboard receipt date diagnostics in PostgreSQL TEMP tables', () =
       expect(await run({chartId:'department_receipts'})).toMatchObject({amountsByCurrency:[{amount:'12.34'}]})
     } finally {await client.query('ROLLBACK TO SAVEPOINT samples')}
   })
+  it('excludes refunded full-payment and deposit stock from volume, trend and prior periods while retaining unknown and partial refunds', async () => {
+    await client.query('SAVEPOINT stock_volume_refunds')
+    try {
+      const rows = [
+        ['normal', '1', 'none', '2026-11-05', 'alice'],
+        ['refunded', '1', 'refunded', '2026-11-05', 'alice'],
+        ['deposit-refunded', '2', 'refunded', '2026-11-05', 'alice'],
+        ['partial', '1', 'partial_refunded', '2026-11-05', 'alice'],
+        ['blank', '1', '', '2026-11-05', 'alice'],
+        ['null', '1', null, '2026-11-05', 'alice'],
+        ['missing', '1', undefined, '2026-11-05', 'alice'],
+        ['other-owner', '1', 'none', '2026-11-05', 'bob'],
+        ['undated-refunded', '1', 'refunded', null, 'alice'],
+        ['prior-normal', '1', 'none', '2026-10-05', 'alice'],
+        ['prior-refunded', '1', 'refunded', '2026-10-05', 'alice'],
+      ]
+      for (const [id, type, refund, paidAt, owner] of rows) {
+        await client.query(`INSERT INTO hz_fop_collected_analytics_facts VALUES('b','100000','stock',$1,$1,$2,$3,$4,$5,1,'C','USD')`, [id, paidAt, owner,
+          JSON.stringify({ hzkj_orderstatus: '2', hzkj_stock_type: type, hzkj_refund_status: refund, hzkj_order_amount: '10.00' }),
+          JSON.stringify({ warehouse: { number: 'WH1' }, scope: { verified: true, companyId: '100000' }, sourceOwnershipVerified: true })])
+      }
+      const options = { entityType: 'stock', members: [{ employeeId: 'alice', name: 'Alice', departmentId: 'd1' }] }
+      const volume = await run(options)
+      expect(volume).toMatchObject({ orderCount: 5, totalQuantity: '5', missingPaidAtCount: 0 })
+      expect(volume.rows.find((r: any) => r.dimension === 'person')).toMatchObject({ id: 'alice', orderCount: 5, quantity: '5' })
+      expect(await run({ ...options, summaryOnly: true })).toMatchObject({ orderCount: 5 })
+      expect(await run({ ...options, trend: { dimension: 'person', id: 'alice', grain: 'month' } })).toMatchObject({ orderCount: 5, rows: [{ id: '2026-11', orderCount: 5 }] })
+      expect(await run({ ...options, start: '2026-10-01', end: '2026-11-01' })).toMatchObject({ orderCount: 1 })
+      expect(await run({ ...options, employeeIds: [] })).toMatchObject({ orderCount: 0 })
+      expect(await run({ ...options, warehouseCode: 'WH2' })).toMatchObject({ orderCount: 0 })
+      // Paid full stock defaults blank/null/absent refund status to no refund; partial refunds stay excluded.
+      expect(await run({ ...options, chartId: 'customer_orders' })).toMatchObject({ orderCount: 5, fulfillmentOrderCount: 1, fullStockAmount: '40.00' })
+    } finally { await client.query('ROLLBACK TO SAVEPOINT stock_volume_refunds') }
+  })
+  it('keeps fulfillment volume unchanged by the stock-only refund exclusion', async () => {
+    await client.query('SAVEPOINT fulfillment_refunds')
+    try {
+      await client.query(`UPDATE hz_fop_collected_analytics_facts SET raw=raw||'{"hzkj_refund_status":"refunded"}'::jsonb WHERE source_id='dated'`)
+      expect(await run()).toMatchObject({ orderCount: 1 })
+    } finally { await client.query('ROLLBACK TO SAVEPOINT fulfillment_refunds') }
+  })
+  it.each(['department_receipts', 'salesperson_receipts', 'customer_orders'])('counts paid full stock with empty refund status in %s, retaining payment, type and permission filters', async chartId => {
+    await client.query('SAVEPOINT empty_stock_refund')
+    try {
+      await client.query(`UPDATE hz_fop_collected_analytics_facts SET raw=raw||'{"hzkj_total_amount":"20.00"}'::jsonb,facts=facts||'{"customer":{"id":"c1","name":"Customer"}}'::jsonb WHERE source_id='dated'`)
+      await client.query(`INSERT INTO hz_fop_collected_customer_registrations VALUES('b','100000','hzkj_member_customer','c1','900')`)
+      const rows = [
+        ['normal', 'none', '1', '2', '10.00', '2026-11-05', 'alice'],
+        ['blank', '', '1', '2', '47.71', '2026-11-05', 'alice'],
+        ['null', null, '1', '2', '3.29', '2026-11-05', 'alice'],
+        ['missing', undefined, '1', '2', '2.00', '2026-11-05', 'alice'],
+        ['whitespace', '   ', '1', '2', '1.00', '2026-11-05', 'alice'],
+        ['refunded', 'refunded', '1', '2', '100.00', '2026-11-05', 'alice'],
+        ['partial', 'partial_refunded', '1', '2', '100.00', '2026-11-05', 'alice'],
+        ['unknown', 'new_unknown_status', '1', '2', '100.00', '2026-11-05', 'alice'],
+        ['unpaid', '', '1', '1', '100.00', '2026-11-05', 'alice'],
+        ['deposit', '', '2', '2', '100.00', '2026-11-05', 'alice'],
+        ['other-owner', '', '1', '2', '100.00', '2026-11-05', 'bob'],
+        ['undated', '', '1', '2', '5.00', null, 'alice'],
+      ]
+      for (const [id, refund, type, status, amount, paidAt, owner] of rows) {
+        await client.query(`INSERT INTO hz_fop_collected_analytics_facts VALUES('b','100000','stock',$1,$1,$2,$3,$4,$5,1,'C','USD')`, [id, paidAt, owner,
+          JSON.stringify({ hzkj_orderstatus: status, hzkj_stock_type: type, hzkj_refund_status: refund, hzkj_order_amount: amount }),
+          JSON.stringify({ customer: { id: 'c1', name: 'Customer' }, warehouse: { number: 'WH1' }, scope: { verified: true, companyId: '100000' }, sourceOwnershipVerified: true })])
+      }
+      const options = { chartId, members: [{ employeeId: 'alice', fopUserId: '900', name: 'Alice', departmentId: 'd1' }] }
+      expect(await run(options)).toMatchObject({ orderCount: 6, fulfillmentOrderCount: 1, fullStockAmount: '64.00', amountsByCurrency: [{ currency: 'USD', amount: '84.00', orderCount: 6 }], missingPaidAtBreakdown: { paid: 2 } })
+      expect(await run({ ...options, trend: { dimension: 'person', id: 'alice', grain: 'month' } })).toMatchObject({ orderCount: 6, rows: [{ id: '2026-11', amount: '84.00', fullStockAmount: '64.00' }] })
+      if (chartId === 'customer_orders') expect(await run({ ...options, contribution: { dimension: 'person', id: 'alice' } })).toMatchObject({ orderCount: 6, customerCount: 1, rows: [{ id: 'c1', amount: '84.00', orderCount: 6 }] })
+    } finally { await client.query('ROLLBACK TO SAVEPOINT empty_stock_refund') }
+  })
   it('does not assign undated records to the selected payment period', async () => {
     expect(await run({ start: '2026-10-01', end: '2026-11-01' })).toMatchObject({ orderCount: 0, missingPaidAtCount: 5, missingPaidAtBreakdown: { unpaid: 2, paid: 1, unknown: 2 } })
   })
