@@ -138,3 +138,16 @@ it('renders covered empty monetary periods as zero points instead of omitting th
 it.each(['2026-12-26','2026-12-27','2026-12-28','2026-12-29','2026-12-30','2026-12-31','2027-01-01'])('shows one complete Saturday–Friday cross-year period for %s',(date)=>{
  expect(comparisonDates('week',date,'2027-01-05')).toMatchObject({current:{from:'2026-12-26',to:'2027-01-01'},previous:{from:'2026-12-19',to:'2026-12-25'}})
 })
+
+it.each(['week','month'] as const)('labels only current department bars with %s comparison percentages',mode=>{
+ const d=data();d.chartId='department_receipts';d.comparison!.mode=mode
+ d.rows=[{...row('a',1),currency:'USD',amount:'125'},{...row('b',1),currency:'USD',amount:'75'},{...row('c',1),currency:'USD',amount:'100'},{...row('d',1),currency:'USD',amount:'10'}]
+ d.comparison!.previousData!.rows=d.rows.map(r=>({...r,amount:r.id==='d'?'0':'100'}))
+ const chart=comparisonChart(d,'department','orders',true)!
+ expect((chart.series[0] as any).label?.show).not.toBe(true)
+ const label=(chart.series[1] as any).label
+ expect(label).toMatchObject({show:true,position:'top'})
+ const labels=chart.xAxis.data.map((name,index)=>[name,label.formatter({dataIndex:index})])
+ expect(Object.fromEntries(labels)).toEqual({a:'+25.00%',b:'-25.00%',c:'0.00%',d:'—'})
+ expect((comparisonChart(d,'month','orders',true)!.series[1] as any).label?.show).not.toBe(true)
+})

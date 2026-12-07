@@ -47,6 +47,7 @@ export class WorkbenchController {
     return this.collected.businessChain(req.user!.userId, orderId)
   }
 
+  @AllowWithoutBusinessData()
   @Get('analytics/cache-scope')
   @Header('Cache-Control', 'private, no-store')
   getAnalyticsCacheScope(@Request() req: ExpressRequest) {
@@ -62,6 +63,7 @@ export class WorkbenchController {
     return result
   }
 
+  @AllowWithoutBusinessData()
   @Get('analytics/dashboard')
   @Header('Cache-Control', 'private, no-store')
   getDashboardAnalytics(@Request() req: ExpressRequest, @Query() query: DashboardAnalyticsQueryDto) {
@@ -74,6 +76,7 @@ export class WorkbenchController {
     return this.collected.customerContribution(req.user!.userId, query)
   }
 
+  @AllowWithoutBusinessData()
   @Get('analytics/dashboard/trend')
   @Header('Cache-Control', 'private, no-store')
   getDashboardTrend(@Request() req: ExpressRequest, @Query() query: DashboardTrendQueryDto) {
@@ -376,6 +379,7 @@ export class FulfillmentOrdersController {
     return this.data.getSalesPerformanceDetails(req.user!.userId, query)
   }
 
+  @AllowWithoutBusinessData()
   @Get('dashboard')
   @Header('Cache-Control', 'private, no-store')
   getDashboard(@Request() req: ExpressRequest, @Query() query: FopDashboardQueryDto) {

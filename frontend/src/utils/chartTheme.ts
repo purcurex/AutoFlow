@@ -1,3 +1,4 @@
+import { themedEmployeeColor } from './employee-chart-colors'
 import palettes from '@/theme/palettes.json'
 import type { EChartsCoreOption } from 'echarts/core'
 import { countryChartFlag, countryFlagBarWidth, countryFlagPattern } from './country-chart-flags'
@@ -30,7 +31,7 @@ export function applyChartTheme(option: EChartsCoreOption, dark: boolean, palett
       if (value.toLowerCase() === '#37a3a3') return detail
       if (['#5364b8','#5465bc','#5873d4','#5566c2','#5470c6','#5368be'].includes(value.toLowerCase())) return tokens[0]
       if (['#91a8d6','#91a7d5','#91a7d6'].includes(value.toLowerCase())) return dark ? tokens[2] : '#' + tokens[0].slice(1).match(/../g)!.map(h => Math.round(parseInt(h,16)*.45+255*.55).toString(16).padStart(2,'0')).join('')
-      return value
+      return themedEmployeeColor(value,dark)
     }
     if (Array.isArray(value)) return value.map(recolor)
     if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, recolor(item)]))

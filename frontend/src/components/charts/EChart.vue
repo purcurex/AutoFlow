@@ -13,7 +13,7 @@ import { AriaComponent, DataZoomComponent, GridComponent, LegendComponent, MarkL
 import { SVGRenderer } from 'echarts/renderers'
 
 use([BarChart, LineChart, CustomChart, AriaComponent, DataZoomComponent, GridComponent, LegendComponent, MarkLineComponent, TooltipComponent, ToolboxComponent, SVGRenderer])
-const props = withDefaults(defineProps<{ option: EChartsCoreOption; label: string; canExport?: boolean; logisticsColors?: boolean; countryColors?: boolean; fitWidth?: boolean }>(), { canExport: undefined })
+const props = withDefaults(defineProps<{ option: EChartsCoreOption; label: string; canExport?: boolean; logisticsColors?: boolean; countryColors?: boolean; fitWidth?: boolean; allCategoryLabels?: boolean; legendFocus?: boolean }>(), { canExport: undefined, legendFocus: true })
 const { canExport: inheritedExport } = useChartCapabilities()
 const { isDark, palette } = useTheme()
 const allowExport = computed(() => !isMobileQueryMode() && (props.canExport ?? inheritedExport.value))
@@ -32,6 +32,7 @@ let observer: ResizeObserver | undefined
 let frame: number | undefined
 let dragOrigin: { x: number; y: number } | undefined
 let dragged = false
+let focusedLegend: string | undefined
 let acceptedRanges: { dataZoomIndex: number; start: number; end: number }[] = []
 
 function rememberRange() {
@@ -41,7 +42,7 @@ function rememberRange() {
 function renderOption(preserveRange = false, styleOnly = false) {
   if (!chart) return
   const base=mobile?pageWindow.value.option:props.option
-  const source=props.fitWidth?fitChartWidth(base,element.value?.clientWidth||600):base
+  const source=props.fitWidth?fitChartWidth(base,element.value?.clientWidth||600,props.allCategoryLabels):base
   const raw = source.dataZoom
   const sliders = (Array.isArray(raw) ? raw : raw ? [raw] : [])
     .filter(item => item.type !== 'inside')
@@ -59,10 +60,39 @@ function renderOption(preserveRange = false, styleOnly = false) {
   }
   const toolbox = source.toolbox
   const themed = applyChartTheme({ ...source, ...(toolbox ? { toolbox: Array.isArray(toolbox) ? toolbox.map(filterToolbox) : filterToolbox(toolbox) } : {}), dataZoom: sliders }, isDark.value, palette.value, props.logisticsColors, props.countryColors, element.value?.clientWidth || undefined)
+  if(props.legendFocus){
+    const series=(Array.isArray(themed.series)?themed.series:themed.series?[themed.series]:[]) as Record<string,any>[]
+    if(focusedLegend&&!series.some(s=>s.name===focusedLegend))focusedLegend=undefined
+    themed.series=series.map(s=>focusedLegend&&s.name!==focusedLegend?{...s,data:Array.isArray(s.data)?s.data.map((point:any)=>point&&typeof point==='object'&&!Array.isArray(point)?{...point,itemStyle:{...point.itemStyle,color:'#94a3b8',opacity:0.35}}:point):s.data,itemStyle:{...s.itemStyle,color:'#94a3b8',opacity:0.35},lineStyle:{...s.lineStyle,color:'#94a3b8',opacity:0.35},areaStyle:{...s.areaStyle,color:'#94a3b8',opacity:0.06},label:{...s.label,show:false},silent:true,emphasis:{disabled:true}}:s)
+    const legends=Array.isArray(themed.legend)?themed.legend:themed.legend?[themed.legend]:[]
+    const names=series.map(s=>s.name).filter((name):name is string=>typeof name==='string'&&!!name)
+    themed.legend=legends.map(legend=>({...legend,selected:Object.fromEntries(names.map(name=>[name,true])),data:(legend.data??names).map((entry:any)=>{
+      const item=typeof entry==='string'?{name:entry}:entry
+      return {...item,...focusedLegend&&item.name!==focusedLegend?{itemStyle:{...item.itemStyle,color:'#94a3b8'},textStyle:{...item.textStyle,color:'#94a3b8'}}:{}}
+    })}))
+    if(focusedLegend){
+      const focus=focusedLegend
+      const original=themed.tooltip as Record<string,any>|undefined
+      const formatValue=(value:any,index:number)=>{
+        if(value==null)return '—'
+        const formatter=series[index]?.tooltip?.valueFormatter??original?.valueFormatter
+        if(typeof formatter==='function')return formatter(value)
+        const axis=Array.isArray(themed.yAxis)?themed.yAxis[series[index]?.yAxisIndex??0]:themed.yAxis
+        const format=axis?.axisLabel?.formatter
+        return typeof format==='function'?format(value):typeof format==='string'?format.replace('{value}',String(value)):typeof value==='number'?value.toLocaleString(undefined,{maximumFractionDigits:2}):String(value)
+      }
+      themed.tooltip={...original,confine:true,renderMode:'richText',formatter:(raw:any)=>{
+        const points=(Array.isArray(raw)?raw:[raw]).filter(p=>p&&p.seriesName===focus)
+        if(!points.length)return ''
+        const heading=points[0].axisValueLabel??points[0].name
+        return [heading,...points.map(p=>`${p.seriesName}：${formatValue(p.value,p.seriesIndex)}`)].filter(Boolean).join('\n')
+      }}
+    }
+  }
   if (styleOnly) {
     // Recolor the existing scene; preserve legend selection and avoid entry animations.
     const current = chart.getOption()
-    if (themed.legend && current.legend) {
+    if (!props.legendFocus && themed.legend && current.legend) {
       const legends = Array.isArray(themed.legend) ? themed.legend : [themed.legend]
       const previous = current.legend as { selected?: Record<string, boolean> }[]
       themed.legend = legends.map((legend, index) => ({ ...legend, selected: previous[index]?.selected }))
@@ -96,6 +126,12 @@ onMounted(() => {
   chart = init(element.value, undefined, { renderer: 'svg' })
   renderOption()
   chart.on('click', event => emit('select', event as ChartClick))
+  chart.on('legendselectchanged', event => {
+    if(!props.legendFocus)return
+    const name=(event as {name:string}).name
+    focusedLegend=focusedLegend===name?undefined:name
+    renderOption(true)
+  })
   chart.on('datazoom', event => changeRange(event as ChartZoom))
   window.addEventListener('pointermove', moveDrag, true)
   window.addEventListener('pointerup', endDrag, true)
@@ -111,7 +147,7 @@ onMounted(() => {
 })
 watch([() => props.option, allowExport, isDark, palette, () => props.logisticsColors, () => props.countryColors], ([option, access, dark, color, logistics, countries], [previousOption, previousAccess, previousDark, previousColor, previousLogistics, previousCountries]) => {
   const styleOnly = option === previousOption && access === previousAccess && (dark !== previousDark || color !== previousColor || logistics !== previousLogistics || countries !== previousCountries)
-  if(option!==previousOption)mobilePage.value=0
+  if(option!==previousOption){mobilePage.value=0;focusedLegend=undefined}
   renderOption(styleOnly, styleOnly)
 })
 function turnPage(delta:number){mobilePage.value=Math.max(0,Math.min(pageWindow.value.pages-1,mobilePage.value+delta));renderOption()}

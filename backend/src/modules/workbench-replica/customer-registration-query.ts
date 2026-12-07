@@ -6,6 +6,7 @@ import type { DashboardAnalyticsOptions } from './dashboard-analytics-query'
 export function customerRegistrationQuery(o: DashboardAnalyticsOptions) {
   const dimensions = ["('department',coalesce(department_id,'unknown'),coalesce(department_name,'未关联业务部门'))"]
   dimensions.push("('day',to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'),to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'))", "('month',to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM'),to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM'))")
+  dimensions.push(`('week',${trendPeriodSql('created_at','week')},${trendPeriodSql('created_at','week')})`)
   if (!o.summaryOnly) dimensions.push("('person',coalesce(employee_id,'unknown'),coalesce(owner_name,'未绑定业务员'))")
   if(o.trend){const period=trendPeriodSql('created_at',o.trend.grain);dimensions.splice(0,dimensions.length,`('${o.trend.grain}',${period},${period})`)}
   const axis=o.axisPeriods?.length&&!o.trend?analyticsAxisSql({param:7,dimensions,registration:true}):undefined
@@ -29,6 +30,10 @@ export function customerRegistrationQuery(o: DashboardAnalyticsOptions) {
     GROUP BY d.dimension,d.id,d.label
   )${axis?.ctes??''} SELECT jsonb_build_object(
     ${axis?.json??''}
+    ${!o.summaryOnly&&!o.trend?(['month','week'] as const).map(grain=>`'registrationPerson${grain==='month'?'Monthly':'Weekly'}',coalesce((SELECT jsonb_agg(t ORDER BY t.id,t."personId") FROM (
+      SELECT ${trendPeriodSql('created_at',grain)} id,employee_id "personId",department_id "departmentId",count(*)::int "registrationCount"
+      FROM filtered WHERE employee_id IS NOT NULL GROUP BY employee_id,department_id,${trendPeriodSql('created_at',grain)}
+    ) t),'[]'::jsonb),`).join(''):''}
     'rows',coalesce((SELECT jsonb_agg(to_jsonb(g) ORDER BY dimension,id) FROM grouped g),'[]'::jsonb),
     'registrationCount',(SELECT count(*)::int FROM filtered),'orderCount',(SELECT count(*)::int FROM filtered),
     'missingCreatedAtCount',(SELECT count(*)::int FROM source WHERE created_at IS NULL),

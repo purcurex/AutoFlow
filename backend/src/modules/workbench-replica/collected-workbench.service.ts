@@ -271,7 +271,8 @@ export class CollectedWorkbenchService {
   const user=await this.users.findById(userId,this.snapshots.reader?.manager)
   if(!user||user.accountDisabled)throw new UnauthorizedException()
   const business=businessScope(user)
-  if(business.role==='none')throw new ForbiddenException()
+  const departmentSummary=managerAnalytics&&query.chartId==='department_receipts'
+  if(business.role==='none'&&!departmentSummary)throw new ForbiddenException()
   const roles=effectiveWorkbenchRoles(user)
   if(role&&!roles.includes(role))throw new ForbiddenException('Workbench access denied')
   const linked:Row[]=await this.db.query('SELECT owner_user_id,archived_at FROM organization_employees WHERE account_id=$1 LIMIT 2',[userId])
@@ -285,7 +286,7 @@ export class CollectedWorkbenchService {
   if(!syncAccess&&!batches[0].metadata?.readPublication&&batches[0].metadata?.timestampOwnershipPending&&user.role!=='admin')throw new ServiceUnavailableException({code:'timestamp_ownership_projection_pending',message:'关联归属投影待重算，暂不能按旧归属读取；管理员可核查同步任务。'})
   const nodes=await this.db.query('SELECT id,parent_id,name,kind FROM organization_nodes WHERE owner_user_id=$1 ORDER BY id',[owner])
   const employees=await this.db.query(collectedOrganizationQuery,[owner,tenant,company])
-  const org=buildReplicaOrganization(user,owner,nodes,employees,{tenant_id:tenant,source_company_id:company},{managerAnalytics})
+  const org=buildReplicaOrganization(user,owner,nodes,employees,{tenant_id:tenant,source_company_id:company},{managerAnalytics,departmentSummary})
   const filter=localEmployeeFilter(org,org.analyticsPeers?{ownerId:query.ownerId}:query),batch=defaultCollectedCompany(batches[0])
   const authorizationSignature=JSON.stringify([user.id,user.sessionVersion,user.role,user.dataDisplayScope,roles,business,org.version,org.employeeIds,filter.employeeIds,user.chartPermissions,owner,tenant,company,batch.id])
   const signature=JSON.stringify([authorizationSignature,localReadVersion(batch)])
@@ -316,11 +317,11 @@ export class CollectedWorkbenchService {
  }
  async analyticsCacheScope(userId:string):Promise<any>{
   if(!this.enabled||this.config.get<string>('WORKBENCH_READ_MODE')!=='local')return {cacheable:false}
-  if(this.needsSnapshot)return this.snapshotRead(userId,undefined,{},false,()=>this.analyticsCacheScope(userId))
+  if(this.needsSnapshot)return this.snapshotRead(userId,undefined,{chartId:'department_receipts'},true,()=>this.analyticsCacheScope(userId))
 
-  const c=await this.context(userId)
+  const c=await this.context(userId,undefined,{chartId:'department_receipts'},true)
   const authorizationVersion=createHash('sha256').update(JSON.stringify([c.user.id,c.user.sessionVersion,c.user.role,c.user.dataDisplayScope,effectiveWorkbenchRoles(c.user),businessScope(c.user),c.org.version,c.org.employeeIds,c.user.chartPermissions,c.batch.id,c.batch.tenant_id,c.batch.company_id,c.batch.workspace_owner_id])).digest('hex')
-  const version=createHash('sha256').update(JSON.stringify(['chart-grants-v13-sales-summary-self-freight','customer-monthly-top-v1','paid-zero-date-warning-v1','stock-volume-refund-exclusion-v1','stock-revenue-empty-refund-v1',authorizationVersion,localReadVersion(c.batch)])).digest('hex')
+  const version=createHash('sha256').update(JSON.stringify(['chart-grants-v20-customer-revenue-top','customer-monthly-top-v1','paid-zero-date-warning-v1','stock-volume-refund-exclusion-v1','stock-revenue-empty-refund-v1',authorizationVersion,localReadVersion(c.batch)])).digest('hex')
   return {cacheable:true,version,authorizationVersion}
  }
  async freightAnalytics(userId:string,query:LocalFreightQueryDto):Promise<Row>{
@@ -390,13 +391,13 @@ export class CollectedWorkbenchService {
   return buffer
  }
  async dashboardShell(userId:string):Promise<Row>{
-  if(this.needsSnapshot)return this.snapshotRead(userId,undefined,{},false,()=>this.dashboardShell(userId))
+  if(this.needsSnapshot)return this.snapshotRead(userId,undefined,{chartId:'department_receipts'},true,()=>this.dashboardShell(userId))
   if(!this.enabled)throw new ServiceUnavailableException('Local collected mode is not enabled')
-  const c=await this.context(userId)
+  const c=await this.context(userId,undefined,{chartId:'department_receipts'},true)
   const chartAccess=resolveChartAccess(c.user)
   const registrationWindow=chartAccess.some(chart=>chart.chartId==='registrations'&&chart.visible)
    ?customerRegistrationWindow(c.batch.metadata?.analyticsCaptures?.registrations,{companyId:c.batch.company_id,tenantId:c.batch.tenant_id}):undefined
-  this.assertReadContext(await this.context(userId),c,'Local permission or batch changed; reload')
+  this.assertReadContext(await this.context(userId,undefined,{chartId:'department_receipts'},true),c,'Local permission or batch changed; reload')
   const queues={review:null,dispatch:null,procurement:null,allocation:null,shipping:null}
   return {source:'fop',updatedAt:orderCaptureTime(c.batch),replica:this.metadata(c.batch).replica,analyticsConfigured:false,localAnalytics:true,chartAccess,registrationWindow,
    queues,queueStates:Object.fromEntries(Object.keys(queues).map(key=>[key,'not_configured'])),tasks:[],integratedQueues:[],
@@ -504,9 +505,9 @@ export class CollectedWorkbenchService {
   const previous=mixed&&result.previous?withDepartmentSummary(result.previous,result.previousDepartmentSummary,query.chartId==='customer_orders'):result.previous
   const contributionMembers=query.chartId==='customer_orders'&&access.canViewDetails&&!scope.summaryOnly?members.filter(m=>scope.employeeIds===null||scope.employeeIds.includes(m.employeeId)):[]
   const customerContributionTargets=[...new Set(contributionMembers.map(m=>m.departmentId))].map(id=>({dimension:'department',id})).concat(contributionMembers.map(m=>({dimension:'person',id:m.employeeId})))
-  const chartLayout=['department_receipts','salesperson_receipts','order_volume'].includes(query.chartId)?{
+  const chartLayout=['registrations','department_receipts','salesperson_receipts','order_volume'].includes(query.chartId)?{
    departments:departments.filter(d=>d.name!=='营销中心'&&directory.departments.find(node=>node.id===d.id)?.pathIds.includes(selectedDepartmentId)),
-   people:scope.summaryOnly?[]:directory.members.filter(m=>scope.employeeIds===null||scope.employeeIds.includes(m.employeeId)).map(m=>({id:m.employeeId,name:m.name,englishName:m.englishName,departmentId:m.departmentId})),
+   people:scope.summaryOnly?[]:directory.members.filter(m=>scope.employeeIds===null||scope.employeeIds.includes(m.employeeId)).map(m=>({id:m.employeeId,name:m.name,englishName:m.englishName,departmentId:m.departmentId,trendColorIndex:(c.org.analyticsPeers?.members??directory.members).filter(p=>p.departmentId===m.departmentId).map(p=>p.employeeId).sort((a,b)=>a.localeCompare(b,'en')).indexOf(m.employeeId)%6})),
   }:undefined
   return {...current,...chartLayout?{chartLayout}:{},...(query.chartId==='customer_orders'?{customerContributionTargets}:{}),...(periods?{comparison:{...periods,available:previousCovered&&!!previous,previousData:previous??null,
    metrics:previousCovered&&previous?comparisonMetrics(current,previous,query.chartId):[],

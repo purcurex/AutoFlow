@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { analyticsDateRange, defaultAnalyticsMonth, initialAnalyticsRange } from '@/utils/analytics-date-default'
+import { analyticsDateRange, analyticsTrendRange, defaultAnalyticsMonth, initialAnalyticsRange } from '@/utils/analytics-date-default'
 
 describe('analytics default calendar month',()=>{
  it.each([
@@ -38,4 +38,16 @@ it.each([
 ])('uses Saturday–Friday business weeks for %s',(today,start,previousStart,previousEnd)=>{
  expect(analyticsDateRange(today,'currentWeek')).toEqual({from:start,to:today})
  expect(analyticsDateRange(today,'previousWeek')).toEqual({from:previousStart,to:previousEnd})
+})
+
+it('includes the current Saturday week and three previous weeks in the last four weeks',()=>{
+ expect(analyticsDateRange('2026-12-07','last4weeks')).toEqual({from:'2026-11-14',to:'2026-12-07'})
+ expect(analyticsDateRange('2026-12-05','last4weeks')).toEqual({from:'2026-11-14',to:'2026-12-05'})
+ expect(analyticsDateRange('2027-01-01','last4weeks')).toEqual({from:'2026-12-05',to:'2027-01-01'})
+})
+
+it('expands selected months and Saturday-based weeks across year boundaries',()=>{
+ expect(analyticsTrendRange('2027-01-04','previous')).toEqual({from:'2026-07-01',to:'2026-12-31'})
+ expect(analyticsTrendRange('2027-01-04','previousWeek')).toEqual({from:'2026-12-05',to:'2027-01-01'})
+ expect(analyticsTrendRange('2027-01-04','currentWeek')).toEqual({from:'2026-12-12',to:'2027-01-04'})
 })

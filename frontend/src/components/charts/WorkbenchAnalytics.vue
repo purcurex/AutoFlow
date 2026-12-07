@@ -21,7 +21,7 @@ onMounted(async()=>{
     <LocalDashboardAnalytics workbench chart-id="customer_orders" :title='uiText("客户订单分析")' />
    </template>
    <template v-else-if="['performance','receipts'].includes(page)">
-    <LocalDashboardAnalytics workbench chart-id="salesperson_receipts" :title='uiText("业务员业绩分析")' />
+    <LocalDashboardAnalytics workbench chart-id="salesperson_receipts" :title='uiText("明细业绩分析")' />
     <section class="profit"><h2>{{ uiText("毛利分析") }}</h2><p>{{ uiText("结算毛利") }} <strong>—</strong> {{ uiText("预估毛利") }} <strong>—</strong></p></section>
    </template>
   </template>

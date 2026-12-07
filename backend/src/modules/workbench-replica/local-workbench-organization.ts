@@ -8,11 +8,11 @@ import { employeeDisplayName } from '../organization/employee-display-name'
 import { marketingDepartments } from '../users/marketing-departments'
 
 /** Business-directory verification is independent of FOP authentication-proxy verification. */
-export function buildReplicaOrganization(user: User, workspaceOwner: string, nodes: LocalRow[], employees: LocalRow[], company: { tenant_id: string; source_company_id: string }, options: { managerAnalytics?: boolean } = {}): LocalWorkbenchOrganization {
+export function buildReplicaOrganization(user: User, workspaceOwner: string, nodes: LocalRow[], employees: LocalRow[], company: { tenant_id: string; source_company_id: string }, options: { managerAnalytics?: boolean; departmentSummary?: boolean } = {}): LocalWorkbenchOrganization {
   const deny=(message: string): never=>{throw new ForbiddenException({code:'local_organization_scope_required',message})}
   const analyticsDirectory=options.managerAnalytics&&['department_manager','salesperson'].includes(businessScope(user).role)
   const managerAnalytics=options.managerAnalytics&&businessScope(user).role==='department_manager'
-  const scope=managerAnalytics?businessScope(user):effectiveBusinessScope(user)
+  const scope=options.departmentSummary?{...businessScope(user),role:'admin' as const}:managerAnalytics?businessScope(user):effectiveBusinessScope(user)
   if(user.accountDisabled || scope.role==='none') deny('Local business access is disabled')
   const byId=new Map(nodes.map(node=>[node.id,node])), paths=new Map<string,string[]>()
   if(byId.size!==nodes.length || nodes.length && nodes.filter(node=>node.parent_id===null && node.kind==='organization').length!==1) deny('Invalid local organization root')
@@ -60,7 +60,7 @@ export function buildReplicaOrganization(user: User, workspaceOwner: string, nod
   const userCounts=new Map<string,number>()
   for(const member of members)if(member.fopUserId)userCounts.set(member.fopUserId,(userCounts.get(member.fopUserId)??0)+1)
   for(const member of members)if(member.fopUserId&&userCounts.get(member.fopUserId)!==1)delete member.fopUserId
-  if (user.role !== 'admin' && (scope.role === 'department_manager' || user.fopBindingDetails?.verificationKind === 'directory')
+  if (!options.departmentSummary && user.role !== 'admin' && (scope.role === 'department_manager' || user.fopBindingDetails?.verificationKind === 'directory')
     && (own.length !== 1 || !members.some(member => member.localEmployeeId === own[0].id))) deny('Current employee directory mapping is unavailable')
   let departments=nodes.filter(node=>node.kind==='department'), visible=members, departmentId:string|null=null, employeeId:string|null=null
   if(scope.role==='department_manager') {
@@ -73,7 +73,7 @@ export function buildReplicaOrganization(user: User, workspaceOwner: string, nod
     if(!member)deny('Verified local employee directory mapping is required')
     departmentId=member!.departmentId;employeeId=member!.employeeId;visible=[member!];departments=departments.filter(node=>node.id===departmentId)
   }
-  const version=createHash('sha256').update(JSON.stringify([workspaceOwner,user.id,company.tenant_id,company.source_company_id,user.role,user.businessRole,user.businessDepartmentId,user.dataDisplayScope,scope.role,!!managerAnalytics,!!analyticsDirectory,nodes,members,own.map(e=>[e.id,e.department_id])])).digest('hex')
+  const version=createHash('sha256').update(JSON.stringify([workspaceOwner,user.id,company.tenant_id,company.source_company_id,user.role,user.businessRole,user.businessDepartmentId,user.dataDisplayScope,scope.role,!!managerAnalytics,!!analyticsDirectory,!!options.departmentSummary,nodes,members,own.map(e=>[e.id,e.department_id])])).digest('hex')
   const marketingScope=marketingDepartments(nodes.filter(node=>node.kind==='department').map(node=>({id:node.id,name:node.name,parentId:node.parent_id})))
   const analyticsPeers=analyticsDirectory&&departmentId&&marketingScope.departmentIds.includes(departmentId)?{
     departments:nodes.filter(node=>node.id===marketingScope.rootId||marketingScope.departmentIds.includes(node.id)).map(node=>({id:node.id,name:node.name,parentId:node.parent_id,pathIds:paths.get(node.id)!})),

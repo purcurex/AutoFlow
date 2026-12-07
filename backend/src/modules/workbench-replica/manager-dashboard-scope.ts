@@ -8,6 +8,17 @@ import { collectedAnalyticsScope } from './collected-analytics-scope'
 
 /** Own-department records and independently authorized department summaries; list preferences do not expand either grant. */
 export function managerDashboardScope(user: User, org: LocalWorkbenchOrganization, query: { departmentId?: string; ownerId?: string }, chartId: ChartId) {
+  if (chartId === 'department_receipts') {
+    if (query.ownerId) throw new ForbiddenException('Department aggregates only')
+    const directory: LocalWorkbenchOrganization = { ...org, ...org.analyticsPeers, employeeIds: null }
+    const marketing = org.marketingScope
+    const departments = directory.departments.filter(d => d.id === marketing?.rootId || marketing?.departmentIds.includes(d.id))
+    if (query.departmentId && !departments.some(d => d.id === query.departmentId)) throw new ForbiddenException('Department outside company marketing scope')
+    const selected = localEmployeeFilter(directory, query).employeeIds
+    const summaryEmployeeIds = directory.members.filter(m => marketing?.departmentIds.includes(m.departmentId) && (selected === null || selected.includes(m.employeeId))).map(m => m.employeeId).sort()
+    return { directory, departments, summaryEmployeeIds, employeeIds: [], recordEmployeeIds: [], summaryOnly: true,
+      personalDepartmentId: org.departmentId ?? '', defaultDepartmentId: marketing?.rootId ?? undefined }
+  }
   const role = businessScope(user).role
   if (user.role === 'admin' || !org.analyticsPeers || role !== 'department_manager' && !(role === 'salesperson' && ['department_receipts','salesperson_receipts','order_volume'].includes(chartId))) return undefined
   const access = resolveChartAccess(user).find(p => p.chartId === chartId)

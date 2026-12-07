@@ -97,11 +97,11 @@
     },
     {
       "path": "backend/src/modules/workbench-replica/collected-workbench.service.ts",
-      "sha256": "6f870b18a8d5c1938328ccbdea144791d7e8a60057f3c859068d8f1442643cf3"
+      "sha256": "e5ed4d43e8dc73c674128eb5de7c94e2a503b9440cda22c7f3075d18c1a99cf5"
     },
     {
       "path": "backend/src/modules/workbench-replica/dashboard-analytics-query.ts",
-      "sha256": "c0a2bcb4c0ed2c052f1bc754ce6ed4528990dcc967a322c94e7278a2e1d81679"
+      "sha256": "a172add220b2a1e33427be37d8951fcbd7f842f4db4d6fc5c2a30a47da68c683"
     },
     {
       "path": "backend/src/modules/workbench-replica/order-progress.ts",

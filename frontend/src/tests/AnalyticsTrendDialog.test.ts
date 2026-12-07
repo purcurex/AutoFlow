@@ -68,3 +68,18 @@ it('offers day/week/month for salesperson receipts and queries the same authoriz
  expect(get.mock.calls[0]![0]).toMatchObject({chartId:'salesperson_receipts',dimension:'person',id:'p1',grain:'week',from:props.query.from,to:props.query.to,departmentId:'d1'})
  expect(buttons[1]!.getAttribute('aria-pressed')).toBe('true');w.unmount()
 })
+
+it('offers weekly department trends without changing the department or applied range',async()=>{
+ vi.useFakeTimers()
+ get.mockImplementation(async q=>({...sample,...q,points:[]}))
+ const department={dimension:'department' as const,id:'d1',name:'业务一部'}
+ const w=mount(AnalyticsTrendDialog,{props:{...props,target:department,targets:[department],query:{...props.query,chartId:'department_receipts'},metric:'amount'},attachTo:document.body});await flushPromises()
+ const buttons=Array.from(document.querySelectorAll<HTMLButtonElement>('.trend-grain button'))
+ expect(buttons.map(b=>b.textContent)).toEqual(['按日','按周','按月'])
+ for(const [index,grain] of [[1,'week'],[2,'month'],[0,'day']] as const){
+  buttons[index]!.click();await flushPromises();await vi.advanceTimersByTimeAsync(400);await flushPromises()
+  expect(get.mock.lastCall![0]).toMatchObject({chartId:'department_receipts',dimension:'department',id:'d1',grain,from:props.query.from,to:props.query.to})
+  expect(buttons[index]!.getAttribute('aria-pressed')).toBe('true')
+ }
+ w.unmount()
+})

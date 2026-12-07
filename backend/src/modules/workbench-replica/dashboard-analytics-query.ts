@@ -25,6 +25,7 @@ export function dashboardAnalyticsQuery(o:DashboardAnalyticsOptions){
  const personDepartmentName=customerOwners?'customer_owner_department_name':'department_name'
  const personEnglishName=customerOwners?'customer_owner_english_name':'owner_english_name'
  const dimensions = ["('month',to_char(paid_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM'),to_char(paid_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM'))", o.customerOwnershipScope&&customerOwners?"('department',customer_owner_department_id,customer_owner_department_name)":"('department',coalesce(department_id,'unknown'),coalesce(department_name,'未关联业务部门'))"]
+ dimensions.push(`('week',${trendPeriodSql('paid_at','week')},${trendPeriodSql('paid_at','week')})`)
  if(!o.summaryOnly){
   dimensions.push("('day',to_char(paid_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'),to_char(paid_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'))")
   if(orderOwners)dimensions.push("('person',CASE WHEN owner_name IS NULL THEN 'unknown' ELSE coalesce(owner_employee_id,'unknown') END,coalesce(owner_name,'未绑定业务员'))")
@@ -121,6 +122,21 @@ export function dashboardAnalyticsQuery(o:DashboardAnalyticsOptions){
  GROUP BY d.dimension,d.id${o.contribution?'':',d.label'}${money?',currency':''}
  )${axis?.ctes??''} SELECT jsonb_build_object(
  ${axis?.json??''}
+ ${o.chartId==='customer_orders'&&!o.summaryOnly&&!focus?`'customerRevenueTop',coalesce((
+ WITH ranked AS (
+ SELECT customer_id,max(customer_name) customer_name,sum(order_amount) total
+ FROM filtered WHERE NULLIF(BTRIM(customer_id),'') IS NOT NULL
+ GROUP BY customer_id HAVING count(order_amount)=count(*) ORDER BY total DESC,customer_id LIMIT 5
+ ), periods AS (
+ SELECT f.customer_id,p.grain,p.id,count(*)::int "orderCount",sum(f.order_amount)::text amount,
+ coalesce(sum(f.order_amount) FILTER(WHERE f.entity_type='fulfillment'),0)::text "fulfillmentAmount",
+ coalesce(sum(f.order_amount) FILTER(WHERE f.entity_type='stock'),0)::text "fullStockAmount"
+ FROM filtered f JOIN ranked r ON r.customer_id=f.customer_id
+ CROSS JOIN LATERAL (VALUES ('month',${trendPeriodSql('paid_at','month')}),('week',${trendPeriodSql('paid_at','week')})) p(grain,id)
+ GROUP BY f.customer_id,p.grain,p.id
+ ) SELECT jsonb_agg(jsonb_build_object('customerId',r.customer_id,'customerName',r.customer_name,'amount',r.total::text,
+ 'periods',(SELECT jsonb_agg(to_jsonb(p) ORDER BY p.grain,p.id) FROM periods p WHERE p.customer_id=r.customer_id)) ORDER BY r.total DESC,r.customer_id)
+ FROM ranked r),'[]'::jsonb),`:''}
  ${o.chartId==='customer_orders'&&!o.summaryOnly&&!focus?`'customerMonthlyTop',coalesce((
  WITH ranked AS (
  SELECT customer_id,max(customer_name) customer_name,count(*)::int total
@@ -133,12 +149,67 @@ export function dashboardAnalyticsQuery(o:DashboardAnalyticsOptions){
  ) SELECT jsonb_agg(jsonb_build_object('customerId',r.customer_id,'customerName',r.customer_name,'orderCount',r.total,
  'months',(SELECT jsonb_agg(jsonb_build_object('id',m.id,'orderCount',m."orderCount") ORDER BY m.id) FROM monthly m WHERE m.customer_id=r.customer_id)) ORDER BY r.total DESC,r.customer_id)
  FROM ranked r),'[]'::jsonb),`:''}
+ ${o.chartId==='order_volume'&&!focus&&!o.summaryOnly?`'personMonthly',coalesce((SELECT jsonb_agg(t ORDER BY t.id) FROM (
+ SELECT ${trendPeriodSql('paid_at','month')} id,owner_employee_id "personId",department_id "departmentId",count(*)::int "orderCount",NULL::text amount,
+ CASE WHEN count(quantity)=count(*) THEN sum(quantity)::text END quantity
+ FROM filtered GROUP BY owner_employee_id,department_id,${trendPeriodSql('paid_at','month')}
+ ) t),'[]'::jsonb),`:''}
+ ${o.chartId==='order_volume'&&!focus&&!o.summaryOnly?`'personWeekly',coalesce((SELECT jsonb_agg(t ORDER BY t.id) FROM (
+ SELECT ${trendPeriodSql('paid_at','week')} id,owner_employee_id "personId",department_id "departmentId",count(*)::int "orderCount",NULL::text amount,
+ CASE WHEN count(quantity)=count(*) THEN sum(quantity)::text END quantity
+ FROM filtered GROUP BY owner_employee_id,department_id,${trendPeriodSql('paid_at','week')}
+ ) t),'[]'::jsonb),`:''}
+ ${o.chartId==='order_volume'&&!focus?`'warehouseMonthly',coalesce((SELECT jsonb_agg(t ORDER BY t.id) FROM (
+ SELECT ${trendPeriodSql('paid_at','month')} id,warehouse_code "warehouseCode",count(*)::int "orderCount",NULL::text amount,
+ CASE WHEN count(quantity)=count(*) THEN sum(quantity)::text END quantity
+ FROM filtered GROUP BY warehouse_code,${trendPeriodSql('paid_at','month')}
+ ) t),'[]'::jsonb),`:''}
+ ${o.chartId==='order_volume'&&!focus?`'warehouseWeekly',coalesce((SELECT jsonb_agg(t ORDER BY t.id) FROM (
+ SELECT ${trendPeriodSql('paid_at','week')} id,warehouse_code "warehouseCode",count(*)::int "orderCount",NULL::text amount,
+ CASE WHEN count(quantity)=count(*) THEN sum(quantity)::text END quantity
+ FROM filtered GROUP BY warehouse_code,${trendPeriodSql('paid_at','week')}
+ ) t),'[]'::jsonb),`:''}
+ ${o.chartId==='salesperson_receipts'&&!o.summaryOnly&&!focus?`'personMonthly',coalesce((SELECT jsonb_agg(t ORDER BY t.id,t."personId") FROM (
+ SELECT to_char(paid_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM') id,owner_employee_id "personId",department_id "departmentId",count(*)::int "orderCount",
+ CASE WHEN count(order_amount)=count(*) THEN sum(order_amount)::text END amount,
+ CASE WHEN count(order_amount) FILTER(WHERE entity_type='fulfillment')=count(*) FILTER(WHERE entity_type='fulfillment') THEN coalesce(sum(order_amount) FILTER(WHERE entity_type='fulfillment'),0)::text END "fulfillmentAmount",
+ CASE WHEN count(order_amount) FILTER(WHERE entity_type='stock')=count(*) FILTER(WHERE entity_type='stock') THEN coalesce(sum(order_amount) FILTER(WHERE entity_type='stock'),0)::text END "fullStockAmount"
+ FROM filtered GROUP BY owner_employee_id,department_id,to_char(paid_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM')
+ ) t),'[]'::jsonb),`:''}
+ ${o.chartId==='salesperson_receipts'&&!o.summaryOnly&&!focus?`'personWeekly',coalesce((SELECT jsonb_agg(t ORDER BY t.id,t."personId") FROM (
+ SELECT ${trendPeriodSql('paid_at','week')} id,owner_employee_id "personId",department_id "departmentId",count(*)::int "orderCount",
+ CASE WHEN count(order_amount)=count(*) THEN sum(order_amount)::text END amount,
+ CASE WHEN count(order_amount) FILTER(WHERE entity_type='fulfillment')=count(*) FILTER(WHERE entity_type='fulfillment') THEN coalesce(sum(order_amount) FILTER(WHERE entity_type='fulfillment'),0)::text END "fulfillmentAmount",
+ CASE WHEN count(order_amount) FILTER(WHERE entity_type='stock')=count(*) FILTER(WHERE entity_type='stock') THEN coalesce(sum(order_amount) FILTER(WHERE entity_type='stock'),0)::text END "fullStockAmount"
+ FROM filtered GROUP BY owner_employee_id,department_id,${trendPeriodSql('paid_at','week')}
+ ) t),'[]'::jsonb),`:''}
  ${o.chartId==='department_receipts'&&!focus?`'departmentMonthly',coalesce((SELECT jsonb_agg(t ORDER BY t.id,t."departmentId") FROM (
  SELECT to_char(paid_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM') id,department_id "departmentId",department_name "departmentName",count(*)::int "orderCount",
  CASE WHEN count(order_amount)=count(*) THEN sum(order_amount)::text END amount,
  CASE WHEN count(order_amount) FILTER(WHERE entity_type='fulfillment')=count(*) FILTER(WHERE entity_type='fulfillment') THEN coalesce(sum(order_amount) FILTER(WHERE entity_type='fulfillment'),0)::text END "fulfillmentAmount",
  CASE WHEN count(order_amount) FILTER(WHERE entity_type='stock')=count(*) FILTER(WHERE entity_type='stock') THEN coalesce(sum(order_amount) FILTER(WHERE entity_type='stock'),0)::text END "fullStockAmount"
  FROM filtered GROUP BY department_id,department_name,to_char(paid_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM')
+ ) t),'[]'::jsonb),`:''}
+ ${['department_receipts','salesperson_receipts'].includes(o.chartId)&&!focus?`'warehouseMonthly',coalesce((SELECT jsonb_agg(t ORDER BY t.id,t."warehouseCode") FROM (
+ SELECT to_char(paid_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM') id,warehouse_code "warehouseCode",count(*)::int "orderCount",
+ CASE WHEN count(order_amount)=count(*) THEN sum(order_amount)::text END amount,
+ CASE WHEN count(order_amount) FILTER(WHERE entity_type='fulfillment')=count(*) FILTER(WHERE entity_type='fulfillment') THEN coalesce(sum(order_amount) FILTER(WHERE entity_type='fulfillment'),0)::text END "fulfillmentAmount",
+ CASE WHEN count(order_amount) FILTER(WHERE entity_type='stock')=count(*) FILTER(WHERE entity_type='stock') THEN coalesce(sum(order_amount) FILTER(WHERE entity_type='stock'),0)::text END "fullStockAmount"
+ FROM filtered GROUP BY warehouse_code,to_char(paid_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM')
+ ) t),'[]'::jsonb),`:''}
+ ${o.chartId==='department_receipts'&&!focus?`'departmentWeekly',coalesce((SELECT jsonb_agg(t ORDER BY t.id,t."departmentId") FROM (
+ SELECT ${trendPeriodSql('paid_at','week')} id,department_id "departmentId",department_name "departmentName",count(*)::int "orderCount",
+ CASE WHEN count(order_amount)=count(*) THEN sum(order_amount)::text END amount,
+ CASE WHEN count(order_amount) FILTER(WHERE entity_type='fulfillment')=count(*) FILTER(WHERE entity_type='fulfillment') THEN coalesce(sum(order_amount) FILTER(WHERE entity_type='fulfillment'),0)::text END "fulfillmentAmount",
+ CASE WHEN count(order_amount) FILTER(WHERE entity_type='stock')=count(*) FILTER(WHERE entity_type='stock') THEN coalesce(sum(order_amount) FILTER(WHERE entity_type='stock'),0)::text END "fullStockAmount"
+ FROM filtered GROUP BY department_id,department_name,${trendPeriodSql('paid_at','week')}
+ ) t),'[]'::jsonb),`:''}
+ ${['department_receipts','salesperson_receipts'].includes(o.chartId)&&!focus?`'warehouseWeekly',coalesce((SELECT jsonb_agg(t ORDER BY t.id,t."warehouseCode") FROM (
+ SELECT ${trendPeriodSql('paid_at','week')} id,warehouse_code "warehouseCode",count(*)::int "orderCount",
+ CASE WHEN count(order_amount)=count(*) THEN sum(order_amount)::text END amount,
+ CASE WHEN count(order_amount) FILTER(WHERE entity_type='fulfillment')=count(*) FILTER(WHERE entity_type='fulfillment') THEN coalesce(sum(order_amount) FILTER(WHERE entity_type='fulfillment'),0)::text END "fulfillmentAmount",
+ CASE WHEN count(order_amount) FILTER(WHERE entity_type='stock')=count(*) FILTER(WHERE entity_type='stock') THEN coalesce(sum(order_amount) FILTER(WHERE entity_type='stock'),0)::text END "fullStockAmount"
+ FROM filtered GROUP BY warehouse_code,${trendPeriodSql('paid_at','week')}
  ) t),'[]'::jsonb),`:''}
  'rows',${o.contribution?`coalesce((SELECT jsonb_agg(to_jsonb(g) ORDER BY g.amount::numeric DESC,g.id) FROM (SELECT * FROM grouped WHERE amount IS NOT NULL ORDER BY amount::numeric DESC,id LIMIT ${o.contribution.dimension==='department'?10:5}) g),'[]'::jsonb)`:`coalesce((SELECT jsonb_agg(to_jsonb(g) ORDER BY dimension,id,currency) FROM grouped g),'[]'::jsonb)`},
  ${o.contribution?"'customerCount',(SELECT count(*)::int FROM grouped),":''}

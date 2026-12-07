@@ -4,11 +4,19 @@ import api from './index'
 import { assertCurrentSession, captureSession } from '@/utils/session'
 export type LocalChartId = 'registrations'|'department_receipts'|'salesperson_receipts'|'order_volume'|'customer_orders'
 export interface LocalAnalyticsQuery {chartId:LocalChartId;from:string;to:string;comparison?:'week'|'month';departmentId?:string;warehouseCode?:string;currency?:string;entityType?:'fulfillment'|'stock'}
-export interface AnalyticsRow {layoutPlaceholder?:boolean;fulfillmentAmount?:string|null;fullStockAmount?:string|null;dimension:string;id:string;label:string;currency:string|null;orderCount:number;amount:string|null;quantity:string|null;registrationCount?:number;customerOwnerName?:string|null;customerDepartmentName?:string|null;departmentId?:string|null;departmentName?:string|null;englishName?:string|null}
-export interface ChartLayout {departments:{id:string;name:string}[];people:{id:string;name?:string;englishName?:string|null;departmentId:string}[]}
+export interface AnalyticsRow {trendColorIndex?:number;layoutPlaceholder?:boolean;fulfillmentAmount?:string|null;fullStockAmount?:string|null;dimension:string;id:string;label:string;currency:string|null;orderCount:number;amount:string|null;quantity:string|null;registrationCount?:number;customerOwnerName?:string|null;customerDepartmentName?:string|null;departmentId?:string|null;departmentName?:string|null;englishName?:string|null}
+export interface ChartLayout {departments:{id:string;name:string}[];people:{id:string;name?:string;englishName?:string|null;departmentId:string;trendColorIndex?:number}[]}
 export interface LocalAnalyticsResult {
+ customerRevenueTop?:{customerId:string;customerName:string|null;amount:string;periods:{grain:'month'|'week';id:string;amount:string;orderCount:number;fulfillmentAmount:string;fullStockAmount:string}[]}[]
+ registrationPersonMonthly?:{id:string;personId:string;departmentId:string;registrationCount:number}[]
+ registrationPersonWeekly?:LocalAnalyticsResult['registrationPersonMonthly']
+ personWeekly?:LocalAnalyticsResult['personMonthly']
+ personMonthly?:{id:string;personId:string;departmentId:string;quantity?:string|null;amount:string|null;fulfillmentAmount?:string|null;fullStockAmount?:string|null;orderCount:number}[]
  customerMonthlyTop?:{customerId:string;customerName:string|null;orderCount:number;months:{id:string;orderCount:number}[]}[]
  departmentMonthly?:{id:string;departmentId:string|null;departmentName?:string|null;amount:string|null;fulfillmentAmount?:string|null;fullStockAmount?:string|null;orderCount:number}[]
+ departmentWeekly?:{id:string;departmentId:string|null;departmentName?:string|null;amount:string|null;fulfillmentAmount?:string|null;fullStockAmount?:string|null;orderCount:number}[]
+ warehouseMonthly?:{id:string;warehouseCode:string|null;quantity?:string|null;amount:string|null;fulfillmentAmount?:string|null;fullStockAmount?:string|null;orderCount:number}[]
+ warehouseWeekly?:{id:string;warehouseCode:string|null;quantity?:string|null;amount:string|null;fulfillmentAmount?:string|null;fullStockAmount?:string|null;orderCount:number}[]
  chartLayout?:ChartLayout
  fulfillmentOrderCount?:number
  fullStockAmount?:string|null

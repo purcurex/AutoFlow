@@ -68,3 +68,11 @@ it('目录撤销经理本人后不能继续查看同部门同事数据',()=>{
   {...members[0],id:'coworker',account_id:'coworker',employee_master_id:'789'}]
  expect(()=>buildReplicaOrganization(manager,'workspace',nodes,employeeRows,company)).toThrow('Current employee directory mapping is unavailable')
 })
+
+it('allows an unbound workspace account to read only the explicit aggregate directory',()=>{
+ const unbound={...user,id:'unbound',businessRole:'none'} as User
+ expect(()=>buildReplicaOrganization(unbound,'workspace',nodes,members,company)).toThrow()
+ const aggregate=buildReplicaOrganization(unbound,'workspace',nodes,members,company,{departmentSummary:true})
+ expect(aggregate.members.map(m=>m.employeeId)).toEqual(['123'])
+ expect(()=>buildReplicaOrganization({...unbound,accountDisabled:true},'workspace',nodes,members,company,{departmentSummary:true})).toThrow()
+})

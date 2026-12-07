@@ -1,3 +1,4 @@
+import { employeeColor } from './employee-chart-colors'
 import { uiText } from '@/i18n/ui-text'
 import type { EChartsCoreOption } from 'echarts/core'
 import type { AnalyticsRow,TrendTarget,ChartLayout } from '@/api/local-dashboard-analytics'
@@ -76,7 +77,7 @@ ${count}` : count
       data: columns.map(column => {
         const row = column?.rows.find(row => !monetary || row.currency === code)
         const value = valueOf(row)
-        return !column || value == null ? null : { value: Number(value), itemStyle: { color: column.kind === 'department' ? '#5368be' : '#37a3a3', borderRadius: [4, 4, 0, 0] } }
+        return !column || value == null ? null : { value: Number(value), itemStyle: { color: column.kind === 'department' ? '#5368be' : employeeColor(row?.trendColorIndex??[...new Set(people.filter(p=>p.departmentId===row?.departmentId).map(p=>p.id))].sort((a,b)=>a.localeCompare(b,'en')).indexOf(row!.id)), borderRadius: [4, 4, 0, 0] } }
       }),
     })),
   }
@@ -87,8 +88,8 @@ ${count}` : count
 /** Fixed, authorized slots. Missing selected-period values are blank, never invented zeros. */
 export function stableSalespersonRows(rows:AnalyticsRow[],layout?:ChartLayout):AnalyticsRow[]{
  if(!layout)return rows
- const result=[...rows]
+ const result=rows.map(row=>{const person=layout.people.find(p=>row.dimension==='person'&&p.id===row.id);return person?{...row,trendColorIndex:person.trendColorIndex}:row})
  for(const d of layout.departments)if(!result.some(r=>r.dimension==='department'&&r.id===d.id))result.push({dimension:'department',id:d.id,label:d.name,currency:'USD',orderCount:0,amount:null,quantity:null,layoutPlaceholder:true})
- for(const p of layout.people)if(!result.some(r=>r.dimension==='person'&&r.id===p.id))result.push({dimension:'person',id:p.id,label:p.name??p.englishName??'—',englishName:p.englishName,departmentId:p.departmentId,currency:'USD',orderCount:0,amount:null,quantity:null,layoutPlaceholder:true})
+ for(const p of layout.people)if(!result.some(r=>r.dimension==='person'&&r.id===p.id))result.push({dimension:'person',id:p.id,trendColorIndex:p.trendColorIndex,label:p.name??p.englishName??'—',englishName:p.englishName,departmentId:p.departmentId,currency:'USD',orderCount:0,amount:null,quantity:null,layoutPlaceholder:true})
  return result
 }

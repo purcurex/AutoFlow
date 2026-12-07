@@ -63,6 +63,7 @@ export function validateChartPermissions(value: unknown): value is ChartPermissi
 
 /** Summary intent is intersected with the verified local marketing hierarchy, separately from record grants. */
 export function resolveChartSummaryPolicy(user: ChartPolicyUser, chartId: ChartId): ChartSummaryPolicy {
+  if (chartId === 'department_receipts') return { mode: 'marketing', departments: [] }
   const none: ChartSummaryPolicy = { mode: 'none', departments: [] }
   if (user.role === 'admin') return SUMMARY_CHARTS.includes(chartId) ? { mode: 'marketing', departments: [] } : none
   // Mobile retains personal-only reads even when PC department summaries are granted.
@@ -103,9 +104,10 @@ export function resolveChartAccess(user: ChartPolicyUser): EffectiveChartAccess[
   const validPolicy = isAdmin || validateChartPermissions(user.chartPermissions ?? [])
   const templateEnabled = businessScope(user).role === 'admin' || !!user.workbenchRoles?.includes('sales')
   return CHART_IDS.map(chartId => {
+    if (chartId === 'department_receipts') return { chartId, visible: true, dataScope: 'none', scopeLabel: '部门汇总', canViewDetails: false, canExport: false, summaryOnly: true, summaryDepartments: [...DEPARTMENTS] }
     const override = validPolicy && !isAdmin ? user.chartPermissions?.find(row => row.chartId === chartId) : undefined
     const summary = resolveChartSummaryPolicy(user, chartId)
-    const scope = chartId === 'department_receipts' ? 'none' : chartId === 'freight' && !isAdmin
+    const scope = chartId === 'freight' && !isAdmin
       ? recordScope(user, {...override, dataScope: override?.dataScope === 'none' ? 'none' : 'self'} as ChartPermissionOverride) : recordScope(user, override)
     const hasSummary = summary.mode !== 'none'
     const visible = validPolicy && businessScope(user).role !== 'none' && override?.visibility !== 'deny'

@@ -12,3 +12,14 @@ it.each([320,390,768,1440,2560])('fits grouped and comparison bars within %i px 
  expect(option.series[0].barWidth).toBe(24)
  expect(fitted.dataZoom).toBeUndefined()
 })
+
+it.each([320,768,1440,2560])('keeps a name under every customer bar at %i px',width=>{
+ const names=Array.from({length:20},(_,i)=>'Customer Full Name '+i)
+ const source:any={xAxis:{type:'category',data:names},series:[{type:'bar',data:names.map(()=>10)}]}
+ const fitted:any=fitChartWidth(source,width,true)
+ expect(fitted.xAxis[0].axisLabel).toMatchObject({interval:0,hideOverlap:false,showMinLabel:true,showMaxLabel:true})
+ expect(fitted.xAxis[0].data).toEqual(names)
+ expect(fitted.series[0].data).toHaveLength(20)
+ expect(fitted.xAxis[0].axisLabel.rotate).toBe(width<1204?90:0)
+ expect(fitted.grid[0].bottom).toBeGreaterThanOrEqual(75)
+})

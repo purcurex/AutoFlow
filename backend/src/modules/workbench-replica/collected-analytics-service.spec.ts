@@ -9,7 +9,7 @@ function setup() {
   const service = new CollectedWorkbenchService(db as any, {} as any, new ConfigService({ WORKBENCH_COLLECTED_ENABLED: 'true' }))
   const context: any = {
     user: { role: 'admin', workbenchRoles: ['sales'], chartPermissions: [] }, signature: 'stable', authorizationSignature:'authorized',
-    filter: { employeeIds: null }, org: { version: 'v1', employeeIds: null, members: [{ employeeId: '70', departmentId: 'd1' }, { employeeId: '71', departmentId: 'd2' }],
+    filter: { employeeIds: null }, org: { version: 'v1', marketingScope:{rootId:'marketing',departmentIds:['d1','d2']}, employeeIds: null, members: [{ employeeId: '70', departmentId: 'd1' }, { employeeId: '71', departmentId: 'd2' }],
       departments: [{ id: 'marketing', name: '营销中心', parentId: 'root', pathIds: ['root','marketing'] }, { id: 'd1', name: '业务一部', parentId: 'marketing', pathIds: ['root','marketing','d1'] }, { id: 'd2', name: '业务二部', parentId: 'marketing', pathIds: ['root','marketing','d2'] }] },
     batch: { id: 'batch', tenant_id: 'tenant', company_id: '100000', source_as_of: '2026-11-12T00:00:00Z', metadata: { analyticsCaptures: { stock: { companyId: '100000', coverage: 'full_company_scan', capturedAt: '2026-11-12T01:00:00Z' }, fulfillment: { companyId: '100000', coverage: 'full_company_scan', capturedAt: '2026-11-12T01:00:00Z' } }, entityCaptures: {} } },
   }
@@ -185,6 +185,7 @@ it('does not expose local freight through company scope and a legacy explicit al
 it('returns the marketing root once as the administrator default, including empty business departments', async()=>{
  const {service,context,db}=setup()
  context.org.departments.push({id:'d3',name:'业务三部',parentId:'marketing',pathIds:['root','marketing','d3']},{id:'outside',name:'业务四部',parentId:'other',pathIds:['root','other','outside']})
+ context.org.marketingScope.departmentIds.push('d3')
  context.org.members.push({employeeId:'outside',departmentId:'outside'})
  const result=await service.dashboardAnalytics('u',{...query,chartId:'order_volume'})
  expect(result.defaultDepartmentId).toBe('marketing')
@@ -506,5 +507,5 @@ it.each(['department_receipts','salesperson_receipts','order_volume'] as const)(
  const result=await service.dashboardAnalytics('u',{...query,chartId,departmentId:'d1'})
  expect(result.departments.map((d:any)=>d.id)).toContain('d2')
  expect(result.chartLayout.departments.map((d:any)=>d.id)).toEqual(['d1'])
- expect(result.chartLayout.people.map((p:any)=>p.id)).toEqual(['70'])
+ expect(result.chartLayout.people.map((p:any)=>p.id)).toEqual(chartId==='department_receipts'?[]:['70'])
 })

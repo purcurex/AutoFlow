@@ -1,3 +1,5 @@
+const chartPointValue=(point:number|{value:number}|null|undefined):number|null=>point==null?null:typeof point==='number'?point:point.value
+import { employeeColor } from './employee-chart-colors'
 import { uiText } from '@/i18n/ui-text'
 import type { AnalyticsRow, LocalAnalyticsResult,TrendTarget } from '@/api/local-dashboard-analytics'
 import { formatKnownCurrency, currencyLabel } from './currency'
@@ -52,14 +54,24 @@ export function comparisonChart(result:LocalAnalyticsResult,dimension:string,met
  const series=codes.flatMap(code=>[true,false].map(prior=>{
   const period=prior?comparison.previous:comparison.current,data=prior?b:a
   return {name:`${prior?uiText('上期'):uiText('本期')}${monetary&&codes.length>1?`（${currencyLabel(code)}）`:''}`,type:time?'line' as const:'bar' as const,barWidth:12,barMaxWidth:12,lineStyle:{type:prior?'dashed' as const:'solid' as const},itemStyle:{color:prior?'#91a7d6':'#5368be'},connectNulls:false,
-   data:ids.map(id=>id.startsWith('gap:')||time&&Number(id)>=days(period)?null:value(data.find(r=>r.id===(time?dateAt(period.from,Number(id)):id)&&(!monetary||r.currency===code))))}
+   ...(result.chartId==='department_receipts'&&!time&&!prior?{label:{show:true,position:'top' as const,distance:7,fontSize:11,formatter:(point:{dataIndex:number})=>{
+    const id=ids[point.dataIndex]
+    if(!id||id.startsWith('gap:'))return ''
+    return signedComparisonPercent(value(a.find(r=>r.id===id&&r.currency===code)),value(b.find(r=>r.id===id&&r.currency===code)))
+   }},labelLayout:{hideOverlap:true}}:{}),
+   data:ids.map(id=>{
+    if(id.startsWith('gap:')||time&&Number(id)>=days(period))return null
+    const row=data.find(r=>r.id===(time?dateAt(period.from,Number(id)):id)&&(!monetary||r.currency===code)),amount=value(row)
+    const colorIndex=row?.trendColorIndex??result.chartLayout?.people.find(p=>p.id===row?.id)?.trendColorIndex
+    return !time&&row?.dimension==='person'&&colorIndex!==undefined&&amount!==null?{value:amount,itemStyle:{color:employeeColor(colorIndex),opacity:prior?0.45:1}}:amount
+   })}
  }))
  const trendTargets:(TrendTarget|null)[]=ids.map(id=>{const row=[...a,...b].find(r=>r.id===id);if(time||!row||row.layoutPlaceholder||id==='unknown'||id.startsWith('gap:'))return null;return {dimension:row.dimension as TrendTarget['dimension'],id:grouped&&row.dimension==='department'?id.slice(5):id,name:label(id)}})
  return {trendTargets,legend:{show:true,top:0,data:series.map(s=>s.name)},tooltip:{trigger:'axis' as const,renderMode:'richText' as const,formatter:(raw:unknown)=>{
   const hovered=(Array.isArray(raw)?raw:[raw]) as {dataIndex:number}[]
   const index=hovered[0]?.dataIndex??0
   if(!time&&![...a,...b].some(row=>row.id===ids[index]&&!row.layoutPlaceholder))return ''
-  const points=series.map((s,seriesIndex)=>({dataIndex:index,seriesIndex,seriesName:s.name,value:s.data[index]??null})).sort((a,b)=>(b.seriesIndex%2)-(a.seriesIndex%2)||a.seriesIndex-b.seriesIndex)
+  const points=series.map((s,seriesIndex)=>({dataIndex:index,seriesIndex,seriesName:s.name,value:chartPointValue(s.data[index])})).sort((a,b)=>(b.seriesIndex%2)-(a.seriesIndex%2)||a.seriesIndex-b.seriesIndex)
   if(result.chartId==='customer_orders'&&['customer','person'].includes(dimension)||result.chartId==='order_volume'&&dimension==='customer'){
    const id=ids[index],currentRow=a.find(r=>r.id===id),previousRow=b.find(r=>r.id===id)
    const owner=currentRow??previousRow
@@ -79,6 +91,6 @@ export function comparisonChart(result:LocalAnalyticsResult,dimension:string,met
    const count=monetary&&(time||result.chartId==='salesperson_receipts'&&['person','department'].includes(dimension))?`
 ${p.seriesName}${uiText("订单量：")}${time&&!actual?'—':(row?.orderCount??0).toLocaleString('zh-CN')}${uiText(" 笔")}`:''
    return `${p.seriesName}${actual?` ${actual}`:''}：${p.value==null?'—':monetary?formatKnownCurrency(p.value,codes[Math.floor(p.seriesIndex/2)]):p.value.toLocaleString('zh-CN')}${monetary&&row?`${uiText("\n订单金额：")}${formatKnownCurrency(row.fulfillmentAmount===undefined?p.value:row.fulfillmentAmount===null?null:Number(row.fulfillmentAmount),row.currency)}${uiText("\n备货金额：")}${formatKnownCurrency(row.fullStockAmount==null?null:Number(row.fullStockAmount),row.currency)}`:''}${count}`
-  }),...codes.map((code,i)=>`${monetary?uiText('金额'):registration?uiText('注册客户数'):metric==='quantity'?uiText('商品件数'):uiText('订单数')}${uiText("环比")}${codes.length>1?`（${code}）`:''}：${signedComparisonPercent(series[i*2+1]?.data[index],series[i*2]?.data[index])}`)].join('\n')
+  }),...codes.map((code,i)=>`${monetary?uiText('金额'):registration?uiText('注册客户数'):metric==='quantity'?uiText('商品件数'):uiText('订单数')}${uiText("环比")}${codes.length>1?`（${code}）`:''}：${signedComparisonPercent(chartPointValue(series[i*2+1]?.data[index]),chartPointValue(series[i*2]?.data[index]))}`)].join('\n')
  }},grid:{left:80,right:24,bottom:60,top:45,containLabel:false},xAxis:{type:'category' as const,data:ids.map(id=>time?`${uiText("第")}${Number(id)+1}${uiText("天")}`:label(id)),axisLabel:{rotate:grouped?0:ids.length>8?25:0,...(grouped?{interval:0}:{})}},yAxis:{type:'value' as const,minInterval:monetary?undefined:1,...(monetary&&codes.length===1&&codes[0]==='USD'?{axisLabel:{formatter:(v:number)=>formatKnownCurrency(v,'USD')}}:{})},series}
 }

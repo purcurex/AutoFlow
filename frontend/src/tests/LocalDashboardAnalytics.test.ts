@@ -5,15 +5,14 @@ const get=vi.hoisted(()=>vi.fn())
 vi.mock('@/api/local-dashboard-analytics',()=>({getLocalDashboardAnalytics:get,getLocalDashboardTrend:vi.fn()}))
 vi.mock('@/utils/session',async original=>({...await original<object>(),onSessionReset:()=>()=>{}}))
 vi.mock('@/components/charts/EChart.vue',()=>({default:{name:'EChart',props:['option','label'],template:'<div data-chart />'}}))
-const value={source:'local',asOf:'2026-11-12T00:00:00Z',summaryOnly:false,rows:[{dimension:'month',id:'2026-11',label:'2026-11',currency:null,orderCount:42,amount:null,quantity:'71'}],orderCount:42,departments:[{id:'d1',name:'业务一部'}],warehouses:[],currencies:[],missingCurrencyCount:42,missingAmountCount:0,missingPaidAtCount:2}
-it.each(['registrations','department_receipts','salesperson_receipts','customer_orders','order_volume'] as const)('%s keeps calendar shortcut axes stable and recalculates for a warehouse filter',async chartId=>{
+const value={departmentWeekly:[],warehouseWeekly:[],source:'local',asOf:'2026-11-12T00:00:00Z',summaryOnly:false,rows:[{dimension:'month',id:'2026-11',label:'2026-11',currency:null,orderCount:42,amount:null,quantity:'71'}],orderCount:42,departments:[{id:'d1',name:'业务一部'}],warehouses:[],currencies:[],missingCurrencyCount:42,missingAmountCount:0,missingPaidAtCount:2}
+it.each(['registrations','salesperson_receipts','customer_orders','order_volume'] as const)('%s keeps calendar shortcut axes stable and recalculates for a warehouse filter',async chartId=>{
  vi.setSystemTime(new Date('2026-11-25T02:00:00Z'))
- const monetary=['department_receipts','salesperson_receipts','customer_orders'].includes(chartId)
- const dimension=chartId==='registrations'?'day':chartId==='department_receipts'?'department':chartId==='customer_orders'?'customer':'person'
+ const monetary=['salesperson_receipts','customer_orders'].includes(chartId)
+ const dimension=chartId==='registrations'?'day':chartId==='customer_orders'?'customer':'person'
  const periods=[{id:'current',from:'2026-11-01',to:'2026-11-25'},{id:'previous',from:'2026-10-01',to:'2026-10-31'},{id:'halfYear',from:'2026-06-01',to:'2026-11-25'}]
  get.mockImplementation(async(q:any)=>({...value,chartId,warehouses:[{id:'HangZhou',name:'杭州仓'}],rows:[{...value.rows[0],dimension,orderCount:10,registrationCount:10,amount:'10',currency:monetary?'USD':null}],axisReference:{periods,bounds:periods.map(p=>({period:p.id,dimension,metric:monetary?'amount':chartId==='registrations'?'registrations':'orders',currency:monetary?'USD':null,min:0,max:(p.id==='current'?10:p.id==='previous'?100:300)*(q.warehouseCode?2:1)}))}}))
  const w=mount(LocalDashboardAnalytics,{props:{chartId,title:'分析'}});await flushPromises()
- if(chartId==='department_receipts')await w.get('.analysis-controls select').setValue('department')
  const axis=()=>w.findComponent({name:'EChart'}).props('option').yAxis
  if(['registrations','department_receipts'].includes(chartId)){await w.findAll('.receipt-month-shortcuts button').find(b=>b.text()==='本月')!.trigger('click');await flushPromises()}
  const current={...axis()}
@@ -50,10 +49,10 @@ it.each(['customer_orders','order_volume'] as const)('groups %s main metrics wit
 })
 
 it.each([
- ['registrations',['注册日期','业务员','月度趋势'],'day'],
- ['salesperson_receipts',['业务员','月度趋势'],'person'],
+ ['registrations',['注册日期','业务员','增长趋势'],'day'],
+ ['salesperson_receipts',['业务员','业绩趋势'],'person'],
  ['order_volume',['业务员','客户','仓库','国家','月度趋势'],'person'],
- ['customer_orders',['客户','业务员','月度趋势'],'customer'],
+ ['customer_orders',['客户','业务员','业绩趋势'],'customer'],
 ] as const)('merges the department dimension into salesperson without changing the %s default',async(chartId,labels,initial)=>{
  const w=mount(LocalDashboardAnalytics,{props:{chartId,title:'统计'}});await flushPromises()
  const selector=w.get('.analysis-controls select')
@@ -121,7 +120,7 @@ it.each(['salesperson_receipts','registrations','customer_orders','order_volume'
  const w=mount(LocalDashboardAnalytics,{props:{chartId,title:'统计'}});await flushPromises()
  expect(w.find('[aria-label="展示维度"]').exists()).toBe(true)
  expect(w.find('.analysis-controls').text()).toContain('展示维度')
- expect(w.findAll('option').map(o=>o.text())).toContain('月度趋势')
+ expect(w.findAll('option').map(o=>o.text())).toContain(chartId==='registrations'?'增长趋势':chartId==='order_volume'?'月度趋势':'业绩趋势')
  expect(w.find('.revenue-legend').exists()).toBe(false)
  expect(w.text()).not.toContain('Alex');w.unmount()
 })
@@ -129,7 +128,7 @@ it('distinguishes unpaid exclusions from paid orders missing the FOP receipt dat
  get.mockResolvedValue({...value,missingPaidAtCount:30060,missingPaidAtBreakdown:{unpaid:29938,paid:122,unknown:0}})
  const w=mount(LocalDashboardAnalytics,{props:{chartId:'order_volume',title:'订单量分析'}});await flushPromises()
  expect(w.text()).toContain('收款日期')
- expect(w.find('.payment-date-note').text()).toContain('未收款 29,938 笔未计入')
+ expect(w.find('.payment-date-note').text()).not.toContain('未收款 29,938 笔未计入')
  expect(w.find('.payment-date-warning').text()).toContain('已收款缺日期 122 笔')
  expect(w.find('.payment-date-note').attributes('title')).toContain('不限定所选付款期间')
  expect(w.text()).not.toContain('30,060 笔缺少客户付款时间')
@@ -167,7 +166,7 @@ it('offers salesperson second and displays amounts with supporting counts under 
  ]})
  const w=mount(LocalDashboardAnalytics,{props:{chartId:'customer_orders',title:'客户订单分析'}});await flushPromises()
  const selector=w.find('.analysis-controls select')
- expect(selector.findAll('option').map(o=>o.text())).toEqual(['客户','业务员','月度趋势'])
+ expect(selector.findAll('option').map(o=>o.text())).toEqual(['客户','业务员','业绩趋势'])
  await selector.setValue('person')
  const option=w.findComponent({name:'EChart'}).props('option')
  expect(option.xAxis.data).toEqual(['叶力铭（Jenny）','陈宣竹（Joy）'])
@@ -249,7 +248,7 @@ describe('local dashboard analytics',()=>{
   const w=mount(LocalDashboardAnalytics,{props:{chartId:'order_volume',title:'订单量分析'}});await flushPromises()
   await w.get('select[aria-label="展示维度"]').setValue('month')
   expect(w.find('[data-chart]').exists()).toBe(true);expect(w.text()).toContain('42 笔')
-  await w.findAll('select')[0]!.setValue('d1');await w.find('form').trigger('submit');await flushPromises()
+  await w.find('form').trigger('submit');await flushPromises()
   expect(get.mock.lastCall?.[0]).toMatchObject({chartId:'order_volume',departmentId:'d1',entityType:'fulfillment'})
   expect(w.findComponent({name:'EChart'}).exists()||w.find('[data-chart]').exists()).toBe(true)
  })
@@ -283,7 +282,7 @@ it('shows salesperson revenue in USD, ranked by amount rather than order count',
  expect(chart.series[0].tooltip.valueFormatter(50.25)).toBe('$50.25')
  expect(chart.yAxis.axisLabel.formatter(1000)).toBe('$1,000.00')
  const dimensionSelect=w.get('.analysis-controls select')
- expect(dimensionSelect.findAll('option').map(option=>option.text())).toEqual(['业务员','月度趋势'])
+ expect(dimensionSelect.findAll('option').map(option=>option.text())).toEqual(['业务员','业绩趋势'])
  expect((dimensionSelect.element as HTMLSelectElement).value).toBe('person')
  expect(w.find('[aria-label="币种"]').exists()).toBe(false)
  expect(get.mock.lastCall?.[0].currency).toBe('USD')
@@ -300,15 +299,15 @@ it('fixes department performance to USD without a currency control and formats a
  expect(chart.series).toHaveLength(1);expect(chart.series[0].name).toBe('收款业绩');expect(chart.series[0].data).toEqual([1234.56]);expect(chart.legend.show).toBe(false)
  const dimensionSelect=w.get('.analysis-controls select')
  expect((dimensionSelect.element as HTMLSelectElement).value).toBe('department')
- expect(dimensionSelect.findAll('option').map(option=>option.text())).toEqual(['业务部门','月度趋势'])
+ expect(dimensionSelect.findAll('option').map(option=>option.text())).toEqual(['业务部门','仓库维度','业绩趋势'])
  expect(chart.series[0].type).toBe('bar')
  expect(chart.yAxis.name).toBeUndefined();expect(chart.yAxis.axisLabel.formatter(1000)).toBe('$1,000.00')
- expect(chart.tooltip.formatter([{axisValueLabel:'业务三部',seriesIndex:0,value:1234.56}])).toBe('业务三部：$1,234.56\n订单金额：$1,234.56\n备货金额：—');
+ expect(chart.tooltip.formatter([{axisValueLabel:'业务三部',seriesIndex:0,value:1234.56}])).toBe('业务三部：$1,234.56\n订单：$1,234.56\n备货：—');
  expect(chart.tooltip.valueFormatter(1234.56)).toBe('$1,234.56');expect(chart.tooltip.valueFormatter(null)).toBe('—')
  await dimensionSelect.setValue('month')
  expect(w.findComponent({name:'EChart'}).props('option').series[0].type).toBe('line')
- await w.findAll('select')[0]!.setValue('d1');await w.find('form').trigger('submit');await flushPromises()
- expect(get.mock.lastCall?.[0]).toMatchObject({departmentId:'d1',currency:'USD'})
+ await w.find('form').trigger('submit');await flushPromises()
+ expect(get.mock.lastCall?.[0]).toMatchObject({departmentId:undefined,currency:'USD'})
  w.unmount()
 })
 it('shows customer creation registrations with no order/quantity filter or FOP request',async()=>{
@@ -327,7 +326,7 @@ it('registration summary grants preserve date aggregates without personal dimens
  get.mockResolvedValue({...value,summaryOnly:true,rows:[],registrationCount:0})
  const w=mount(LocalDashboardAnalytics,{props:{chartId:'registrations',title:'客户注册统计'}});await flushPromises()
  const options=w.findAll('option').map(o=>o.text())
- expect(options).not.toContain('业务员');expect(options).toContain('业务部门');expect(options).toContain('月度趋势');expect(options).toContain('注册日期')
+ expect(options).not.toContain('业务员');expect(options).toContain('业务部门');expect(options).toContain('增长趋势');expect(options).toContain('注册日期')
  w.unmount()
 })
 
@@ -336,9 +335,9 @@ it('registration daily trends remain chronological, untruncated and keep month o
  get.mockResolvedValue({...value,rows,registrationCount:325})
  const w=mount(LocalDashboardAnalytics,{props:{chartId:'registrations',title:'客户注册统计'}});await flushPromises()
  const chart=w.findComponent({name:'EChart'}).props('option')
- expect(chart.xAxis.data).toEqual(rows.map(r=>r.label));expect(chart.series[0].type).toBe('line')
+ expect(chart.xAxis.data).toEqual(rows.map(r=>r.label));expect(chart.xAxis.axisLabel.formatter('2026-07-01')).toBe('07/01');expect(chart.series[0].type).toBe('line')
  expect(w.findAll('select').at(-1)!.element.value).toBe('day')
- expect(w.findAll('select').at(-1)!.findAll('option').map(o=>o.text())).toEqual(['注册日期','业务员','月度趋势'])
+ expect(w.findAll('select').at(-1)!.findAll('option').map(o=>o.text())).toEqual(['注册日期','业务员','增长趋势'])
  expect(w.text()).not.toContain('前 20 项');w.unmount()
 })
 it.each([
@@ -413,9 +412,11 @@ it.each(['order_volume','customer_orders','department_receipts','salesperson_rec
  get.mockResolvedValue({...value,warehouses:[{id:'01',name:'Hangzhou'},{id:'HNDGLB',name:'Shenzhen'}],currencies:['USD','CNY'],departments:[{id:'d1',name:'业务一部'},{id:'d2',name:'业务二部'}]})
  const w=mount(LocalDashboardAnalytics,{props:{chartId,title:'分析'}});await flushPromises()
  expect(get).toHaveBeenCalledTimes(1)
+ if(chartId==='department_receipts'){expect(w.find('[aria-label="业务部门"]').exists()).toBe(false)}else{
  await w.get('[aria-label="业务部门"]').setValue('d2');await flushPromises()
  expect(get).toHaveBeenCalledTimes(chartId==='registrations'?3:2);expect(get.mock.calls.some(([q])=>q.departmentId==='d2')).toBe(true)
- if(chartId!=='registrations'){
+ }
+ if(chartId!=='registrations'&&chartId!=='department_receipts'){
   const warehouse=w.get('select[aria-label="仓库"]')
   expect(warehouse.text()).toContain('HangZhou');expect(warehouse.text()).toContain('ShenZhen')
   get.mockResolvedValue({...value,orderCount:7,warehouses:[{id:'01',name:'Hangzhou'},{id:'HNDGLB',name:'Shenzhen'}],currencies:['USD','CNY']})
@@ -557,7 +558,7 @@ it.each([
  ['2026-11-30T17:00:00Z','2026-12-01','2026-12-01','2026-11-01','2026-11-30'],
 ])('applies receipt month shortcuts in business time at %s without changing another chart',async(now,start,end,previousStart,previousEnd)=>{
  vi.setSystemTime(new Date(now))
- const first=mount(LocalDashboardAnalytics,{props:{chartId:'department_receipts',title:'部门'}})
+ const first=mount(LocalDashboardAnalytics,{props:{chartId:'customer_orders',title:'客户'}})
  const other=mount(LocalDashboardAnalytics,{props:{chartId:'salesperson_receipts',title:'业务员'}})
  await flushPromises()
  const untouched=(other.find('input[type="date"]').element as HTMLInputElement).value
@@ -567,7 +568,7 @@ it.each([
  expect(get).toHaveBeenCalledTimes(alreadyCurrent?0:1)
  expect((first.find('input[type="date"]').element as HTMLInputElement).value).toBe(start)
  expect((first.findAll('input[type="date"]')[1]!.element as HTMLInputElement).value).toBe(end)
- expect((first.get('select[aria-label="业务部门"]').element as HTMLSelectElement).value).toBe('d1')
+ expect(first.find('select[aria-label="业务部门"]').exists()).toBe(true)
  expect((other.find('input[type="date"]').element as HTMLInputElement).value).toBe(untouched)
  get.mockClear()
  await first.findAll('.receipt-month-shortcuts button').find(b=>b.text()==='上月')!.trigger('click');await flushPromises()
@@ -583,7 +584,7 @@ it('offers registration month shortcuts using the registration date basis',async
 })
 
 it('avoids re-querying the selected receipt month and lets a newer month supersede a slow request',async()=>{
- const w=mount(LocalDashboardAnalytics,{props:{chartId:'department_receipts',title:'部门'}})
+ const w=mount(LocalDashboardAnalytics,{props:{chartId:'customer_orders',title:'客户'}})
  await flushPromises()
  const shortcuts=w.findAll('.receipt-month-shortcuts button')
  expect(shortcuts.map(b=>b.text())).toEqual(['近半年','本月','上月'])
@@ -740,16 +741,15 @@ it('defaults registrations to six months clipped to available coverage and disab
  w.unmount()
 })
 
-it.each(['registrations','department_receipts','salesperson_receipts','customer_orders','order_volume'] as const)('%s defaults monthly trends to six months with a single cached query',async chartId=>{
+it.each(['registrations','salesperson_receipts','customer_orders','order_volume'] as const)('%s defaults monthly trends to six months with a single cached query',async chartId=>{
  const w=mount(LocalDashboardAnalytics,{props:{chartId,title:'统计'}});await flushPromises()
  await w.findAll('.receipt-month-shortcuts button').find(b=>b.text()==='本月')!.trigger('click');await flushPromises()
  get.mockClear()
- if(chartId==='department_receipts')await w.get('.analysis-controls select').setValue('department')
  await w.get('.analysis-controls select').setValue('month');await flushPromises();await vi.advanceTimersByTimeAsync(400)
  expect(get).toHaveBeenCalledTimes(1)
  expect(get.mock.calls[0]![0]).toMatchObject({from:'2026-06-01',to:'2026-11-25'})
  expect(get.mock.calls[0]![1]).toEqual({force:false})
- expect(w.findAll('.receipt-month-shortcuts button').find(b=>b.text()==='近半年')!.attributes('aria-pressed')).toBe('true')
+ expect(w.findAll('.receipt-month-shortcuts button').find(b=>b.text()==='本月')!.attributes('aria-pressed')).toBe('true')
  w.unmount()
 })
 it('preserves longer custom dates on monthly selection and subsequent manual edits',async()=>{
@@ -765,7 +765,7 @@ it('preserves longer custom dates on monthly selection and subsequent manual edi
  w.unmount()
 })
 
-it('offers Saturday–Friday week shortcuts only for salesperson receipts without duplicate queries',async()=>{
+it('offers Saturday–Friday week shortcuts for salesperson and department receipts without duplicate queries',async()=>{
  vi.setSystemTime(new Date('2026-12-06T02:00:00Z'))
  const w=mount(LocalDashboardAnalytics,{props:{chartId:'salesperson_receipts',title:'业务员业绩分析'}});await flushPromises()
  const buttons=w.findAll('.receipt-month-shortcuts button')
@@ -780,9 +780,9 @@ it('offers Saturday–Friday week shortcuts only for salesperson receipts withou
  expect(buttons.find(b=>b.text()==='上周')!.attributes('aria-pressed')).toBe('true')
  w.unmount()
  const other=mount(LocalDashboardAnalytics,{props:{chartId:'department_receipts',title:'部门'}});await flushPromises()
- expect(other.findAll('.receipt-month-shortcuts button').map(b=>b.text())).toEqual(['近半年','本月','上月']);other.unmount()
+ expect(other.findAll('.receipt-month-shortcuts button').map(b=>b.text())).toEqual(['近半年','近四周']);other.unmount()
 })
-it('shows marketing total plus four independent monthly department lines only for marketing selection',async()=>{
+it('shows marketing total plus four independent monthly department bars only for marketing selection',async()=>{
  const departments=['一','二','三','四'].map((n,i)=>({id:`d${i+1}`,name:`业务${n}部`}))
  get.mockImplementation(async(q:any)=>({...value,chartId:'department_receipts',selectedDepartmentId:q.departmentId??'m',departments:[{id:'m',name:'营销中心'},...departments],chartLayout:{departments,people:[]},rows:[{...value.rows[0],currency:'USD',amount:'100',fulfillmentAmount:'80',fullStockAmount:'20'}],departmentMonthly:[{id:'2026-11',departmentId:'d1',amount:'100',fulfillmentAmount:'80',fullStockAmount:'20',orderCount:42}]}))
  const w=mount(LocalDashboardAnalytics,{props:{chartId:'department_receipts',title:'部门业绩分析'}});await flushPromises()
@@ -793,8 +793,8 @@ it('shows marketing total plus four independent monthly department lines only fo
  const calls=get.mock.calls.length
  await w.find('.analysis-controls select').setValue('department');await w.find('.analysis-controls select').setValue('month');await flushPromises()
  expect(get.mock.calls.length).toBe(calls)
- await w.get('select[aria-label="业务部门"]').setValue('d1');await vi.advanceTimersByTimeAsync(400);await flushPromises()
- expect(chart().series).toHaveLength(1)
+ expect(w.find('select[aria-label="业务部门"]').exists()).toBe(false)
+ expect(chart().series).toHaveLength(5)
  w.unmount()
 })
 
@@ -805,8 +805,8 @@ it.each([false,true])('defaults department performance to the shared six-month m
  get.mockResolvedValue({...value,defaultDepartmentId:'marketing',selectedDepartmentId:'marketing',departments:[{id:'marketing',name:'营销中心'},{id:'d1',name:'业务一部'}]})
  const w=mount(LocalDashboardAnalytics,{props:{chartId:'department_receipts',title:'部门业绩分析',workbench}});await flushPromises()
  expect(get.mock.calls[0]![0]).toMatchObject({from:'2026-06-01',to:'2026-11-25',departmentId:undefined,warehouseCode:undefined,comparison:undefined,currency:'USD'})
- expect((w.get('select[aria-label="业务部门"]').element as HTMLSelectElement).value).toBe('marketing')
- expect((w.get('select[aria-label="展示维度"]').element as HTMLSelectElement).value).toBe('month')
+ expect(w.find('select[aria-label="业务部门"]').exists()).toBe(false)
+ expect((w.get('select[aria-label="展示维度"]').element as HTMLSelectElement).value).toBe('department')
  expect(w.findAll('.receipt-month-shortcuts [aria-pressed="true"]').map(b=>b.text())).toEqual(['近半年'])
  expect(get).toHaveBeenCalledTimes(1)
  w.unmount();localStorage.clear()
@@ -847,6 +847,108 @@ it('keeps all four department receipts visible after switching from a single dep
   expect(chart().xAxis.data.filter((x:string)=>x.startsWith('业务'))).toEqual(expected.map(d=>d.name))
   expect(chart().series[0].data.filter(Boolean).map((x:any)=>x.value)).toEqual(expected.flatMap(d=>[Number(d.id.slice(1))*100,Number(d.id.slice(1))*100]))
   expect((w.get('select[aria-label="业务部门"]').element as HTMLSelectElement).value).toBe(selected)
+ }
+ w.unmount()
+})
+
+it('defaults to six monthly department bar groups while preserving optional curves',async()=>{
+ const departments=['一','二','三','四'].map((n,i)=>({id:`d${i+1}`,name:`业务${n}部`}))
+ get.mockResolvedValue({...value,chartId:'department_receipts',selectedDepartmentId:'m',departments:[{id:'m',name:'营销中心'},...departments],chartLayout:{departments,people:[]},rows:[{...value.rows[0],currency:'USD',amount:'100'},{...value.rows[0],dimension:'department',id:'d1',currency:'USD',amount:'100'}],departmentMonthly:[]})
+ const w=mount(LocalDashboardAnalytics,{props:{chartId:'department_receipts',title:'部门业绩分析'}});await flushPromises()
+ expect((w.get('select[aria-label="展示维度"]').element as HTMLSelectElement).value).toBe('department')
+ await w.findAll('.receipt-month-shortcuts button').find(b=>b.text()==='近半年')!.trigger('click');await flushPromises()
+ expect((w.get('select[aria-label="展示维度"]').element as HTMLSelectElement).value).toBe('department')
+ const option=w.findComponent({name:'EChart'}).props('option')
+ expect(option.xAxis.data).toHaveLength(6)
+ expect(option.series).toHaveLength(5)
+ expect(option.series.every((s:any)=>s.type==='bar'&&s.data.length===6)).toBe(true)
+ await w.get('select[aria-label="展示维度"]').setValue('month');await flushPromises()
+ expect(w.findComponent({name:'EChart'}).props('option').series.every((s:any)=>s.type==='line')).toBe(true)
+ await w.findAll('.receipt-month-shortcuts button').find(b=>b.text()==='近半年')!.trigger('click');await flushPromises()
+ expect((w.get('select[aria-label="展示维度"]').element as HTMLSelectElement).value).toBe('month')
+ w.unmount()
+})
+
+it('replaces the department warehouse filter with two monthly warehouse bars',async()=>{
+ get.mockResolvedValue({...value,chartId:'department_receipts',rows:[{...value.rows[0],currency:'USD',amount:'120'}],warehouseMonthly:[{id:'2026-11',warehouseCode:'01',amount:'80',orderCount:2},{id:'2026-11',warehouseCode:'HNDGLB',amount:'40',orderCount:1}]})
+ const w=mount(LocalDashboardAnalytics,{props:{chartId:'department_receipts',title:'部门业绩'}});await flushPromises()
+ expect(w.find('select[aria-label="仓库"]').exists()).toBe(false)
+ expect(get.mock.lastCall?.[0].warehouseCode).toBeUndefined()
+ await w.get('select[aria-label="展示维度"]').setValue('warehouse');await flushPromises()
+ const option=w.findComponent({name:'EChart'}).props('option')
+ expect(option.xAxis.data).toHaveLength(6)
+ expect(option.series.map((s:any)=>s.name)).toEqual(['杭州仓','深圳仓'])
+ expect(option.series.map((s:any)=>s.data.at(-1))).toEqual([80,40])
+ expect(option.series.every((s:any)=>s.type==='bar')).toBe(true)
+ w.unmount()
+})
+
+it('refreshes a legacy result missing warehouse monthly facts when switching to warehouse',async()=>{
+ const base={...value,chartId:'department_receipts',rows:[{...value.rows[0],currency:'USD',amount:'120'}]}
+ get.mockResolvedValue(base)
+ const w=mount(LocalDashboardAnalytics,{props:{chartId:'department_receipts',title:'部门业绩'}});await flushPromises()
+ get.mockResolvedValue({...base,warehouseMonthly:[{id:'2026-11',warehouseCode:'01',amount:'80',orderCount:2},{id:'2026-11',warehouseCode:'HNDGLB',amount:'40',orderCount:1}]})
+ await w.get('select[aria-label="展示维度"]').setValue('warehouse');await flushPromises()
+ expect(get.mock.lastCall?.[1]).toMatchObject({force:true})
+ expect(w.findComponent({name:'EChart'}).props('option').series.map((s:any)=>s.data.at(-1))).toEqual([80,40])
+ w.unmount()
+})
+
+it('omits department performance filters and lets the server resolve authorized scope on every query',async()=>{
+ get.mockResolvedValue({...value,selectedDepartmentId:'m',defaultDepartmentId:'m',departments:[{id:'m',name:'营销中心'}]})
+ const w=mount(LocalDashboardAnalytics,{props:{chartId:'department_receipts',title:'部门业绩'}});await flushPromises()
+ expect(w.find('select[aria-label="业务部门"]').exists()).toBe(false)
+ expect(get.mock.lastCall?.[0].departmentId).toBeUndefined()
+ await w.findAll('.receipt-month-shortcuts button').find(b=>b.text()==='近四周')!.trigger('click');await flushPromises()
+ expect(get.mock.lastCall?.[0].departmentId).toBeUndefined()
+ w.unmount()
+})
+
+it('offers six months and four Saturday-based weekly groups for department performance',async()=>{
+ const departments=['一','二','三','四'].map((n,i)=>({id:`d${i}`,name:`业务${n}部`}))
+ get.mockResolvedValue({...value,chartId:'department_receipts',selectedDepartmentId:'m',departments:[{id:'m',name:'营销中心'},...departments],chartLayout:{departments,people:[]},departmentMonthly:[],departmentWeekly:[],rows:[{...value.rows[0],currency:'USD',amount:'100'},{...value.rows[0],dimension:'department',currency:'USD',amount:'100'},{...value.rows[0],dimension:'week',id:'2026-11-21',currency:'USD',amount:'100'}]})
+ const w=mount(LocalDashboardAnalytics,{props:{chartId:'department_receipts',title:'部门业绩'}});await flushPromises()
+ await w.get('select[aria-label="展示维度"]').setValue('department');await flushPromises()
+ const buttons=w.findAll('.receipt-month-shortcuts button')
+ expect(buttons.map(b=>b.text())).toEqual(['近半年','近四周'])
+ await buttons[1]!.trigger('click');await flushPromises()
+ expect(get.mock.lastCall?.[0]).toMatchObject({from:'2026-10-31',to:'2026-11-25',departmentId:undefined})
+ const option=w.findComponent({name:'EChart'}).props('option')
+ expect(option.xAxis.data).toHaveLength(4)
+ expect(option.series).toHaveLength(5)
+ expect(option.series.every((s:any)=>s.type==='bar'&&s.data.length===4)).toBe(true)
+ await w.get('select[aria-label="展示维度"]').setValue('month');await flushPromises()
+ expect(w.get('select[aria-label="展示维度"]').text()).toContain('业绩趋势')
+ let trend=w.findComponent({name:'EChart'}).props('option')
+ expect(trend.xAxis.data).toHaveLength(4)
+ expect(trend.series.every((s:any)=>s.type==='line'&&s.data.length===4)).toBe(true)
+ await buttons[0]!.trigger('click');await flushPromises()
+ trend=w.findComponent({name:'EChart'}).props('option')
+ expect(trend.xAxis.data).toHaveLength(6)
+ expect(trend.series.every((s:any)=>s.type==='line')).toBe(true)
+ await buttons[1]!.trigger('click');await flushPromises()
+ expect((w.get('select[aria-label="展示维度"]').element as HTMLSelectElement).value).toBe('month')
+ w.unmount()
+})
+
+it('does not fall back to department totals when a four-week response lacks weekly facts',async()=>{
+ get.mockResolvedValue({...value,departmentWeekly:undefined,warehouseWeekly:undefined,rows:[{...value.rows[0],dimension:'department',currency:'USD',amount:'100'}]})
+ const w=mount(LocalDashboardAnalytics,{props:{chartId:'department_receipts',title:'部门业绩'}});await flushPromises()
+ await w.findAll('.receipt-month-shortcuts button').find(b=>b.text()==='近四周')!.trigger('click');await flushPromises()
+ expect(w.findComponent({name:'EChart'}).exists()).toBe(false)
+ expect(w.text()).toContain('分析数据加载失败')
+ w.unmount()
+})
+
+it('uses six months or four weeks for performance trend shortcuts and keeps period selection',async()=>{
+ vi.setSystemTime(new Date('2026-12-07T02:00:00Z'))
+ get.mockResolvedValue({...value,chartId:'salesperson_receipts',rows:[{dimension:'week',id:'2026-11-14',label:'2026-11-14',amount:'10',currency:'USD',orderCount:1,quantity:'1'}]})
+ const w=mount(LocalDashboardAnalytics,{props:{chartId:'salesperson_receipts',title:'业务员'}});await flushPromises()
+ await w.get('.analysis-controls select').setValue('month');await flushPromises()
+ for(const [name,from,to,count] of [['本月','2026-07-01','2026-12-07',6],['上月','2026-06-01','2026-11-30',6],['本周','2026-11-14','2026-12-07',4],['上周','2026-11-07','2026-12-04',4]] as const){
+  await w.findAll('.receipt-month-shortcuts button').find(b=>b.text()===name)!.trigger('click');await flushPromises();await vi.advanceTimersByTimeAsync(400);await flushPromises()
+  expect(get.mock.lastCall![0]).toMatchObject({from,to})
+  expect(w.findComponent({name:'EChart'}).props('option').xAxis.data).toHaveLength(count)
  }
  w.unmount()
 })

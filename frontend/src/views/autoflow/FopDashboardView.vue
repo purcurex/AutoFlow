@@ -414,14 +414,14 @@ const salespersonOption = computed(() => collectionsOption(salespersonSeries.val
       <template v-if="data?.localAnalytics">
         <LocalDashboardAnalytics data-dashboard-panel v-if="visible('registrations')" chart-id="registrations" :title='uiText("客户注册统计")' :available-window="data?.registrationWindow" />
         <LocalDashboardAnalytics data-dashboard-panel v-if="visible('department_receipts')" chart-id="department_receipts" :title='uiText("部门业绩分析")' />
-        <LocalDashboardAnalytics data-dashboard-panel v-if="visible('salesperson_receipts')" chart-id="salesperson_receipts" :title='uiText("业务员业绩分析")' />
-        <LocalDashboardAnalytics data-dashboard-panel v-if="visible('order_volume')" chart-id="order_volume" :title='uiText("订单量分析")' />
+        <LocalDashboardAnalytics data-dashboard-panel v-if="visible('salesperson_receipts')" chart-id="salesperson_receipts" :title='uiText("明细业绩分析")' />
         <LocalDashboardAnalytics data-dashboard-panel v-if="visible('customer_orders')" chart-id="customer_orders" :title='uiText("客户订单分析")' />
+        <LocalDashboardAnalytics data-dashboard-panel v-if="visible('order_volume')" chart-id="order_volume" :title='uiText("订单量分析")' />
       </template>
       <template v-if="!data?.localAnalytics && data?.analyticsConfigured === false">
         <template v-for="panel in [
-          { id: 'order_volume' as const, title: text('订单量分析', 'Order volume analysis') },
           { id: 'customer_orders' as const, title: text('客户订单分析', 'Customer order analysis') },
+          { id: 'order_volume' as const, title: text('订单量分析', 'Order volume analysis') },
         ]" :key="panel.id">
           <section v-if="visible(panel.id)" data-dashboard-panel class="dashboard-panel receipts-panel" :data-analytics-empty="panel.id">
             <header class="panel-top"><h2>{{ panel.title }}</h2></header>
@@ -430,8 +430,8 @@ const salespersonOption = computed(() => collectionsOption(salespersonSeries.val
         </template>
       </template>
       <template v-if="!data?.localAnalytics && data?.analyticsConfigured !== false">
-        <OrderVolumeAnalysis data-dashboard-panel v-if="visible('order_volume')" />
         <OrderVolumeAnalysis data-dashboard-panel v-if="visible('customer_orders')" customer />
+        <OrderVolumeAnalysis data-dashboard-panel v-if="visible('order_volume')" />
       </template>
       <p v-else-if="!data?.localAnalytics" class="dashboard-footnote">{{ text('日期筛选用于注册趋势，年份筛选用于回款分析。', 'Dates filter registrations; year filters collections.') }}</p>
       <FreightAnalysis data-dashboard-panel v-if="visible('freight')" />

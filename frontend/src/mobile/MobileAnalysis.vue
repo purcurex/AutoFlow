@@ -5,7 +5,7 @@ import { AppLayout } from '@/components/layout'
 import { getChartAccess,type EffectiveChartAccess,type ChartId } from '@/api/fop-chart-access'
 import MobileAnalysisPanel from './MobileAnalysisPanel.vue'
 const route=useRoute(),access=ref<EffectiveChartAccess[]>([]),busy=ref(true),error=ref('')
-const charts:{id:ChartId;title:string;note:string}[]=[{id:'registrations',title:'客户注册统计',note:'客户增长趋势'},{id:'department_receipts',title:'部门业绩分析',note:'收款业绩 · USD'},{id:'salesperson_receipts',title:'业务员业绩分析',note:'人员贡献 · USD'},{id:'order_volume',title:'订单量分析',note:'订单数与商品件数'},{id:'customer_orders',title:'客户订单分析',note:'客户业务贡献'},{id:'freight',title:'物流运费分析',note:'实际运费 · CNY'}]
+const charts:{id:ChartId;title:string;note:string}[]=[{id:'registrations',title:'客户注册统计',note:'客户增长趋势'},{id:'department_receipts',title:'部门业绩分析',note:'收款业绩 · USD'},{id:'salesperson_receipts',title:'明细业绩分析',note:'人员贡献 · USD'},{id:'order_volume',title:'订单量分析',note:'订单数与商品件数'},{id:'customer_orders',title:'客户订单分析',note:'客户业务贡献'},{id:'freight',title:'物流运费分析',note:'实际运费 · CNY'}]
 const allowed=computed(()=>charts.filter(c=>access.value.some(a=>a.chartId===c.id&&a.visible)))
 const panels=ref<HTMLElement>()
 async function load(){busy.value=true;error.value='';access.value=[];try{access.value=(await getChartAccess()).charts}catch(e){error.value=(e as {message?:string}).message||'无法读取图表权限，请重试'}finally{busy.value=false}}

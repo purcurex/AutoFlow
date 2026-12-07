@@ -66,3 +66,39 @@ it('returns department-month revenue aggregates from the same filtered source wi
  expect(q.sql).toContain('FROM filtered')
  expect(dashboardAnalyticsQuery(input).sql).not.toContain("'departmentMonthly'")
 })
+
+it('includes monthly warehouse revenue from the same filtered paid facts',()=>{
+ const q=dashboardAnalyticsQuery({...input,chartId:'department_receipts'})
+ expect(q.sql).toContain("'warehouseMonthly'")
+ expect(q.sql).toContain('warehouse_code "warehouseCode"')
+ expect(q.sql).toContain("FROM filtered GROUP BY warehouse_code,to_char(paid_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM')")
+})
+
+it('returns monthly employee revenue only within authorized non-summary facts',()=>{
+ const q=dashboardAnalyticsQuery({...input,chartId:'salesperson_receipts'})
+ expect(q.sql).toContain("'personMonthly'")
+ expect(q.sql).toContain('GROUP BY owner_employee_id,department_id,')
+ expect(q.params[2]).toEqual(['70'])
+ expect(dashboardAnalyticsQuery({...input,chartId:'salesperson_receipts',summaryOnly:true}).sql).not.toContain("'personMonthly'")
+})
+
+it('includes monthly and weekly warehouse revenue in salesperson analytics using the same filtered facts',()=>{
+ const q=dashboardAnalyticsQuery({...input,chartId:'salesperson_receipts'})
+ expect(q.sql).toContain("'warehouseMonthly'");expect(q.sql).toContain("'warehouseWeekly'")
+ expect(q.sql).toContain('FROM filtered GROUP BY warehouse_code,')
+ expect(q.params[2]).toEqual(['70'])
+})
+it('returns employee and warehouse count trends without monetary aggregates for order volume',()=>{
+ const q=dashboardAnalyticsQuery(input)
+ expect(q.sql).toContain("'personMonthly'");expect(q.sql).toContain("'personWeekly'")
+ expect(q.sql).toContain("'warehouseMonthly'");expect(q.sql).toContain('count(*)::int "orderCount",NULL::text amount')
+ expect(dashboardAnalyticsQuery({...input,summaryOnly:true}).sql).not.toContain("'personMonthly'")
+})
+it('ranks five customers by full selected-period revenue, never by order count',()=>{
+ const q=dashboardAnalyticsQuery({...input,chartId:'customer_orders'})
+ expect(q.sql).toContain("'customerRevenueTop'")
+ expect(q.sql).toContain('sum(order_amount) total')
+ expect(q.sql).toContain('HAVING count(order_amount)=count(*) ORDER BY total DESC,customer_id LIMIT 5')
+ expect(q.params[2]).toEqual(['70'])
+ expect(dashboardAnalyticsQuery({...input,chartId:'customer_orders',summaryOnly:true}).sql).not.toContain("'customerRevenueTop'")
+})
