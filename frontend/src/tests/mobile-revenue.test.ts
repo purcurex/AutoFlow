@@ -22,9 +22,9 @@ it('renders real monthly totals and requests the shared USD comparison query',as
  await wrapper.setProps({refreshKey:2,forceRefresh:true});await flushPromises();expect(mocks.query.mock.calls.at(-1)?.[1]).toEqual({force:true})
  wrapper.unmount()
 })
-it('does not query or invent totals without chart permission',async()=>{
- mocks.access.mockResolvedValue({charts:[]});const wrapper=mount(MobileRevenueCard);await flushPromises()
- expect(mocks.query).not.toHaveBeenCalled();expect(wrapper.text()).toContain('暂无业绩查看权限');expect(wrapper.get('.mobile-revenue-total').text()).toBe('—');wrapper.unmount()
+it('does not invent totals when the local endpoint denies chart permission',async()=>{
+ mocks.query.mockRejectedValue({statusCode:403,code:'chart_access_denied'});const wrapper=mount(MobileRevenueCard);await flushPromises()
+ expect(mocks.query).toHaveBeenCalledOnce();expect(mocks.access).not.toHaveBeenCalled();expect(wrapper.text()).toContain('暂无业绩查看权限');expect(wrapper.get('.mobile-revenue-total').text()).toBe('—');wrapper.unmount()
 })
 it('falls back to current-month totals when capture cannot support comparison',async()=>{
  mocks.query.mockRejectedValueOnce({code:'comparison_window_not_captured'})
@@ -49,4 +49,17 @@ it('waits for the home snapshot and refreshes once per accepted home refresh',as
 it('clears displayed revenue when permissions are revoked during refresh',async()=>{
  const wrapper=mount(MobileRevenueCard);await flushPromises();mocks.query.mockRejectedValue({statusCode:403})
  await wrapper.setProps({refreshKey:2});await flushPromises();expect(wrapper.get('.mobile-revenue-total').text()).toBe('—');wrapper.unmount()
+})
+
+it('loads local revenue even when the legacy FOP proxy preflight would fail',async()=>{
+ mocks.access.mockRejectedValue({code:'fop_proxy_user_required'})
+ const wrapper=mount(MobileRevenueCard);await flushPromises()
+ expect(mocks.access).not.toHaveBeenCalled()
+ expect(wrapper.get('.mobile-revenue-total').text()).toBe('$28,460.80');wrapper.unmount()
+})
+it('does not present summary-only grants as personal revenue',async()=>{
+ mocks.query.mockResolvedValue({summaryOnly:true,amountsByCurrency:[{currency:'USD',amount:'123'}]})
+ const wrapper=mount(MobileRevenueCard);await flushPromises()
+ expect(wrapper.get('.mobile-revenue-total').text()).toBe('—')
+ expect(wrapper.text()).toContain('暂无业绩查看权限');wrapper.unmount()
 })

@@ -25,3 +25,10 @@ it('toggles date ordering, resets pagination and preserves order with filters',a
  expect(autoflowApi.listRegisteredLeads).toHaveBeenLastCalledWith(expect.objectContaining({leadType:'manual',sortBy:'contactedOn',sortDirection:'desc'}))
  w.unmount()
 })
+
+it('offers exactly the six fixed product labels',async()=>{
+ const w=await setup();await w.findAll('button').find(b=>b.text().includes('新增线索'))!.trigger('click')
+ const field=w.get('select[aria-label="产品分类"]')
+ expect(field.findAll('option').slice(1).map(o=>o.text())).toEqual(['Home & Garden','Fashion & Apparel','Sports & Outdoors','Health & Beauty','Electronics & Accessories','Pet Supplies'])
+ await field.setValue('Pet Supplies');expect((field.element as HTMLSelectElement).value).toBe('Pet Supplies');w.unmount()
+})

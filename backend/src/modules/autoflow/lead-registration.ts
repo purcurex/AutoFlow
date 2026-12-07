@@ -1,3 +1,4 @@
+import { LEAD_PRODUCT_CATEGORIES } from './lead-product-categories'
 import { BadRequestException } from '@nestjs/common'
 import { Workbook } from 'exceljs'
 import { plainToInstance } from 'class-transformer'
@@ -9,6 +10,7 @@ export const leadColumns = [
 export async function leadTemplate() {
  const book=new Workbook();const sheet=book.addWorksheet('线索登记');sheet.columns=leadColumns.map(([header,key])=>({header,key,width:['storeUrl','facebook','currentFollowUp','nextFollowUpPlan'].includes(key)?38:20}));
  sheet.getRow(1).font={bold:true,color:{argb:'FFFFFFFF'}};sheet.getRow(1).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF4F67BF'}};sheet.views=[{state:'frozen',ySplit:1}];
+ for(let row=2;row<=1001;row++)sheet.getCell(row,6).dataValidation={type:'list',allowBlank:true,showErrorMessage:true,errorStyle:'stop',errorTitle:'产品分类无效',error:'请选择列表中的产品分类',formulae:['"'+LEAD_PRODUCT_CATEGORIES.map(c=>c.name).join(',')+'"']}
  sheet.getColumn('whatsapp').numFmt='@';
  sheet.getColumn('registeredOn').numFmt='yyyy-mm-dd';sheet.getColumn('contactedOn').numFmt='yyyy-mm-dd';
  return Buffer.from(await book.xlsx.writeBuffer())

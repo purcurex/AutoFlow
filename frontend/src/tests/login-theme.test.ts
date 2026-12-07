@@ -46,9 +46,10 @@ describe('login theme continuity', () => {
     { dark: false, query: '?redirect=%2F', expected: '/dashboard' },
     { dark: false, query: '?redirect=%2Fsettings', expected: '/settings' },
     { dark: false, query: '?redirect=%2F%2Fexample.com', expected: '/dashboard' },
-  ])('logs in directly to $expected with theme preserved (dark=$dark, query=$query)', async ({dark, query, expected}) => {
+  ])('logs in directly to $expected with business blue light theme (dark=$dark, query=$query)', async ({dark, query, expected}) => {
     const theme = useTheme()
     theme.setTheme(dark)
+    theme.setPalette('purple')
     const router = createRouter({ history: createMemoryHistory(), routes: [
       { path: '/login', component: LoginView },
       { path: '/', component: { template: '<div>Workspace</div>' } },
@@ -63,14 +64,16 @@ describe('login theme continuity', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(router.currentRoute.value.path).toBe(expected)
-    expect(document.documentElement.classList.contains('dark')).toBe(dark)
-    expect(localStorage.getItem('autoflow-theme')).toBe(dark ? 'dark' : 'light')
+    expect(document.documentElement.dataset.palette).toBe('blue')
+    expect(localStorage.getItem('autoflow-palette')).toBe('blue')
+    expect(document.documentElement.classList.contains('dark')).toBe(false)
+    expect(localStorage.getItem('autoflow-theme')).toBe('light')
     await useUserStore().logout()
-    expect(document.documentElement.classList.contains('dark')).toBe(dark)
+    expect(document.documentElement.classList.contains('dark')).toBe(false)
     vi.resetModules()
     const freshTheme = await import('@/composables/useTheme')
     freshTheme.initializeTheme()
-    expect(freshTheme.useTheme().isDark.value).toBe(dark)
+    expect(freshTheme.useTheme().isDark.value).toBe(false)
     wrapper.unmount()
   })
 })

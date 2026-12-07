@@ -91,7 +91,7 @@ it('includes monthly and weekly warehouse revenue in salesperson analytics using
 it('returns employee and warehouse count trends without monetary aggregates for order volume',()=>{
  const q=dashboardAnalyticsQuery(input)
  expect(q.sql).toContain("'personMonthly'");expect(q.sql).toContain("'personWeekly'")
- expect(q.sql).toContain("'warehouseMonthly'");expect(q.sql).toContain('count(*)::int "orderCount",NULL::text amount')
+ expect(q.sql).toContain("'warehouseMonthly'");expect(q.sql).toContain('count(*)::int "orderCount",NULL::text amount');expect(q.sql).toContain("'warehouseDaily'")
  expect(dashboardAnalyticsQuery({...input,summaryOnly:true}).sql).not.toContain("'personMonthly'")
 })
 it('ranks five customers by full selected-period revenue, never by order count',()=>{

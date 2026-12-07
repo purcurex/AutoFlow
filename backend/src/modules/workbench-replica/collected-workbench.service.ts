@@ -321,7 +321,7 @@ export class CollectedWorkbenchService {
 
   const c=await this.context(userId,undefined,{chartId:'department_receipts'},true)
   const authorizationVersion=createHash('sha256').update(JSON.stringify([c.user.id,c.user.sessionVersion,c.user.role,c.user.dataDisplayScope,effectiveWorkbenchRoles(c.user),businessScope(c.user),c.org.version,c.org.employeeIds,c.user.chartPermissions,c.batch.id,c.batch.tenant_id,c.batch.company_id,c.batch.workspace_owner_id])).digest('hex')
-  const version=createHash('sha256').update(JSON.stringify(['chart-grants-v20-customer-revenue-top','customer-monthly-top-v1','paid-zero-date-warning-v1','stock-volume-refund-exclusion-v1','stock-revenue-empty-refund-v1',authorizationVersion,localReadVersion(c.batch)])).digest('hex')
+  const version=createHash('sha256').update(JSON.stringify(['chart-grants-v21-order-daily','customer-monthly-top-v1','paid-zero-date-warning-v1','stock-volume-refund-exclusion-v1','stock-revenue-empty-refund-v1',authorizationVersion,localReadVersion(c.batch)])).digest('hex')
   return {cacheable:true,version,authorizationVersion}
  }
  async freightAnalytics(userId:string,query:LocalFreightQueryDto):Promise<Row>{

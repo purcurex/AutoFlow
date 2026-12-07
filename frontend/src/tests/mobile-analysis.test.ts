@@ -1,7 +1,7 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({ access: vi.fn(), query: {} as Record<string,string> }))
-vi.mock('@/api/fop-chart-access', () => ({ getChartAccess: mocks.access }))
+vi.mock('@/api/fop-dashboard', () => ({ getFopDashboardCharts: mocks.access,localDate:()=> '2026-12-07' }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: mocks.query }) }))
 vi.mock('@/components/layout', () => ({ AppLayout: { template: '<main><slot/></main>' } }))
 vi.mock('@/components/charts/LocalDashboardAnalytics.vue', () => ({ __esModule: true, default: { props: ['chartId','title'], template: '<article>{{title}}</article>' } }))
@@ -11,7 +11,7 @@ import MobileAnalysisPanel from '../mobile/MobileAnalysisPanel.vue'
 beforeEach(() => { mocks.query = {}; mocks.access.mockReset() })
 afterEach(() => vi.unstubAllGlobals())
 it('stacks permitted charts in PC order without a tab selector', async () => {
- mocks.access.mockResolvedValue({ charts: [
+ mocks.access.mockResolvedValue({ chartAccess: [
   { chartId:'freight',visible:true },{ chartId:'customer_orders',visible:true },
   { chartId:'registrations',visible:true },{ chartId:'department_receipts',visible:false },
  ] })
@@ -47,4 +47,21 @@ it('does not render charts when access fails', async () => {
  expect(wrapper.find('[role="alert"]').text()).toContain('暂时无法读取图表权限')
  expect(wrapper.findComponent(MobileAnalysisPanel).exists()).toBe(false)
  wrapper.unmount()
+})
+
+it('shows every permitted administrator chart from the local dashboard shell',async()=>{
+ const ids=['registrations','department_receipts','salesperson_receipts','order_volume','customer_orders','freight']
+ mocks.access.mockResolvedValue({localAnalytics:true,chartAccess:ids.map(chartId=>({chartId,visible:true}))})
+ const wrapper=mount(MobileAnalysis,{global:{stubs:{MobileAnalysisPanel:{props:['chartId'],template:'<section :data-chart="chartId"/>'}}}})
+ await flushPromises()
+ expect(wrapper.findAll('[data-chart]')).toHaveLength(6)
+ expect(mocks.access).toHaveBeenCalledWith({from:'2026-01-01',to:'2026-12-07',year:2026})
+ wrapper.unmount()
+})
+it('discards an old permission response after unmount',async()=>{
+ let resolve!:(value:unknown)=>void
+ mocks.access.mockReturnValue(new Promise(r=>{resolve=r}))
+ const wrapper=mount(MobileAnalysis);wrapper.unmount()
+ resolve({chartAccess:[{chartId:'registrations',visible:true}]});await flushPromises()
+ expect(wrapper.find('[data-chart]').exists()).toBe(false)
 })

@@ -17,6 +17,7 @@ export interface LocalAnalyticsResult {
  departmentWeekly?:{id:string;departmentId:string|null;departmentName?:string|null;amount:string|null;fulfillmentAmount?:string|null;fullStockAmount?:string|null;orderCount:number}[]
  warehouseMonthly?:{id:string;warehouseCode:string|null;quantity?:string|null;amount:string|null;fulfillmentAmount?:string|null;fullStockAmount?:string|null;orderCount:number}[]
  warehouseWeekly?:{id:string;warehouseCode:string|null;quantity?:string|null;amount:string|null;fulfillmentAmount?:string|null;fullStockAmount?:string|null;orderCount:number}[]
+ warehouseDaily?:{id:string;warehouseCode:string|null;quantity?:string|null;amount:string|null;fulfillmentAmount?:string|null;fullStockAmount?:string|null;orderCount:number}[]
  chartLayout?:ChartLayout
  fulfillmentOrderCount?:number
  fullStockAmount?:string|null

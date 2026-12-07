@@ -1,3 +1,4 @@
+import { installChunkRecovery } from './utils/chunk-recovery'
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import router from './router'
@@ -21,6 +22,7 @@ initializeTheme()
 installExternalLinkPolicy()
 setLocale(i18n.global.locale.value as 'zh-CN' | 'en')
 app.use(createPinia())
+installChunkRecovery(router)
 app.use(router)
 app.use(i18n)
 

@@ -1,3 +1,4 @@
+import { LEAD_PRODUCT_CATEGORIES } from '../lead-product-categories'
 import {
   IsIn,
   IsBoolean,
@@ -302,7 +303,7 @@ export class RegisterLeadDto {
  @IsUrl({ protocols: ['http','https'], require_protocol: true }) @MaxLength(500) storeUrl: string
  @IsString() @MinLength(1) @MaxLength(80) country: string
  @IsOptional() @IsString() @MaxLength(120) city?: string
- @IsOptional() @IsString() @MaxLength(120) category?: string
+ @IsOptional() @IsString() @IsIn(['',...LEAD_PRODUCT_CATEGORIES.map(c=>c.name)]) category?: string
  @IsOptional() @IsISO8601({ strict: true }) registeredOn?: string
  @IsOptional() @IsISO8601({ strict: true }) contactedOn?: string
  @IsOptional() @IsUrl({ protocols: ['http','https'], require_protocol: true }) @MaxLength(500) facebook?: string

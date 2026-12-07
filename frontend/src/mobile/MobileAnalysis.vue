@@ -1,14 +1,29 @@
 <script setup lang="ts">
-import { computed,onMounted,ref,nextTick } from 'vue'
+import { computed,onMounted,onBeforeUnmount,ref,nextTick } from 'vue'
 import { useRoute } from 'vue-router'
 import { AppLayout } from '@/components/layout'
-import { getChartAccess,type EffectiveChartAccess,type ChartId } from '@/api/fop-chart-access'
+import type { EffectiveChartAccess,ChartId } from '@/api/fop-chart-access'
+import { getFopDashboardCharts, localDate } from '@/api/fop-dashboard'
+import { captureSession,isCurrentSession,onSessionReset } from '@/utils/session'
 import MobileAnalysisPanel from './MobileAnalysisPanel.vue'
 const route=useRoute(),access=ref<EffectiveChartAccess[]>([]),busy=ref(true),error=ref('')
 const charts:{id:ChartId;title:string;note:string}[]=[{id:'registrations',title:'客户注册统计',note:'客户增长趋势'},{id:'department_receipts',title:'部门业绩分析',note:'收款业绩 · USD'},{id:'salesperson_receipts',title:'明细业绩分析',note:'人员贡献 · USD'},{id:'order_volume',title:'订单量分析',note:'订单数与商品件数'},{id:'customer_orders',title:'客户订单分析',note:'客户业务贡献'},{id:'freight',title:'物流运费分析',note:'实际运费 · CNY'}]
 const allowed=computed(()=>charts.filter(c=>access.value.some(a=>a.chartId===c.id&&a.visible)))
 const panels=ref<HTMLElement>()
-async function load(){busy.value=true;error.value='';access.value=[];try{access.value=(await getChartAccess()).charts}catch(e){error.value=(e as {message?:string}).message||'无法读取图表权限，请重试'}finally{busy.value=false}}
+let generation=0,disposed=false
+const off=onSessionReset(()=>{generation++;access.value=[];error.value='';busy.value=false})
+onBeforeUnmount(()=>{disposed=true;generation++;off()})
+async function load(){
+ const version=++generation,session=captureSession()
+ const current=()=>!disposed&&version===generation&&isCurrentSession(session)
+ busy.value=true;error.value='';access.value=[]
+ try{
+  const to=localDate(new Date())
+  const shell=await getFopDashboardCharts({from:`${to.slice(0,4)}-01-01`,to,year:Number(to.slice(0,4))})
+  if(current())access.value=shell.chartAccess??[]
+ }catch(e){if(current())error.value=(e as {message?:string}).message||'无法读取图表权限，请重试'}
+ finally{if(current())busy.value=false}
+}
 onMounted(async()=>{
  await load()
  await nextTick()

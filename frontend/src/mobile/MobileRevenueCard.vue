@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, watch, ref } from 'vue'
-import { getChartAccess } from '@/api/fop-chart-access'
 import { getLocalDashboardAnalytics, type LocalAnalyticsResult } from '@/api/local-dashboard-analytics'
 import { localDate } from '@/api/fop-dashboard'
 import { localQueryError, localQueryRetryDelay } from '@/api/fop-access'
@@ -28,12 +27,8 @@ async function load(force = false) {
  const version=++generation, session=captureSession()
  busy.value=true; error.value=''; unavailable.value=false; comparisonPending.value=false
  try {
-  const rights=await getChartAccess()
-  if(disposed||version!==generation||!isCurrentSession(session))return
-  // Use the same chart-level authorization and record scope as PC performance analysis.
-  if(!rights.charts.some(row=>row.chartId==='salesperson_receipts'&&row.visible&&!row.summaryOnly)) {
-   result.value=undefined;unavailable.value=true;return
-  }
+  // The local analytics endpoint enforces chart grants and record scope server-side.
+  if(access.value.chartVisibility?.salesperson_receipts===false){result.value=undefined;unavailable.value=true;return}
   const to=localDate(new Date()), query={chartId:'salesperson_receipts' as const,from:`${to.slice(0,7)}-01`,to,currency:'USD'}
   let value:LocalAnalyticsResult
   try { value=await getLocalDashboardAnalytics({...query,comparison:'month'},{force}) }
@@ -44,11 +39,13 @@ async function load(force = false) {
    value=await getLocalDashboardAnalytics(query,{force})
   }
   if(disposed||version!==generation||!isCurrentSession(session))return
+  if(value.summaryOnly){result.value=undefined;unavailable.value=true;return}
   result.value=value;emit('retry',analyticsIsStale(value)?10000:undefined)
  } catch(cause) {
   if(disposed||version!==generation||!isCurrentSession(session))return
   // Retain a same-scope successful snapshot on transient errors; never retain revoked access.
   if(isWorkbenchScopeError(cause))result.value=undefined
+  if((cause as {code?:string})?.code==='chart_access_denied'){result.value=undefined;unavailable.value=true;emit('retry',undefined);return}
   emit('retry',localQueryRetryDelay(cause))
   error.value=localQueryError(cause,true)
  } finally {if(!disposed&&version===generation&&isCurrentSession(session))busy.value=false}

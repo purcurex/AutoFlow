@@ -56,8 +56,18 @@ async function bootstrap() {
   // 生产环境：服务前端静态文件
   if (isProduction) {
     const frontendRoot = join(backendRoot, 'dist', 'public')
+    // Revalidate release entry points and never cache missing hashed chunks.
+    app.use((req: Request, res: Response, next: NextFunction) => {
+      if (req.path.startsWith('/assets/') || req.path === '/theme-init.js' || (!req.path.startsWith('/api') && !req.path.startsWith('/uploads') && (!req.path.includes('.') || req.path.endsWith('.html')))) {
+        res.setHeader('Cache-Control', 'no-store')
+      }
+      next()
+    })
     app.useStaticAssets(frontendRoot, {
       prefix: '/',
+      setHeaders: (res, filePath) => {
+        res.setHeader('Cache-Control', /[\\/]assets[\\/]/.test(filePath) ? 'public, max-age=31536000, immutable' : 'no-store')
+      },
     })
     app.use((req: Request, res: Response, next: NextFunction) => {
       const isFrontendRoute = req.method === 'GET'

@@ -19,3 +19,11 @@ it('validates lead date sorting fields and directions',async()=>{
  const errors=await validate(plainToInstance(ListLeadsQueryDto,{sortBy:'ownerUserId',sortDirection:'DESC NULLS FIRST'}))
  expect(errors.map(e=>e.property)).toEqual(expect.arrayContaining(['sortBy','sortDirection']))
 })
+
+it('accepts only the six registration categories or an empty selection',async()=>{
+ const base={brandName:'Demo',country:'US',storeUrl:'https://example.com'}
+ for(const category of ['Home & Garden','Fashion & Apparel','Sports & Outdoors','Health & Beauty','Electronics & Accessories','Pet Supplies',''])expect(await validate(plainToInstance(RegisterLeadDto,{...base,category}))).toHaveLength(0)
+ expect((await validate(plainToInstance(RegisterLeadDto,{...base,category:'Other'}))).map(e=>e.property)).toContain('category')
+ const rows=await readLeadWorkbook(await workbook([['客户名称','国家','店铺链接','产品分类'],['Demo','US','https://example.com','Other']]))
+ expect(rows[0].error).toContain('产品分类')
+})

@@ -169,6 +169,11 @@ export function dashboardAnalyticsQuery(o:DashboardAnalyticsOptions){
  CASE WHEN count(quantity)=count(*) THEN sum(quantity)::text END quantity
  FROM filtered GROUP BY warehouse_code,${trendPeriodSql('paid_at','week')}
  ) t),'[]'::jsonb),`:''}
+ ${o.chartId==='order_volume'&&!focus?`'warehouseDaily',coalesce((SELECT jsonb_agg(t ORDER BY t.id) FROM (
+ SELECT ${trendPeriodSql('paid_at','day')} id,warehouse_code "warehouseCode",count(*)::int "orderCount",NULL::text amount,
+ CASE WHEN count(quantity)=count(*) THEN sum(quantity)::text END quantity
+ FROM filtered GROUP BY warehouse_code,${trendPeriodSql('paid_at','day')}
+ ) t),'[]'::jsonb),`:''}
  ${o.chartId==='salesperson_receipts'&&!o.summaryOnly&&!focus?`'personMonthly',coalesce((SELECT jsonb_agg(t ORDER BY t.id,t."personId") FROM (
  SELECT to_char(paid_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM') id,owner_employee_id "personId",department_id "departmentId",count(*)::int "orderCount",
  CASE WHEN count(order_amount)=count(*) THEN sum(order_amount)::text END amount,

@@ -9,7 +9,7 @@ import { useTheme } from '@/composables/useTheme'
 const API_URL = import.meta.env.VITE_API_URL || '/api'
 
 export const useUserStore = defineStore('user', () => {
-  const { palette, isDark } = useTheme()
+  const { palette, isDark, setPalette, setTheme } = useTheme()
   const user = ref<User | null>(null)
   let profileFlight: Promise<void> | undefined
   onScopeDispose(onSessionReset(() => { user.value = null; profileFlight = undefined }))
@@ -42,6 +42,8 @@ export const useUserStore = defineStore('user', () => {
       return authApi.login({ email, password })
     })
     assertCurrentSession(session)
+    setPalette('blue')
+    setTheme(false)
     user.value = response.user
     localStorage.setItem('user', JSON.stringify(response.user))
     return response
@@ -59,6 +61,8 @@ export const useUserStore = defineStore('user', () => {
       return authApi.register({ email, username, password, verificationCode })
     })
     assertCurrentSession(session)
+    setPalette('blue')
+    setTheme(false)
     user.value = response.user
     localStorage.setItem('user', JSON.stringify(response.user))
     return response

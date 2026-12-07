@@ -6,7 +6,7 @@ vi.mock('@/api/local-dashboard-analytics',()=>({getLocalDashboardAnalytics:get,g
 vi.mock('@/utils/session',async original=>({...await original<object>(),onSessionReset:()=>()=>{}}))
 vi.mock('@/components/charts/EChart.vue',()=>({default:{name:'EChart',props:['option','label'],template:'<div data-chart />'}}))
 const value={departmentWeekly:[],warehouseWeekly:[],source:'local',asOf:'2026-11-12T00:00:00Z',summaryOnly:false,rows:[{dimension:'month',id:'2026-11',label:'2026-11',currency:null,orderCount:42,amount:null,quantity:'71'}],orderCount:42,departments:[{id:'d1',name:'业务一部'}],warehouses:[],currencies:[],missingCurrencyCount:42,missingAmountCount:0,missingPaidAtCount:2}
-it.each(['registrations','salesperson_receipts','customer_orders','order_volume'] as const)('%s keeps calendar shortcut axes stable and recalculates for a warehouse filter',async chartId=>{
+it.each(['registrations','salesperson_receipts','customer_orders'] as const)('%s keeps calendar shortcut axes stable and recalculates for a warehouse filter',async chartId=>{
  vi.setSystemTime(new Date('2026-11-25T02:00:00Z'))
  const monetary=['salesperson_receipts','customer_orders'].includes(chartId)
  const dimension=chartId==='registrations'?'day':chartId==='customer_orders'?'customer':'person'
@@ -741,7 +741,7 @@ it('defaults registrations to six months clipped to available coverage and disab
  w.unmount()
 })
 
-it.each(['registrations','salesperson_receipts','customer_orders','order_volume'] as const)('%s defaults monthly trends to six months with a single cached query',async chartId=>{
+it.each(['registrations','salesperson_receipts','customer_orders'] as const)('%s defaults monthly trends to six months with a single cached query',async chartId=>{
  const w=mount(LocalDashboardAnalytics,{props:{chartId,title:'统计'}});await flushPromises()
  await w.findAll('.receipt-month-shortcuts button').find(b=>b.text()==='本月')!.trigger('click');await flushPromises()
  get.mockClear()
@@ -949,6 +949,21 @@ it('uses six months or four weeks for performance trend shortcuts and keeps peri
   await w.findAll('.receipt-month-shortcuts button').find(b=>b.text()===name)!.trigger('click');await flushPromises();await vi.advanceTimersByTimeAsync(400);await flushPromises()
   expect(get.mock.lastCall![0]).toMatchObject({from,to})
   expect(w.findComponent({name:'EChart'}).props('option').xAxis.data).toHaveLength(count)
+ }
+ w.unmount()
+})
+
+it('order shortcuts query exact calendar periods and switch to daily company warehouse curves',async()=>{
+ vi.setSystemTime(new Date('2026-12-07T02:00:00Z'))
+ get.mockImplementation(async()=>({...value,chartId:'order_volume',selectedDepartmentId:'m',departments:[{id:'m',name:'营销中心'}],warehouseDaily:[],rows:[]}))
+ const w=mount(LocalDashboardAnalytics,{props:{chartId:'order_volume',title:'订单量'}});await flushPromises()
+ for(const [name,from,to,n] of [['本月','2026-12-01','2026-12-07',31],['上月','2026-11-01','2026-11-30',30],['上周','2026-11-28','2026-12-04',7],['本周','2026-12-05','2026-12-07',3]] as const){
+  await w.findAll('.receipt-month-shortcuts button').find(b=>b.text()===name)!.trigger('click');await flushPromises()
+  expect(get.mock.calls.at(-1)![0]).toMatchObject({from,to,departmentId:'m'})
+  expect((w.get('.analysis-controls select').element as HTMLSelectElement).value).toBe('month')
+  const option=w.findComponent({name:'EChart'}).props('option')
+  expect(option.xAxis.data).toHaveLength(n)
+  expect(option.series).toHaveLength(3)
  }
  w.unmount()
 })

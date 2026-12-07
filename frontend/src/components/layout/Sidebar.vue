@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { Calculator, GitBranch, LayoutDashboard, ListTodo, MessageSquareText, Settings, Shield, Sparkles, Users, Workflow } from 'lucide-vue-next'
+import { BriefcaseBusiness, Calculator, ChartNoAxesCombined, GitBranch, ListTodo, MessageSquareText, Settings, Shield, Sparkles, Users, Workflow } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { useWorkbenchAccess } from '@/composables/useWorkbenchAccess'
 import { useUserStore } from '@/stores'
@@ -18,8 +18,8 @@ const hasBusinessAccess = computed(() => (access.value?.businessRole ?? userStor
 // Business-wide collaboration access must never reveal system management.
 const canManage = computed(() => access.value?.isAdmin === true)
 const navItems = computed(() => [
-  { label: t('nav.overview'), to: '/dashboard', match: ['FopDashboard'], icon: LayoutDashboard },
-  { label: t('nav.dashboard'), to: '/', match: ['Dashboard', 'RoleWorkbench', 'WorkbenchAccessDenied'], icon: LayoutDashboard },
+  { label: t('nav.overview'), to: '/dashboard', match: ['FopDashboard'], icon: ChartNoAxesCombined },
+  { label: t('nav.dashboard'), to: '/', match: ['Dashboard', 'RoleWorkbench', 'WorkbenchAccessDenied'], icon: BriefcaseBusiness },
   { label: t('nav.workflows'), to: '/workflows/new', match: ['Workflows', 'NewWorkflow', 'ReviseWorkflow', 'WorkflowSourcing'], icon: Workflow },
   { label: t('nav.leads'), to: '/leads', match: ['Leads', 'LeadDetail'], icon: Users },
   { label: t('nav.opportunities'), to: '/opportunities', match: ['Opportunities', 'NewOpportunity', 'OpportunityDetail'], icon: GitBranch },

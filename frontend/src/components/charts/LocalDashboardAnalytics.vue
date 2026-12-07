@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { customerRevenueTrend } from '@/utils/customer-revenue-trend'
+import { orderVolumeDailyTrend } from '@/utils/order-volume-daily-trend'
 import { orderVolumeTrend } from '@/utils/order-volume-trend'
 import { registrationPersonTrend } from '@/utils/registration-person-trend'
 import { salespersonMonthlyTrend } from '@/utils/salesperson-monthly-trend'
@@ -54,10 +55,15 @@ function chooseComparison(){
 type DateShortcut=AnalyticsDateShortcut
 const receiptShortcut=ref<DateShortcut|''>(initialRange.shortcut)
 function quickReceiptRange(shortcut:DateShortcut='current',view=dimension.value){
- return (view==='month'?analyticsTrendRange:analyticsDateRange)(today.value,shortcut,{min:availableStart.value,max:availableEnd.value})
+ return (view==='month'&&props.chartId!=='order_volume'?analyticsTrendRange:analyticsDateRange)(today.value,shortcut,{min:availableStart.value,max:availableEnd.value})
 }
 function chooseReceiptRange(shortcut:DateShortcut='current'){
  today.value=localDate(new Date())
+ if(props.chartId==='order_volume'&&['current','previous','currentWeek','previousWeek'].includes(shortcut)){
+  dimension.value='month'
+  department.value=result.value?.departments.find(d=>d.name==='营销中心')?.id||department.value
+  warehouse.value=''
+ }
  const range=quickReceiptRange(shortcut)
  if(range.from>range.to)return
  receiptShortcut.value=shortcut
@@ -174,6 +180,7 @@ const baseOption=computed(()=>{
   const chart=customerRevenueTrend(result.value,appliedRange.value,trendGrain.value);if(chart)return chart
  }
  if(props.chartId==='order_volume'&&dimension.value==='month'&&result.value&&appliedRange.value){
+  if(['current','previous','currentWeek','previousWeek'].includes(receiptShortcut.value)){const daily=orderVolumeDailyTrend(result.value,appliedRange.value,receiptShortcut.value==='current'||receiptShortcut.value==='previous',metric.value==='quantity');if(daily)return daily}
   const chart=orderVolumeTrend(result.value,appliedRange.value,trendGrain.value,!!appliedQuery?.warehouseCode,metric.value==='quantity');if(chart)return chart
  }
  if(props.chartId==='salesperson_receipts'&&dimension.value==='month'&&result.value&&appliedRange.value){
@@ -213,7 +220,7 @@ const baseOption=computed(()=>{
 })
 const option=computed(()=>{
  const chart=baseOption.value
- const fixed=trendGrain.value!=='week'&&!result.value?.comparison?comparisonAxis(registration.value?registrationReference.value?.axisReference:result.value?.axisReference,appliedRange.value,dimension.value,monetary.value?'amount':registration.value?'registrations':metric.value==='quantity'?'quantity':'orders',monetary.value?'USD':undefined):undefined
+ const fixed=!(props.chartId==='order_volume'&&dimension.value==='month'&&['current','previous','currentWeek','previousWeek'].includes(receiptShortcut.value))&&trendGrain.value!=='week'&&!result.value?.comparison?comparisonAxis(registration.value?registrationReference.value?.axisReference:result.value?.axisReference,appliedRange.value,dimension.value,monetary.value?'amount':registration.value?'registrations':metric.value==='quantity'?'quantity':'orders',monetary.value?'USD':undefined):undefined
  if(fixed)return {...chart,...registration.value?{grid:{left:65,right:25,bottom:70,top:40,containLabel:false}}:{},yAxis:{...(chart.yAxis as Record<string,unknown>),...fixed}} as typeof chart
  if(!registration.value||!registrationReference.value)return chart
  return {...chart,grid:{left:65,right:25,bottom:70,top:40,containLabel:false},
