@@ -268,3 +268,12 @@ it('limits business department choices to Marketing and Sales I–IV in business
   expect(() => localEmployeeFilter(org, { departmentId: 'ops' })).toThrow('业务部门不在当前账号范围内')
   expect(localEmployeeFilter(org, {}).employeeIds).toEqual(['101'])
 })
+
+it('uses the same personal display scope for manager approval',async()=>{
+ const x=setup()
+ Object.assign(x.user,{role:UserRole.USER,businessRole:'department_manager',businessDepartmentId:'local-1',businessEmployeeId:'person-1',dataDisplayScope:'self',workbenchRoles:['sales']})
+ x.setOrg({...directory(),employeeIds:['101'],departmentId:'local-1'})
+ const result=await (x.service as any).realtimeContext('local-user',['sales'],{},true)
+ expect(result.currentScope.business.role).toBe('salesperson')
+ expect(result.currentScope.employeeFilter.employeeIds).toEqual(['101'])
+})

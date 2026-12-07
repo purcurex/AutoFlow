@@ -1,7 +1,7 @@
 {
-  "asOf": "2026-12-05T11:27:49.368Z",
+  "asOf": "2026-12-07T03:18:38.920Z",
   "initialization": "Run compiled migrations, do not import schema-reference.sql as initialization.",
-  "count": 86,
+  "count": 87,
   "migrations": [
     {
       "timestamp": "1784700000000",
@@ -346,6 +346,10 @@
     {
       "timestamp": "1796510000000",
       "name": "PublishedWorkbenchReads1796510000000"
+    },
+    {
+      "timestamp": "1796600000000",
+      "name": "CrmCustomerBinding1796600000000"
     }
   ],
   "sourceHashes": {
@@ -434,14 +438,15 @@
     "1796350000000-SharedProxyDirectory.ts": "09ffa0002b9c2bc994635f1ec14885974d76c6d8fa9d6dea228d376aec08a846",
     "1796430000000-MergedCollectedSync.ts": "a13a3d41a0ad2fb813fb22646e3229d92e6367a2941a1efd2e56af277eb3d5ea",
     "1796431000000-ExpireCollectedSyncQueue.ts": "c1dac46df7b6b140b5cdfe7e3dbfda7a11a26ff29164ca2b1d47a1f509ad3da6",
-    "1796510000000-PublishedWorkbenchReads.ts": "aa8bf3e6f29ad07123bef51f328e26083b15881396b8f1f396c9879c298dc36a"
+    "1796510000000-PublishedWorkbenchReads.ts": "aa8bf3e6f29ad07123bef51f328e26083b15881396b8f1f396c9879c298dc36a",
+    "1796600000000-CrmCustomerBinding.ts": "19d03cf8756d376722b4dcc8ed49a39317019b4ddfbb356f2ebc633013bfc6de"
   },
   "verification": {
     "emptyDatabase": true,
     "rerunExecuted": 0,
-    "tables": 115,
-    "indexes": 423,
-    "constraints": 694,
+    "tables": 119,
+    "indexes": 429,
+    "constraints": 710,
     "seedUsersBeforeBootstrap": 0,
     "bootstrapVerified": true,
     "invalidIndexes": 0,
@@ -456,6 +461,10 @@
     "ai_prompt_templates",
     "audit_events",
     "crm_activities",
+    "crm_customer_binding_audit",
+    "crm_customer_initializations",
+    "crm_customer_refs",
+    "crm_opportunity_leads",
     "fop_handoffs",
     "hz_fop_action_requests",
     "hz_fop_action_targets",

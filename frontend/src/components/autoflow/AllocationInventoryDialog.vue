@@ -8,11 +8,12 @@ import StockCopy from './StockCopy.vue'
 import { getAllocationInventory, type AllocationInventoryPage } from '@/api/allocation-inventory'
 import { fopAccessError } from '@/api/fop-access'
 import { captureSession, isCurrentSession, onSessionReset } from '@/utils/session'
-const props = withDefaults(defineProps<{ orderIds: string[]; warehouseCode?: string; queue?: 'allocation' | 'shipping' }>(), { queue: 'allocation' })
+const props = withDefaults(defineProps<{ orderSource?: 'stock' | 'fulfillment'; workbenchRole?: 'sales'|'dispatch'|'procurement'|'allocation'|'warehouse'; orderIds: string[]; warehouseCode?: string; queue?: 'allocation' | 'shipping' }>(), { queue: 'allocation' })
 const emit = defineEmits<{ close: [] }>()
 const { locale } = useI18n(), zh = computed(() => String(locale.value).startsWith('zh'))
 const text = (cn: string, en: string) => zh.value ? cn : en
 const selectedMode = computed(() => props.orderIds.length > 0)
+const customerSearch=ref(''), appliedCustomer=ref('')
 const search = ref(''), applied = ref(''), warehouse = ref(props.warehouseCode ?? '')
 const page = ref(1), result = ref<AllocationInventoryPage>(), loading = ref(false), error = ref('')
 let request = 0, closed = false
@@ -25,7 +26,7 @@ async function load() {
   if (!selectedMode.value && !applied.value) return
   loading.value = true
   try {
-    const next = await getAllocationInventory({ ...(selectedMode.value ? { mode: 'selected' as const, orderIds: [...props.orderIds] } : { mode: 'search' as const, search: applied.value }), queue: props.queue, warehouseCode: warehouse.value || undefined, page: page.value, pageSize: 50 })
+    const next = await getAllocationInventory({ ...(selectedMode.value ? { mode: 'selected' as const, orderIds: [...props.orderIds] } : { mode: 'search' as const, search: applied.value }), orderSource:props.orderSource,workbenchRole:props.workbenchRole,customerSearch:appliedCustomer.value||undefined,queue: props.queue, warehouseCode: warehouse.value || undefined, page: page.value, pageSize: 50 })
     if (closed || ticket !== request || !isCurrentSession(session)) return
     if (next.total > 0 && page.value > Math.ceil(next.total / 50)) { page.value = Math.ceil(next.total / 50); void load(); return }
     result.value = next
@@ -35,7 +36,7 @@ async function load() {
     error.value = code === 'inventory_orders_changed' ? text('订单进度已变化，请关闭弹窗、刷新清单后重新选择。', 'Orders have changed. Close, refresh the list and select again.') : fopAccessError(cause, zh.value)
   } finally { if (ticket === request && isCurrentSession(session)) loading.value = false }
 }
-function submit() { applied.value = search.value.trim(); page.value = 1; void load() }
+function submit() { appliedCustomer.value=customerSearch.value.trim(); applied.value = search.value.trim(); page.value = 1; void load() }
 watch(search, value => { if (!value.trim() && applied.value) { applied.value = ''; page.value = 1; void load() } })
 watch(warehouse, () => { page.value = 1; void load() })
 function changePage(next: number) { page.value = next; void load() }
@@ -48,14 +49,15 @@ onBeforeUnmount(() => { closed = true; request++; off() })
     <div class="inventory-context"><PackageSearch :size="18" /><div><strong>{{ selectedMode ? text(`已选 ${orderIds.length} 笔订单`, `${orderIds.length} selected orders`) : text('按 SKU 查询', 'Search by SKU') }}</strong><p>{{ selectedMode ? text('查询所选订单 SKU 的当前库存', 'Current inventory for selected order SKUs') : text('输入 SKU 查询当前库存', 'Search current inventory by SKU') }}</p></div></div>
     <form class="inventory-toolbar" @submit.prevent="submit">
       <label v-if="!selectedMode" class="inventory-search"><Search :size="16" /><input v-model="search" type="search" :aria-label="text('搜索库存 SKU', 'Search inventory SKU')" :placeholder="text('输入 SKU，支持模糊查询', 'Enter SKU text')" /></label>
-      <button v-if="!selectedMode" class="btn workbench-primary" :disabled="loading || !search.trim()">{{ text('查询', 'Search') }}</button>
+      <label class="inventory-search"><Search :size="16"/><input v-model="customerSearch" type="search" :aria-label="text('库存客户','Inventory customer')" :placeholder="text('客户名称（可选）','Customer name (optional)')" /></label>
+      <button class="btn workbench-primary" :disabled="loading || (!selectedMode && !search.trim())">{{ text('查询', 'Search') }}</button>
       <label class="inventory-warehouse">{{ text('仓库', 'Warehouse') }}<select v-model="warehouse" class="input" :aria-label="text('库存仓库', 'Inventory warehouse')"><option value="">{{ text('全部', 'All') }}</option><option value="HZ">{{ 'HangZhou' }}</option><option value="SZ">{{ 'ShenZhen' }}</option></select></label>
       <button type="button" class="btn btn-secondary workbench-refresh" :disabled="loading || !selectedMode && !applied" @click="load"><RefreshCw :size="14" :class="{ 'animate-spin': loading }" />{{ text('刷新', 'Refresh') }}</button>
     </form>
     <div class="inventory-results" :aria-busy="loading">
       <p v-if="error" class="inventory-error" role="alert">{{ error }}</p>
-      <table v-else-if="result?.items.length"><colgroup><col style="width:28%" /><col style="width:12%" /><col style="width:24%" /><col style="width:12%" /><col style="width:12%" /><col style="width:12%" /></colgroup><thead><tr><th>{{ text('商品 / SKU', 'Product / SKU') }}</th><th>{{ text('仓库', 'Warehouse') }}</th><th>{{ text('库存归属', 'Inventory owner') }}</th><th>{{ text('在库数量', 'On hand') }}</th><th>{{ text('配货占用', 'Allocated') }}</th><th>{{ text('实物余量', 'Physical balance') }}</th></tr></thead>
-        <tbody><tr v-for="row in result.items" :key="row.id"><td><p class="product-name" :title="row.name">{{ row.name }}</p><StockCopy :value="row.sku" /></td><td>{{ warehouseName(row.warehouse) }}</td><td><span class="pool-tag" :class="{ dedicated: row.customer }">{{ row.pool === 'unknown' ? '—' : row.customer ? text('客户专属', 'Customer stock') : text('公共库存', 'Public inventory') }}</span><p v-if="row.customer" class="customer-name">{{ row.customer.name }}</p></td><td class="quantity">{{ row.onHand?.toLocaleString() ?? '—' }}</td><td class="quantity muted">{{ row.occupied?.toLocaleString() ?? '—' }}</td><td class="quantity balance" :class="{ zero: row.free === 0 }">{{ row.free?.toLocaleString() ?? '—' }}</td></tr></tbody>
+      <table v-else-if="result?.items.length"><colgroup><col style="width:32%" /><col style="width:15%" /><col style="width:29%" /><col style="width:14%" /><col style="width:10%" /></colgroup><thead><tr><th>{{ text('商品 / SKU', 'Product / SKU') }}</th><th>{{ text('仓库', 'Warehouse') }}</th><th>{{ text('库存归属', 'Inventory owner') }}</th><th>{{ text('在库数量', 'On hand') }}</th><th>{{ text('单位', 'Unit') }}</th></tr></thead>
+        <tbody><tr v-for="row in result.items" :key="row.id"><td><p class="product-name" :title="row.name">{{ row.name }}</p><StockCopy :value="row.sku" /></td><td>{{ warehouseName(row.warehouse) }}</td><td><span class="pool-tag" :class="{ dedicated: row.customer }">{{ row.pool === 'unknown' ? '—' : row.customer ? text('客户专属', 'Customer stock') : text('公共库存', 'Public inventory') }}</span><p v-if="row.customer" class="customer-name">{{ row.customer.name }}</p></td><td class="quantity">{{ row.onHand?.toLocaleString() ?? '—' }}</td><td>{{ row.baseUnit || '—' }}</td></tr></tbody>
       </table>
       <div v-else class="inventory-empty"><PackageSearch :size="30" /><p>{{ loading ? text('正在查询库存…', 'Loading inventory…') : result ? text('没有符合条件的库存项目', 'No matching inventory scopes') : text('输入 SKU 后查询库存', 'Enter a SKU to query inventory') }}</p></div>
     </div>

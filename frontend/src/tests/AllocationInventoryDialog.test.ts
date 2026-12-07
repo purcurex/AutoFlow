@@ -48,3 +48,15 @@ it('does not present errors as zero and discards results arriving after session 
   const next = await setup(['o1']); invalidateSession(); finish(page); await flushPromises()
   expect(next.emitted('close')).toBeTruthy(); expect(next.find('tbody').exists()).toBe(false); next.unmount()
 })
+
+it('forwards customer search and the actual workbench role without requiring selected orders', async () => {
+  const w = await setup()
+  await w.setProps({ workbenchRole: 'sales' })
+  await w.get('input[aria-label="搜索库存 SKU"]').setValue(' HZ220 ')
+  await w.get('input[aria-label="库存客户"]').setValue(' Customer One ')
+  await w.get('form').trigger('submit'); await flushPromises()
+  expect(getAllocationInventory).toHaveBeenLastCalledWith(expect.objectContaining({ mode: 'search', search: 'HZ220', customerSearch: 'Customer One', workbenchRole: 'sales' }))
+  expect(w.text()).not.toContain('配货占用')
+  expect(w.text()).toContain('单位')
+  w.unmount()
+})

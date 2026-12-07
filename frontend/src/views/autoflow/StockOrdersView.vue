@@ -34,6 +34,7 @@ import WorkbenchTaskHeading from '@/components/autoflow/WorkbenchTaskHeading.vue
 import StockCopy from '@/components/autoflow/StockCopy.vue'
 import SupplierFollowUpDialog from '@/components/autoflow/SupplierFollowUpDialog.vue'
 import { useOnline } from '@vueuse/core'
+import AllocationInventoryDialog from '@/components/autoflow/AllocationInventoryDialog.vue'
 import StockInventoryDialog from '@/components/autoflow/StockInventoryDialog.vue'
 import { exportStockOrders, getStockOrders, stockTypes, stockStatuses, stockOrderStatuses, stockLifecycles, type StockFilters, type StockPage, type StockQuery, type StockSortField } from '@/api/fop-stock'
 import { fopAccessError } from '@/api/fop-access'
@@ -61,6 +62,8 @@ const query = computed<StockQuery>(() => ({ ...filters.value, page: Math.max(1, 
 const currentTime = ref(Date.now())
 const search = ref(scalar('search')), result = ref<StockPage>(), loading = ref(false), error = ref(''), selected = ref<string[]>([]), inventoryOpen = ref(false), exporting = ref(false), exportError = ref('')
 const unavailable = computed(() => isUncollectedPage(result.value))
+const currentInventoryOpen=ref(false)
+const currentInventorySelection=ref<string[]>([])
 const inventorySelection = ref<string[]>()
 function openInventory() { inventorySelection.value = selected.value.length ? [...selected.value] : undefined; inventoryOpen.value = true }
 let listController: AbortController | undefined
@@ -85,7 +88,7 @@ async function load(refresh = false) {
     emit('filter-labels', [...next.departments, ...next.items.flatMap(row => row.owner ? [row.owner] : [])])
     selected.value = selected.value.filter(id => next.items.some(r => r.id === id))
   } catch (cause) {
-    if (!disposed && ticket === request && isCurrentSession(session)) { localDisplay.failure(cause); selected.value = []; error.value = fopAccessError(cause, zh.value); inventoryOpen.value = false; followUpOrder.value = undefined }
+    if (!disposed && ticket === request && isCurrentSession(session)) { localDisplay.failure(cause); selected.value = []; error.value = fopAccessError(cause, zh.value); inventoryOpen.value = false; currentInventoryOpen.value=false; followUpOrder.value = undefined }
   } finally { if (ticket === request && isCurrentSession(session)) loading.value = false }
 }
 function update(values: Record<string, string | number | undefined>) {
@@ -97,7 +100,7 @@ const sortIcon = (field: StockSortField) => sortBy.value !== field ? ArrowUpDown
 function choose(event: Event, key: string) { void update({ [key]: (event.target as HTMLSelectElement).value || undefined, ...(key === 'departmentId' ? { ownerId: undefined } : {}) }) }
 function submit() { void update({ search: search.value.trim() || undefined }) }
 watch(search, value => { if (!value.trim() && filters.value.search) submit() })
-watch(query, () => { search.value = scalar('search'); selected.value = []; inventoryOpen.value = false; followUpOrder.value = undefined; exportController?.abort(); exporting.value = false; exportError.value = ''; void load() }, { immediate: true })
+watch(query, () => { search.value = scalar('search'); selected.value = []; inventoryOpen.value = false; currentInventoryOpen.value=false; followUpOrder.value = undefined; exportController?.abort(); exporting.value = false; exportError.value = ''; void load() }, { immediate: true })
 function selectAll() { selected.value = allSelected.value ? [] : result.value?.items.map(r => r.id) ?? [] }
 async function download(mode: 'selected' | 'filtered') {
   if (exporting.value || loading.value || !result.value?.total || mode === 'selected' && !selected.value.length) return
@@ -111,7 +114,7 @@ async function download(mode: 'selected' | 'filtered') {
   } catch (cause) { if (!disposed && !controller.signal.aborted && isCurrentSession(session)) exportError.value = fopExportError(cause, zh.value) }
   finally { if (exportController === controller) exporting.value = false }
 }
-const off = onSessionReset(() => { request++; listController?.abort(); result.value = undefined; selected.value = []; inventoryOpen.value = false; followUpOrder.value = undefined; exportController?.abort(); exporting.value = false; loading.value = false; error.value = ''; exportError.value = '' })
+const off = onSessionReset(() => { request++; listController?.abort(); result.value = undefined; selected.value = []; inventoryOpen.value = false; currentInventoryOpen.value=false; followUpOrder.value = undefined; exportController?.abort(); exporting.value = false; loading.value = false; error.value = ''; exportError.value = '' })
 onBeforeUnmount(() => { disposed = true; request++; listController?.abort(); off(); exportController?.abort() })
 const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProductExpanded, toggleAllProducts } = useProductExpansion(() => result.value?.items ?? [], row => row.items)
 </script>
@@ -143,7 +146,7 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
         </div>
       </form>
       <WorkbenchListActions :selected-count="selected.length" @clear="selected = []"><ProductExpansionButton :expanded="allProductsExpanded" :disabled="loading || exporting || !hasExpandableProducts" @toggle="toggleAllProducts" />
-        <button type="button" class="workbench-button" :disabled="loading" @click="openInventory"><PackageSearch :size="15" />{{ text('查询备货库存', 'Stock inventory') }}</button>
+        <button type="button" class="workbench-button" :disabled="loading" @click="openInventory"><PackageSearch :size="15" />{{ text('查询备货库存', 'Stock inventory') }}</button><button type="button" class="workbench-button" @click="currentInventorySelection=[...selected]; currentInventoryOpen=true"><PackageSearch :size="15"/>{{text('查询即时库存','Current inventory')}}</button>
         <template #pagination><WorkbenchPagination :total="result?.total" :page="query.page" :page-size="query.pageSize" :pages="pages" :disabled="loading || exporting || !result" @page="update({ page: $event })" @page-size="update({ pageSize: $event, page: 1 })" /></template>
       </WorkbenchListActions>
       <p v-if="exportError" class="stock-error workbench-feedback" role="alert">{{ exportError }}</p>
@@ -155,7 +158,8 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
 
     </div>
     <SupplierFollowUpDialog v-if="followUpOrder" :key="followUpOrder.id" :order-id="followUpOrder.id" :order-number="followUpOrder.stockNumber" source-kind="stock" @close="followUpOrder = undefined" />
-    <StockInventoryDialog v-if="inventoryOpen" :order-ids="inventorySelection" :queue="props.procurement ? 'procurement' : 'all'" @close="inventoryOpen = false" />
+    <AllocationInventoryDialog v-if="currentInventoryOpen" :order-ids="currentInventorySelection" order-source="stock" :workbench-role="props.procurement?'procurement':'sales'" @close="currentInventoryOpen=false" />
+    <StockInventoryDialog v-if="inventoryOpen" :department-id="filters.departmentId" :owner-id="filters.ownerId" :order-ids="inventorySelection" :queue="props.procurement ? 'procurement' : 'all'" @close="inventoryOpen = false" />
   </section>
 </template>
 

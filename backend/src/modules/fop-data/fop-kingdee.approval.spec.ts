@@ -6,7 +6,7 @@ const order = { id: '1001', billno: 'TO261028036138', billstatus: 'B', hzkj_orde
 function setup(change: any = {}) {
   const current = { ...order, modifytime: '2026-11-16 10:00:00', hzkj_orders_billentry: [], ...change }
   const call = jest.fn(async (key: string, _body?: unknown, _mutate?: boolean, _key?: string): Promise<any> => {
-    if (key === 'FOP_KINGDEE_ANALYTICS_PERMISSIONS_URL') return { subject: identity, grants: { orders: ['100000'] }, approvalActions: ['allocation_review'] }
+    if (key === 'FOP_KINGDEE_ANALYTICS_PERMISSIONS_URL') return { subject: identity, grants: { orders: ['100000'] }, approvalActions: ['review'] }
     if (key === 'FOP_APPROVAL_ORDER_LIST_URL') return { totalCount: 1, rows: [{ ...current, org_id: current.hzkj_org.id }] }
     if (key === 'FOP_KINGDEE_ORDER_DETAIL_URL') return { totalCount: 1, rows: [{ ...current, modifytime: '2026-11-16 10:00:00' }] }
     if (key === 'FOP_KINGDEE_FULFILLMENT_AUDIT_URL') { current.billstatus = 'C'; return { successCount: '1', failCount: '0', totalCount: '1', result: [{ id: '1001', number: order.billno, billStatus: true, errors: [] }] } }
@@ -43,36 +43,6 @@ describe('published Kingdee approval APIs', () => {
   })
 })
 
-describe('allocation receipts and source readback', () => {
-  function allocation(result: string, oldCancelledDispatch = false) {
-    let status = 'B'
-    const source = { ...order, org_id: '100000', hzkj_orders_billentry: [], modifytime: '2026-11-16 10:00:00', billstatus: 'C', hzkj_orderstatus: '3' }
-    const call = jest.fn(async (key: string): Promise<any> => {
-      if (key === 'FOP_KINGDEE_ANALYTICS_PERMISSIONS_URL') return { subject: identity, grants: { orders: ['100000'] }, approvalActions: ['allocation_review'] }
-      if (key === 'FOP_APPROVAL_ORDER_LIST_URL') return { totalCount: 1, rows: [source] }
-      if (key === 'FOP_APPROVAL_ALLOCATION_LIST_URL') return { pageNo: 1, totalCount: 1, lastPage: true, rows: [{ id: '2001', billno: 'AO261028000404', billstatus: status, org_id: '100000', hzkj_order_id: '1001', hzkj_order_no: source.billno, hzkj_alloc_status: 'completed', hzkj_alloc_entry: [] }] }
-      if (key === 'FOP_APPROVAL_DISPATCH_LIST_URL') return { pageNo: 1, totalCount: oldCancelledDispatch ? 2 : 1, lastPage: true, rows: [{ id: '3001', billno: 'FY261028000206', billstatus: 'C', org_id: '100000', hzkj_order_no: source.billno, hzkj_logisticstrackentry: [] }, ...(oldCancelledDispatch ? [{ id: '3002', billno: 'FY-old', billstatus: 'A', hzkj_ship_block_state: 'CANCELLED', org_id: '100000', hzkj_order_no: source.billno, hzkj_logisticstrackentry: [] }] : [])] }
-      if (key === 'FOP_KINGDEE_ALLOCATION_TARGETS_URL') return { subject: identity, items: status === 'C' ? [] : [{ id: '2001', number: 'AO261028000404', status, tenantId: identity.tenantId, orderId: '1001', entity: 'hzkj_alloc_bill', version: 'v1', eligible: true, reason: null }] }
-      if (key === 'FOP_KINGDEE_ALLOCATION_AUDIT_URL') { if (result === 'approved') status = 'C'; return { status: result, message: result === 'failed' ? '平台业务校验未通过' : '审核成功', warning: result === 'approved' ? '通知后续业务待完成' : null } }
-      throw Error(key)
-    })
-    return { adapter: new KingdeeNativeApprovalAdapter(['100000'], 'hyperzone.test', call), call }
-  }
-  it('ignores an intercepted/cancelled old dispatch when its replacement is approved', async () => {
-    const { adapter } = allocation('approved', true)
-    const ctx = await adapter.context(identity, scope, 'allocation_review', '1001')
-    expect(ctx.targets[0].eligible).toBe(true)
-    expect(ctx.order.dispatchDocuments).toHaveLength(1)
-  })
-  it.each(['approved','failed','blocked','unknown'])('decodes allocation %s without replaying a write', async status => {
-    const { adapter, call } = allocation(status)
-    const t = (await adapter.context(identity, scope, 'allocation_review', '1001')).targets[0]
-    const r = await adapter.approve(identity, { ...t, operation: 'audit', idempotencyKey: 'b'.repeat(64), requestId: 'request', actorAccountId: 'account', currentScope: scope })
-    expect(r.status).toBe(status)
-    expect(call.mock.calls.filter(c => c[0] === 'FOP_KINGDEE_ALLOCATION_AUDIT_URL')).toHaveLength(1)
-    if (status === 'approved') { expect(r.readback?.documentId).toBe('2001'); expect(r.warning).toBe('通知后续业务待完成') }
-    else expect(r.readback).toBeUndefined()
-  })
   it('returns the FOP validation reason from a failed standard receipt', async () => {
     const { adapter, call } = setup()
     const original = call.getMockImplementation()!
@@ -80,10 +50,49 @@ describe('allocation receipts and source readback', () => {
     const t = (await adapter.context(identity, scope, 'review', '1001')).targets[0]
     expect(await adapter.approve(identity, { ...t, operation: 'audit', idempotencyKey: 'b'.repeat(64), requestId: 'request', actorAccountId: 'account', currentScope: scope })).toMatchObject({ status: 'failed', message: '地址校验未通过' })
   })
-})
 it('supports sample-order review with the same realtime scope and audit gates',async()=>{
  const {adapter}=setup({hzkj_billtype:{number:'hzkj_orders_BT_Sample'}})
  expect((await adapter.context(identity,scope,'review','1001')).targets[0].eligible).toBe(true)
  await expect(setup({hzkj_billtype:{number:'stock'}}).adapter.context(identity,scope,'review','1001')).rejects.toThrow()
  expect((await setup({hzkj_billtype:{number:'hzkj_orders_BT_Sample'},hzkj_receipt_status:'0'}).adapter.context(identity,scope,'review','1001')).targets[0].eligible).toBe(false)
+})
+it('allows an explicitly zero sample without a receipt but never treats missing amount as zero',async()=>{
+ const sample={hzkj_billtype:{number:'hzkj_orders_BT_Sample'},hzkj_receipt_status:'0'}
+ expect((await setup({...sample,hzkj_total_amount:'0.00'}).adapter.context(identity,scope,'review','1001')).targets[0].eligible).toBe(true)
+ expect((await setup(sample).adapter.context(identity,scope,'review','1001')).targets[0].eligible).toBe(false)
+})
+it('rejects allocation preflight before making any API call',async()=>{
+ const {adapter,call}=setup()
+ await expect(adapter.context(identity,scope,'allocation_review','1001')).rejects.toThrow()
+ expect(call).not.toHaveBeenCalled()
+})
+
+it.each([
+ {role:'salesperson',employeeId:'88',allowed:['88'],owner:'88',ok:true},
+ {role:'salesperson',employeeId:'88',allowed:['88','99'],owner:'99',ok:false},
+ {role:'department_manager',employeeId:'77',allowed:['88','99'],owner:'99',ok:true},
+ {role:'department_manager',employeeId:'77',allowed:['88'],owner:'99',ok:false},
+ {role:'department_manager',employeeId:'77',allowed:null,owner:'99',ok:false},
+ {role:'admin',employeeId:null,allowed:null,owner:'99',ok:true},
+])('enforces role owner boundaries %j',async row=>{
+ const {adapter}=setup({hzkj_operator:{id:row.owner}})
+ const currentScope:any={...scope,business:{role:row.role,employeeId:row.employeeId,departmentId:'d1'},employeeFilter:{employeeIds:row.allowed,version:'scope'}}
+ const task=adapter.context(identity,currentScope,'review','1001')
+ if(row.ok)expect((await task).targets[0].eligible).toBe(true);else await expect(task).rejects.toThrow()
+})
+it.each([undefined, []])('uses order visibility without a separate audit grant %j',async approvalActions=>{
+ const {adapter,call}=setup();const original=call.getMockImplementation()!
+ call.mockImplementation(async(key,...args)=>key==='FOP_KINGDEE_ANALYTICS_PERMISSIONS_URL'?{subject:identity,grants:{orders:['100000']},approvalActions}:original(key,...args))
+ expect((await adapter.context(identity,scope,'review','1001')).targets[0].eligible).toBe(true)
+ expect(call.mock.calls.some(c=>c[2]===true)).toBe(false)
+})
+
+it('allows company admin to approve an unassigned order but rejects unassigned employee access',async()=>{
+ const {adapter}=setup({hzkj_operator:{id:''}})
+ expect((await adapter.context(identity,{...scope,employeeFilter:{employeeIds:null,version:'all'}},'review','1001')).targets[0].eligible).toBe(true)
+ await expect(adapter.context(identity,{...scope,business:{role:'salesperson',employeeId:'88',departmentId:'d'}},'review','1001')).rejects.toThrow()
+})
+it.each([{hzkj_total_amount:1},{hzkj_total_amount:null},{hzkj_total_amount:''},{hzkj_total_amount:0,billstatus:'A'},{hzkj_total_amount:0,hzkj_use_status:'0'},{hzkj_total_amount:0,hzkj_orderstatus:'1'}])('does not bypass other sample approval gates %j',async change=>{
+ const {adapter}=setup({hzkj_billtype:{number:'hzkj_orders_BT_Sample'},hzkj_receipt_status:'0',...change})
+ expect((await adapter.context(identity,scope,'review','1001')).targets[0].eligible).toBe(false)
 })

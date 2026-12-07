@@ -196,17 +196,18 @@ export class CollectedWorkbenchService {
   }
  }
  async inventory(userId:string,query:Row,kind:'reserved'|'current'){
-  const role:WorkbenchRole=kind==='current'?(query.queue==='shipping'?'warehouse':'allocation'):(query.queue==='procurement'?'procurement':'sales')
+  const role:WorkbenchRole=query.workbenchRole??(kind==='current'?(query.queue==='shipping'?'warehouse':'allocation'):(query.queue==='procurement'?'procurement':'sales'))
   const c=await this.context(userId,role,query)
   if(this.config.get('FOP_MANUAL_INVENTORY_ENABLED')!=='true')throw new ServiceUnavailableException({code:'fop_feature_not_configured',message:'库存查询暂不可用'})
   const members=c.org.members.filter(m=>c.filter.employeeIds===null||c.filter.employeeIds.includes(m.employeeId))
   const allowedUsers=members.filter(m=>m.fopUserId&&c.org.members.filter(x=>x.fopUserId===m.fopUserId).length===1).map(m=>m.fopUserId)
-  const customerRows:Row[]=await this.db.query("SELECT source_id FROM hz_fop_collected_customer_registrations WHERE batch_id=$1 AND company_id=$2 AND source_owner_user_id=ANY($3::text[])",[c.batch.id,c.batch.company_id,allowedUsers])
+  const customerRows:Row[]=await this.db.query("SELECT source_id,source_owner_user_id FROM hz_fop_collected_customer_registrations WHERE batch_id=$1 AND company_id=$2 AND ($3::text[] IS NULL OR source_owner_user_id=ANY($3::text[]))",[c.batch.id,c.batch.company_id,c.filter.employeeIds===null?null:allowedUsers])
   const customers=new Set(customerRows.map(r=>r.source_id))
   let selected:Row[]|undefined
   if(query.orderIds){
-   const table=kind==='reserved'?"hz_fop_collected_entities":"hz_fop_collected_orders"
-   selected=await this.db.query(`SELECT source_id,display,raw FROM ${table} WHERE batch_id=$1 AND source_id=ANY($2::text[]) AND ($3::text[] IS NULL OR owner_employee_id=ANY($3::text[])) ${kind==='reserved'?"AND entity_type='stock_orders'":''}`,[c.batch.id,query.orderIds,c.filter.employeeIds])
+   const stockSource=query.orderSource==='stock'||kind==='reserved'&&query.orderSource!=='fulfillment'
+   const table=stockSource?"hz_fop_collected_entities":"hz_fop_collected_orders"
+   selected=await this.db.query(`SELECT source_id,display,raw FROM ${table} WHERE batch_id=$1 AND source_id=ANY($2::text[]) AND ($3::text[] IS NULL OR owner_employee_id=ANY($3::text[])) ${stockSource?"AND entity_type='stock_orders'":''}`,[c.batch.id,query.orderIds,c.filter.employeeIds])
    if(selected?.length!==query.orderIds.length)throw new ForbiddenException('Inventory selection outside current scope')
   }
   if(query.customerId&&!customers.has(query.customerId))throw new ForbiddenException('Customer outside current scope')
@@ -219,36 +220,22 @@ export class CollectedWorkbenchService {
   try{
    if(kind==='reserved'){
     const pairs=selected?new Set(selected.flatMap(r=>(r.display.items??[]).map((l:Row)=>JSON.stringify([r.display.customerId,l.sku])))):null
-    // The published API requires a customer. Resolve that scope locally before any FOP request.
-    const requestedCustomers=query.customerId?[query.customerId]:selected?[...new Set(selected.map(r=>r.display.customerId))].filter(id=>customers.has(id)):[...customers]
-    if(requestedCustomers.length>20)throw new BadRequestException({code:'fop_inventory_scope_required',message:'请选择客户或勾选备货订单后查询库存'})
-    const raw:Row[]=[],seen=new Set<string>()
-    for(const customerId of requestedCustomers){
-     const rows=await inventoryPages(read,kind,c.batch.company_id,orgNumber,{hzkj_customer_id:customerId})
-     if(rows.some(r=>r.hzkj_customer_id!==customerId))throw new ServiceUnavailableException({code:'fop_inventory_filter_unverified',message:'库存查询的客户范围未能核实，请稍后重试'})
-     for(const row of rows){if(seen.has(row.id))throw Error('Duplicate inventory across customers');seen.add(row.id);raw.push(row)}
-    }
-    items=raw.filter(r=>r.status==='C'&&customers.has(r.hzkj_customer_id)).map(reservedInventoryRow).filter(r=>(!pairs||pairs.has(JSON.stringify([r.customerId,r.sku])))&&(!query.customerId||r.customerId===query.customerId)&&(!query.search||[r.sku,r.name].some(v=>v.toLowerCase().includes(query.search.toLowerCase())))&&(!query.customerSearch||[r.customerName,r.customerCode].some(v=>v.toLowerCase().includes(query.customerSearch.toLowerCase()))))
+    // The production contract has ID/time filters only. Never claim that a customer filter was applied upstream.
+    const raw=customers.size?await inventoryPages(read,kind,c.batch.company_id,orgNumber,{},false):[]
+    const scoped=raw.filter(r=>customers.has(r.hzkj_customer_id)&&
+      (r.org_id===c.batch.company_id&&r.org_number===orgNumber||(!r.org_id||r.org_id==='0')&&!r.org_number))
+    items=scoped.filter(r=>r.status==='C'&&customers.has(r.hzkj_customer_id)).map(reservedInventoryRow).filter(r=>(!pairs||pairs.has(JSON.stringify([r.customerId,r.sku])))&&(!query.customerId||r.customerId===query.customerId)&&(!query.search||[r.sku,r.name].some(v=>v.toLowerCase().includes(query.search.toLowerCase())))&&(!query.customerSearch||[r.customerName,r.customerCode].some(v=>v.toLowerCase().includes(query.customerSearch.toLowerCase()))))
    }else{
     if(query.mode==='selected'&&!selected?.length||query.mode==='search'&&!query.search?.trim())throw new BadRequestException('SKU or selected orders required')
-    const skus=new Map<string,{sku:string;name:string;code:string}>()
-    const lines:Row[]=selected?selected.flatMap(r=>r.raw.hzkj_orders_billentry??[]):(await this.db.query("SELECT DISTINCT l AS entry FROM hz_fop_collected_orders CROSS JOIN LATERAL jsonb_array_elements(coalesce(raw->'hzkj_orders_billentry','[]'::jsonb)) l WHERE batch_id=$1 AND ($2::text[] IS NULL OR owner_employee_id=ANY($2::text[])) AND position(lower($3) in lower(coalesce(l->'hzkj_local_sku'->>'number',l->>'hzkj_local_sku_number')))>0 LIMIT 101",[c.batch.id,c.filter.employeeIds,query.search.trim()])).map((r:Row)=>r.entry)
-    if(!selected&&lines.length>100)throw new BadRequestException({code:'fop_inventory_result_too_large',message:'请减少所选商品后查询库存'})
-    for(const line of lines){
-     let material:ReturnType<typeof inventoryMaterial>
-     try{material=inventoryMaterial(line)}catch{throw new ServiceUnavailableException({code:'fop_inventory_material_missing',message:'所选商品的库存信息暂不可查询，请联系管理员'})}
-     if(skus.has(material.id)&&skus.get(material.id)!.sku!==material.sku)throw Error('Ambiguous material mapping')
-     const code=line.hzkj_material?.number??line.hzkj_material_number??line.hzkj_local_sku?.hzkj_material?.number
-     if(typeof code!=='string'||!code.trim())throw new ServiceUnavailableException({code:'fop_inventory_material_missing',message:'所选商品的库存信息暂不可查询，请联系管理员'})
-     skus.set(material.id,{...material,code})
-    }
+    const skus=new Set<string>(selected?selected.flatMap(r=>query.orderSource==='stock'?(r.display.items??[]).map((l:Row)=>l.sku).filter(Boolean):(r.raw.hzkj_orders_billentry??[]).map((l:Row)=>l.hzkj_local_sku?.number??l.hzkj_local_sku_number).filter(Boolean)):[query.search.trim()])
+    if(selected&&!skus.size)throw new BadRequestException('Selected orders have no SKU')
     if(skus.size>20)throw new BadRequestException({code:'fop_inventory_result_too_large',message:'请减少所选商品后查询库存'})
     items=[]
-    for(const [id,sku] of skus){
-     // New API omits customer/company IDs; retain the existing restricted-reader guard.
-     if(c.filter.employeeIds!==null)throw new ServiceUnavailableException({code:'fop_inventory_scope_unavailable',message:'暂时无法核实库存查看范围，请联系管理员'})
-     const rows=await customerInventoryPages(read,sku.code)
-     items.push(...rows.map(r=>({...r,sku:sku.sku,name:sku.name})))
+    for(const sku of skus)items.push(...await customerInventoryPages(read,sku,!!selected))
+    if(query.customerSearch)items=items.filter(r=>(r.customer?.name??'公共库存').toLowerCase().includes(query.customerSearch.trim().toLowerCase()))
+    if(query.warehouseCode){
+     const names:Record<string,string[]>={HZ:['HangZhou','杭州仓','杭州'],SZ:['ShenZhen','深圳仓','深圳']}
+     items=items.filter(r=>names[query.warehouseCode]?.some(name=>name.toLowerCase()===r.warehouse?.toLowerCase()))
     }
    }
   }catch(error){
@@ -260,14 +247,13 @@ export class CollectedWorkbenchService {
   const latest=await this.context(userId,role,query)
   if(latest.signature!==c.signature)throw new ForbiddenException('Inventory permission changed')
   if(kind==='reserved'){
-   const current=await this.db.query("SELECT source_id FROM hz_fop_collected_customer_registrations WHERE batch_id=$1 AND company_id=$2 AND source_owner_user_id=ANY($3::text[])",[c.batch.id,c.batch.company_id,allowedUsers])
+   const current=await this.db.query("SELECT source_id,source_owner_user_id FROM hz_fop_collected_customer_registrations WHERE batch_id=$1 AND company_id=$2 AND ($3::text[] IS NULL OR source_owner_user_id=ANY($3::text[]))",[c.batch.id,c.batch.company_id,c.filter.employeeIds===null?null:allowedUsers])
    const ids=new Set(current.map((r:Row)=>r.source_id));items=items.filter(r=>ids.has(r.customerId))
   }
-  if(kind==='current'&&query.warehouseCode)throw new ServiceUnavailableException({code:'fop_inventory_scope_unavailable',message:'暂时无法核实仓库筛选范围，请联系管理员'})
-  if(query.warehouseCode)items=items.filter(r=>warehouseCodes(query.warehouseCode).includes(r.warehouseCode))
+  if(kind==='reserved'&&query.warehouseCode)items=items.filter(r=>warehouseCodes(query.warehouseCode).includes(r.warehouseCode))
   items.sort((a,b)=>String(a.customerId??'').localeCompare(String(b.customerId??''))||a.sku.localeCompare(b.sku)||String(a.warehouseCode??a.warehouse??'').localeCompare(String(b.warehouseCode??b.warehouse??''))||a.id.localeCompare(b.id))
   const page=query.page??1,pageSize=query.pageSize??50,asOf=new Date().toISOString()
-  return {items:items.slice((page-1)*pageSize,page*pageSize),total:items.length,page,pageSize,source:'fop',asOf,refreshedAt:asOf,customerId:query.customerId??null}
+  return {items:items.slice((page-1)*pageSize,page*pageSize),total:items.length,page,pageSize,source:'fop',asOf,refreshedAt:asOf,customerId:query.customerId??null,owners:members.map(m=>({id:m.employeeId,name:m.name,englishName:m.englishName}))}
  }
  private listReader(userId:string,role:WorkbenchRole,c:Awaited<ReturnType<CollectedWorkbenchService['context']>>,query:Row){
   const cache=role==='warehouse'?this.warehouseReads:role==='procurement'?this.procurementReads:this.salesReads

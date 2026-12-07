@@ -5,6 +5,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import type { RouteRecordRaw } from 'vue-router'
 import { isFopOrderQueue } from '@/api/fop-orders'
 import { isWorkbenchRole, workbenchOrderLocation } from '@/utils/workbench'
+import { localQueryRetryDelay } from '@/api/fop-access'
 import { refreshWorkbenchAccess } from '@/composables/useWorkbenchAccess'
 
 const routes: RouteRecordRaw[] = [
@@ -203,8 +204,13 @@ router.beforeEach(async (to, _from, next) => {
       if (to.name === 'Dashboard' && requested !== 'sales') return next({ name: 'RoleWorkbench', params: { role: requested } })
     }
     next()
-  } catch {
-    next({ name: 'WorkbenchAccessDenied' })
+  } catch (cause) {
+    const error = cause as { statusCode?: number; status?: number; response?: { status?: number } }
+    const status = error?.statusCode ?? error?.status ?? error?.response?.status
+    if (status === 401) return next(mobile ? mobileLoginLocation(to.fullPath) : { name: 'Login', query: { redirect: to.fullPath } })
+    if (status === 403) return next({ name: 'WorkbenchAccessDenied' })
+    // A local permission lookup outage is not a denial of the user's business grants.
+    next({ name: 'WorkbenchAccessDenied', query: { reason: 'unavailable', redirect: to.fullPath, retry: String(localQueryRetryDelay(cause) ?? 0) } })
   }
 })
 

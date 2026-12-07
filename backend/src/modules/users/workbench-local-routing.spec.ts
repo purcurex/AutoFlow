@@ -69,14 +69,21 @@ describe('workbench query routing', () => {
     expect(dedicated).toHaveBeenCalledWith('account', { context: 'fulfillment', orderId: 'o1', queue: 'procurement_shipping' })
     expect(old).not.toHaveBeenCalled()
   })
-  it('blocks every real export without source revalidation instead of falling through to old live exports', async () => {
+  it('blocks exports without a local dataset instead of falling through to old live exports', async () => {
     const old = jest.fn(() => { throw new Error('old live export reached') })
-    const local = new LocalWorkbenchService({} as any, { findById: async () => ({ id: 'account', role: 'admin', sessionVersion: 2 }) } as any,
+    const local = new LocalWorkbenchService({query:async()=>[]} as any, { findById: async () => ({ id: 'account', role: 'admin', sessionVersion: 2 }) } as any,
       new ConfigService({ WORKBENCH_READ_MODE: 'local', WORKBENCH_MOCK_ENABLED: 'false', FOP_QUERIES_PAUSED: 'true' }))
     const controller = new FulfillmentOrdersController({ exportOrders: old, exportStockOrders: old, exportRmaOrders: old, exportPurchaseReturns: old, exportPurchaseGroups: old } as any, {} as any, local)
     for (const method of ['exportOrders', 'exportStockOrders', 'exportRmaOrders', 'exportPurchaseReturns', 'exportPurchaseGroups'] as const) {
-      await expect(controller[method](req, { mode: 'filtered' } as any)).rejects.toMatchObject({ response: { code: 'workbench_replica_export_revalidation_required' } })
+      await expect(controller[method](req, { mode: 'filtered' } as any)).rejects.toMatchObject({ status: 409 })
     }
     expect(old).not.toHaveBeenCalled()
   })
+})
+
+it('never falls back to FOP dashboard analytics when local collection is unavailable',()=>{
+ const upstream=jest.fn(()=>{throw new Error('FOP 429')})
+ const controller=new FulfillmentOrdersController({getDashboard:upstream} as any,{} as any,{enabled:true,mock:false} as any)
+ expect(()=>controller.getDashboard(req,{} as any)).toThrow('Local dashboard')
+ expect(upstream).not.toHaveBeenCalled()
 })

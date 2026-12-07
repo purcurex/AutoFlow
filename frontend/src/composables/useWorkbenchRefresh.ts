@@ -12,6 +12,7 @@ type List={replica:ComputedRef<WorkbenchReplicaSnapshot|undefined>;disabled:Comp
 export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false){
  const job=ref<CollectedSyncJob>(),submitting=ref(false),notice=ref(''),error=ref(false),automatic=ref(false)
  const active=computed(()=>job.value?.state==='pending'||job.value?.state==='running'||job.value?.state==='cancelled'&&job.value.sharedState==='running')
+ let jobChecking=false
  let lastJobRead=0,disposed=false,checking=false,timer:ReturnType<typeof setTimeout>|undefined,failures=0,version:string|undefined,pending:string|undefined,attempted:string|undefined,publishing=false,requestKey:string|undefined
  const controller=new AbortController(),session=captureSession()
  const minPollMs=isMobileQueryMode()?30000:5000
@@ -27,19 +28,18 @@ export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false)
   else if(pending===attempted||!list.replica.value)return
   attempted=pending;pending=undefined;reloadRevision=list.replica.value?.revision;awaitingReload=true;clearWorkbenchCounts();list.reload()
  }
+ // Job success is telemetry; only a published local revision invalidates queries.
  function accept(next:CollectedSyncJob,initial=false){
-  const previous=job.value;job.value=next
+  job.value=next
   if(next.state==='cancelled'){
    const shared=next.sharedState??'waiting';error.value=shared==='failed'||shared==='unavailable'
    notice.value=({running:'syncing',waiting:'waiting_shared',completed:'synced',failed:'sync_failed',unavailable:'sync_unavailable'} as const)[shared]
    if(initial)lastJobRead=Date.now()
-   if(!initial&&shared==='completed'&&previous?.sharedState!=='completed')pending=`shared:${next.id}:completed`
    return
   }
   if(next.state==='succeeded'||next.state==='failed'){
    error.value=next.state==='failed'
    notice.value=error.value?'sync_failed':'synced'
-   if(!initial&&next.state==='succeeded'&&(previous?.id!==next.id||previous.state!==next.state))pending=`job:${next.id}:${next.state}`
   }else{error.value=false;notice.value=next.state==='pending'?'queued':'syncing'}
  }
  function schedule(){clearTimeout(timer);if(valid()&&visible())timer=setTimeout(()=>void check(),Math.min(60000,pollMs*2**Math.min(failures,4)))}
@@ -56,15 +56,29 @@ export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false)
     if(list.retryAfterMs?.value)pending=next.version
     version=next.version
    }
-   if(job.value&&(active.value||job.value.state==='cancelled'&&(!job.value.sharedState||job.value.sharedState==='waiting')&&Date.now()-lastJobRead>=30000)){lastJobRead=Date.now();const polledId=job.value.id;const nextJob=await getCollectedSyncJob(polledId,controller.signal);if(!valid())return;if(job.value?.id===polledId)accept(nextJob)}
+
    if(!valid())return
-   failures=0;if(notice.value==='connection_retry'){notice.value='';error.value=false};flush()
+   failures=0
+   if(notice.value==='connection_retry'){if(job.value)accept(job.value);else{notice.value='';error.value=false}}
+   flush();void pollJob()
   }catch(cause){
    if(!valid())return
    failures++;const status=(cause as {statusCode?:number;response?:{status?:number}})?.statusCode??(cause as {response?:{status?:number}})?.response?.status
    if(status===401||status===403){clearWorkbenchAccess();controller.abort();automatic.value=false;return}
    notice.value='connection_retry';error.value=true
   }finally{checking=false;schedule()}
+ }
+ // Sync telemetry must never hold up local publication reads, even if it hangs or is denied.
+ async function pollJob(){
+  if(!valid()||jobChecking||!job.value)return
+  if(!(active.value||job.value.state==='cancelled'&&(!job.value.sharedState||job.value.sharedState==='waiting')&&Date.now()-lastJobRead>=30000))return
+  jobChecking=true;lastJobRead=Date.now();const polledId=job.value.id
+  try{
+   const next=await getCollectedSyncJob(polledId,controller.signal)
+   if(valid()&&job.value?.id===polledId){accept(next);flush()}
+  }catch{
+   if(valid()&&job.value?.id===polledId){notice.value='sync_unavailable';error.value=true}
+  }finally{jobChecking=false}
  }
  async function request(){
   if(!valid()||submitting.value)return

@@ -40,3 +40,20 @@ it('keeps retired mobile modules and creation forms out of mobile navigation',as
  vi.mocked(getWorkbenchAccess).mockResolvedValue({roles:['sales'],isAdmin:false,businessRole:'salesperson'})
  for(const path of ['/m/admin/workbenches','/m/organization','/m/workflows','/m/opportunities/new','/m/sync']){await router.push(path);expect(router.currentRoute.value.path).toBe('/m')}
 })
+
+it.each([503,429])('preserves the requested workbench and labels temporary %s failures separately',async statusCode=>{
+ localStorage.setItem('user',JSON.stringify({id:'mobile-sales'}))
+ vi.mocked(getWorkbenchAccess).mockRejectedValue({statusCode})
+ await router.push('/workbench/sales?desktop=1&queue=review&search=TO123')
+ expect(router.currentRoute.value.name).toBe('WorkbenchAccessDenied')
+ expect(router.currentRoute.value.query.reason).toBe('unavailable')
+ expect(router.currentRoute.value.query.redirect).toContain('search=TO123')
+ expect(router.currentRoute.value.query.retry).toBe(statusCode===429?'60000':'10000')
+})
+it('keeps explicit local permission rejection distinct from a retryable service error',async()=>{
+ localStorage.setItem('user',JSON.stringify({id:'mobile-sales'}))
+ vi.mocked(getWorkbenchAccess).mockRejectedValue({statusCode:403})
+ await router.push('/workbench/sales?desktop=1&queue=stock')
+ expect(router.currentRoute.value.name).toBe('WorkbenchAccessDenied')
+ expect(router.currentRoute.value.query.reason).toBeUndefined()
+})

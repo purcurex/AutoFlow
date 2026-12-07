@@ -39,6 +39,7 @@ export class FopApprovalService {
     return { ...latest, targets: dispatchComplete ? targets : targets.map(target => ({ ...target, eligible: false, reason: '请先完成发运单制作' })) }
   }
   async preview(userId: string, query: ApprovalPreviewDto, sessionVersion = 0) {
+    if (query.queue !== 'review') throw new BadRequestException('配货单审核已移除，请在 FOP 操作')
     if(this.local?.enabled&&this.local.mock&&this.db)return new MockWorkbenchCapabilities(this.db,this.local).preview(userId,query,sessionVersion)
     if (!['review', 'allocation_review'].includes(query.queue)) throw new BadRequestException('Invalid approval queue')
     const started = Date.now()
@@ -52,6 +53,7 @@ export class FopApprovalService {
     return { source: this.provider.source ?? 'fop', queue: query.queue, items }
   }
   async submit(userId: string, query: ApprovalSubmitDto, sessionVersion = 0) {
+    if (query.queue !== 'review') throw new BadRequestException('配货单审核已移除，请在 FOP 操作')
     if(this.local?.enabled&&this.local.mock&&this.db)return new MockWorkbenchCapabilities(this.db,this.local).submit(userId,query,sessionVersion)
     if (!['review', 'allocation_review'].includes(query.queue)) throw new BadRequestException('Invalid approval queue')
     const started = Date.now()
@@ -81,9 +83,7 @@ export class FopApprovalService {
             if (!document.eligible || document.status !== 'B') { row.documents.push({ id: document.id, number: document.number, status: 'blocked', message: document.reason || '单据不满足审核条件，请在 FOP 核对', warning: null }); continue }
             // Recheck account scope/action grant before each write. FOP must atomically recheck document state and delegated-user permissions.
             const current = await this.data.approvalContext(userId, query.queue, selected.orderId, sessionVersion)
-            if (!current.inQueue || JSON.stringify(current.identity) !== JSON.stringify(context.identity)
-              || query.queue === 'allocation_review' && (getDispatchCompletionStatus(current.order.dispatchDocuments) !== 'dispatch_complete'
-                || current.order.allocationDocument?.id !== document.id || current.order.allocationDocument?.number !== document.number)) throw new Error('Scope or dispatch state changed')
+            if (!current.inQueue || JSON.stringify(current.identity) !== JSON.stringify(context.identity)) throw new Error('Scope or dispatch state changed')
             const currentTargets = current.targets ?? await this.provider.approvalTargets(current.identity, query.queue, selected.orderId)
             if (!Array.isArray(currentTargets) || currentTargets.length !== 1 || !currentTargets[0]
               || currentTargets[0].tenantId !== current.identity.tenantId || currentTargets[0].orderId !== selected.orderId

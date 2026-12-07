@@ -17,8 +17,8 @@ describe('list scroll ownership',()=>{
  const zoom=new WheelEvent('wheel',{deltaY:100,ctrlKey:true,bubbles:true,cancelable:true});panels.dispatchEvent(zoom)
  expect(zoom.defaultPrevented).toBe(false);expect(panels.scrollTop).toBe(400)
  })
- it('leaves wheel events within fixed workbench lists to native scrolling',()=>{
- const outer=document.createElement('main'),list=document.createElement('div'),cell=document.createElement('span');list.className='workbench-scroll-viewport';list.append(cell);outer.append(list)
+ it.each(['workbench', 'exception'])('leaves wheel events within %s lists to native scrolling',kind=>{
+ const outer=document.createElement('main'),list=document.createElement('div'),cell=document.createElement('span');if(kind==='workbench')list.className='workbench-scroll-viewport';else list.setAttribute('data-native-scroll','');list.append(cell);outer.append(list)
  outer.addEventListener('wheel',e=>scrollOuterPage(e,outer),{capture:true})
  const event=new WheelEvent('wheel',{deltaY:100,bubbles:true,cancelable:true});cell.dispatchEvent(event)
  expect(event.defaultPrevented).toBe(false);expect(outer.scrollTop).toBe(0)

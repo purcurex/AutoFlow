@@ -1,6 +1,6 @@
 vi.mock('@/api/workbench-replica', () => ({ getWorkbenchReplicaStatus: vi.fn().mockResolvedValue({ readMode: 'live' }), requestWorkbenchReplicaSync: vi.fn(), getWorkbenchReplicaJob: vi.fn() }))
 import { useWorkbenchAccess, clearWorkbenchAccess } from '@/composables/useWorkbenchAccess'
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { createI18n } from 'vue-i18n'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -236,13 +236,16 @@ it.each([['备货订单状态', 'orderStatus', false], ['采购状态', 'purchas
   wrapper.unmount()
 })
 
-it.each([false, true])('queries own inventory without list filters, or the selected orders as a group (procurement=%s)', async procurement => {
+it.each([false, true])('preserves department and salesperson inventory filters, or the selected orders as a group (procurement=%s)', async procurement => {
   vi.mocked(api.get).mockImplementation(async url => String(url).endsWith('stock-inventory') ? { ...response, items: [], total: 0, customerId: null } : { ...response, items: [row, { ...row, id: 's2', customerId: 'c2' }], total: 2 })
   const { wrapper } = await setup('/workbench/sales?queue=stock&ownerId=other&departmentId=d1&warehouseCode=HZ', procurement)
   const open = () => wrapper.findAll('button').find(b => b.text().includes('查询备货库存'))!.trigger('click')
   await open(); await flushPromises()
+  expect(vi.mocked(api.get).mock.calls.some(call => String(call[0]).endsWith('stock-inventory'))).toBe(false)
+  await new DOMWrapper(document.querySelector('input[aria-label="搜索库存 SKU"]')!).setValue('SKU')
+  await new DOMWrapper(document.querySelector('.inventory-filters')!).trigger('submit'); await flushPromises()
   const first = vi.mocked(api.get).mock.calls.find(call => String(call[0]).endsWith('stock-inventory'))![1]!.params as Record<string,unknown>
-  expect(first.ownerId).toBeUndefined(); expect(first.departmentId).toBeUndefined(); expect(first.warehouseCode).toBeUndefined(); expect(first.orderIds).toBeUndefined()
+  expect(first.ownerId).toBe('other'); expect(first.departmentId).toBe('d1'); expect(first.warehouseCode).toBeUndefined(); expect(first.orderIds).toBeUndefined()
   const dialog = wrapper.findComponent({ name: 'StockInventoryDialog' })
   dialog.vm.$emit('close'); await flushPromises()
   for (const checkbox of wrapper.findAll('tbody input[type=checkbox]')) await checkbox.setValue(true)

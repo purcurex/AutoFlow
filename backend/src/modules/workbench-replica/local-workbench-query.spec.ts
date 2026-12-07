@@ -71,13 +71,13 @@ describe('local workbench query boundary', () => {
     expect(query.where).toContain('customer_paid_at >=')
     expect(localQueueCode('allocation_review', true)).toBe('allocation_completed')
   })
-  it('gives explicit deny precedence and requires a current independently verified resource grant', () => {
+  it('gives explicit persisted deny precedence without expiring local queries with the source lease', () => {
     const sql = localResourceGrantSql('orders', 'sd.source_id')
     expect(sql).toContain("resource_type = 'orders'")
     expect(sql).toContain("decision = 'deny'")
     expect(sql).toContain('NOT EXISTS')
-    expect(sql).toContain('expires_at > CURRENT_TIMESTAMP')
-    expect(sql).toContain("INTERVAL '60 seconds'")
+    expect(sql).not.toContain('expires_at > CURRENT_TIMESTAMP')
+    expect(sql).not.toContain("INTERVAL '60 seconds'")
   })
   it('does not reinterpret source consumer time or unknown stages as customer payment and pending', () => {
     const order = localOrder({ ...row(), customer_paid_at: null, consumer_paid_at: '2026-01-01T00:00:00Z', order_review_state: 'unknown' }, [])

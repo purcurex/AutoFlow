@@ -47,14 +47,14 @@ export interface StockPage {
 export interface StockCustomer { id: string; code: string; name: string }
 export interface StockBalance { available: number | null; locked: number | null; onHand: number | null }
 export interface StockInventory extends StockOwner {
-  id: string; sku: string; name: string; imageUrl: string | null; warehouseCode: string; warehouse: string
+  id: string; sku: string; name: string; englishName?:string; imageUrl: string | null; warehouseCode: string; warehouse: string
   fullPayment: StockBalance; deposit: StockBalance; onHand: number | null
 }
-export interface StockInventoryPage { items: StockInventory[]; customerId: string | null; total: number; page: number; pageSize: number; source: 'mock' | 'fop'; refreshedAt: string }
+export interface StockInventoryPage { owners?:{id:string;name:string;englishName?:string|null}[]; items: StockInventory[]; customerId: string | null; total: number; page: number; pageSize: number; source: 'mock' | 'fop'; refreshedAt: string }
 const base = '/autoflow/integrations/fop'
 export const getStockOrders = (params: StockQuery, signal?: AbortSignal) => api.get<StockPage, StockPage>(`${base}/stock-orders`, { params, signal })
 export const getStockCustomers = (params: StockScope) => api.get<{ items: StockCustomer[]; total: number }, { items: StockCustomer[]; total: number }>(`${base}/stock-customers`, { params })
-export const getStockInventory = (params: StockScope & { orderIds?: string[]; queue?: 'all' | 'procurement'; customerId?: string; customerSearch?: string; page: number; pageSize: number }) => api.get<StockInventoryPage, StockInventoryPage>(`${base}/stock-inventory`, { params, paramsSerializer: { indexes: null } })
+export const getStockInventory = (params: StockScope & { orderSource?: 'stock' | 'fulfillment'; workbenchRole?: 'sales'|'dispatch'|'procurement'|'allocation'|'warehouse'; orderIds?: string[]; queue?: 'all' | 'procurement'; customerId?: string; customerSearch?: string; page: number; pageSize: number }) => api.get<StockInventoryPage, StockInventoryPage>(`${base}/stock-inventory`, { params, paramsSerializer: { indexes: null } })
 export async function exportStockOrders(query: StockFilters & ({ mode: 'selected'; orderIds: string[] } | { mode: 'filtered' }), signal?: AbortSignal): Promise<Blob> {
   const { queue, search, warehouseCode, departmentId, ownerId, stockType, purchaseStatus, orderStatus, reviewStatus, sortBy, sortOrder, lifecycle, timeRange, mode } = query
   try {

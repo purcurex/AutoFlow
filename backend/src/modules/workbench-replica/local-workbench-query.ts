@@ -28,7 +28,7 @@ export function localQueueCode(queue: string, completed = false): string {
 export function localResourceGrantSql(resource: string, target: string, company = 'o.company_id', connection = 'o.connection_id'): string {
   if (!['orders', 'stock_orders', 'purchases', 'rma', 'purchase_returns', 'stock_inventory', 'allocation_inventory', 'contacts', 'receipt_notices'].includes(resource)) throw new Error('Invalid local resource')
   const scope = `g.connection_id = ${connection} AND g.company_id = ${company} AND g.resource_type = '${resource}'`
-  const valid = `g.verified_at <= CURRENT_TIMESTAMP AND g.verified_at >= CURRENT_TIMESTAMP - INTERVAL '60 seconds' AND g.source_as_of <= CURRENT_TIMESTAMP AND g.source_as_of >= CURRENT_TIMESTAMP - INTERVAL '60 seconds' AND g.expires_at > CURRENT_TIMESTAMP`
+  const valid = `g.verified_at <= CURRENT_TIMESTAMP AND g.source_as_of <= CURRENT_TIMESTAMP`
   return `(EXISTS (SELECT 1 FROM hz_fop_resource_grants g WHERE ${scope} AND g.target_key IN ('*', ${target}) AND g.decision = 'allow' AND ${valid})
     AND NOT EXISTS (SELECT 1 FROM hz_fop_resource_grants g WHERE ${scope} AND g.target_key IN ('*', ${target}) AND g.decision = 'deny')
     AND NOT EXISTS (SELECT 1 FROM hz_fop_resource_grants g WHERE ${scope} AND g.target_key = ${target} AND NOT COALESCE((g.decision = 'allow' AND ${valid}), FALSE)))`

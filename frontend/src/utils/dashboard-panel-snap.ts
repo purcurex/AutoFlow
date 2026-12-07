@@ -51,6 +51,7 @@ export function installDashboardPanelSnap(viewport: HTMLElement, cards: HTMLElem
     clearTimer(); timer = setTimeout(align, 140)
   }
   const onWheel = (event: WheelEvent) => {
+    if (event.target instanceof Element && event.target.closest('[data-native-scroll]')) { cancel(); return }
     if (inside(event) && !event.ctrlKey && !event.metaKey && event.deltaY && Math.abs(event.deltaY) >= Math.abs(event.deltaX)) arm()
   }
   const onTouch = (event: TouchEvent) => { if (inside(event)) arm() }

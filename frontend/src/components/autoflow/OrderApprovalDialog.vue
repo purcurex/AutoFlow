@@ -18,13 +18,14 @@ const documentCount = computed(() => eligible.value.reduce((sum, row) => sum + r
 const labels: Record<ApprovalStatus, string> = { approved: '审核成功', already_approved: '已审核', partial: '部分完成', blocked: '未提交', failed: '审核失败', unknown: '待核对' }
 const label = (status: ApprovalStatus) => text(labels[status], status.replaceAll('_', ' '))
 onMounted(async () => {
+  if (props.queue !== 'review') { busy.value=false; error.value=text('配货单审核请在 FOP 操作。','Complete allocation approval in FOP.'); return }
   try { const response = await previewOrderApproval(props.queue, props.orderIds); if (current()) preview.value = response }
   catch { if (current()) error.value = text('无法获取审核单据，请检查审核权限或刷新清单后重试。', 'Unable to load documents. Check approval access or refresh the list.') }
   finally { if (current()) busy.value = false }
 })
 onBeforeUnmount(() => { active = false })
 async function confirm() {
-  if (!current() || busy.value || attempted.value || !eligible.value.length) return
+  if (props.queue !== 'review' || !current() || busy.value || attempted.value || !eligible.value.length) return
   busy.value = true; attempted.value = true
   try {
     const response = await submitOrderApproval(props.queue, requestId, preview.value!.items.map(row => ({ orderId: row.orderId, version: row.version })))

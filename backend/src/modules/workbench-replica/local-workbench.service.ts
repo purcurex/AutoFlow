@@ -47,7 +47,7 @@ export class LocalWorkbenchService {
   get enabled(): boolean { return this.config.get<string>('WORKBENCH_READ_MODE', 'local') === 'local' }
   get mock(): boolean { const enabled=workbenchMockEnabled(this.config); if(enabled)assertMockDatabase(this.db); return enabled }
   private grantSignature(grants: LocalRow[]): string {
-    // Lease renewal does not change the authorization set; freshness is checked independently at delivery.
+    // Source lease timestamps describe sync freshness, not local query authorization.
     return JSON.stringify(grants.map(({verified_at:_verified,source_as_of:_asOf,expires_at:_expires,...grant})=>grant))
   }
 
@@ -103,12 +103,8 @@ export class LocalWorkbenchService {
 
   private async context(manager: EntityManager, userId: string, role: WorkbenchRole, query: { departmentId?: string; ownerId?: string }, resource: string | string[]): Promise<Context> {
     const user = await this.account(userId, role)
-    // Renew only independent permissions, before opening the business snapshot. Never read remote order pages.
-    if (this.authorization && !this.mock) for (const company of await this.companies(user)) await this.authorization.ensure({connectionId:company.connection_id,companyId:company.company_id})
     const companies = await this.companies(user, manager)
     if (!companies.length || companies.some(row => !row.active_dataset_id || row.dataset_state !== 'active' || !row.validated_at || !row.activated_at)) throw new ServiceUnavailableException({ code: 'workbench_replica_not_initialized', message: 'Local workbench replica is not initialized' })
-    const now = Date.now()
-    if (companies.some(row => !row.verified_at || Date.parse(row.verified_at) > now || Date.parse(row.verified_at) < now - 60_000 || !row.expires_at || Date.parse(row.expires_at) <= now)) throw new ServiceUnavailableException({ code: 'workbench_replica_authorization_stale', message: 'Company authorization requires current verification' })
     const organizations = new Map<string, LocalWorkbenchOrganization>(), scopes: LocalReadScope[] = [], grantsSnapshot=new Map<string,string>()
     const resources=Array.isArray(resource)?resource:[resource]
     for (const company of companies) {
@@ -123,7 +119,7 @@ export class LocalWorkbenchService {
       scopes.push({ connectionId: company.connection_id, companyId: company.company_id, datasetId: company.active_dataset_id!, employeeIds: filter.employeeIds })
       for (const resourceName of resources) {
       const grants=await this.grants(manager,company,resourceName)
-      if (!grants.some(grant=>this.freshGrant(grant))) throw new ServiceUnavailableException({ code: 'workbench_replica_authorization_stale', message: `Current ${resourceName} authorization is unavailable` })
+      if (!grants.some(grant=>this.recordedGrant(grant))) throw new ServiceUnavailableException({ code: 'workbench_replica_grant_missing', message: `Local ${resourceName} authorization is unavailable` })
       grantsSnapshot.set(`${company.company_id}:${resourceName}`,this.grantSignature(grants))
       }
     }
@@ -144,10 +140,9 @@ export class LocalWorkbenchService {
     const key=(company: CompanyRow)=>[company.connection_id,company.company_id,company.active_dataset_id,company.scope_version]
     if(JSON.stringify(currentCompanies.map(key))!==JSON.stringify(context.companies.map(key)))throw new ConflictException({code:'workbench_scope_changed',message:'Current company or active dataset changed; reload the list'})
     for(const company of currentCompanies){
-      if(!company.verified_at || Date.parse(company.verified_at)>Date.now() || Date.parse(company.verified_at)<Date.now()-60_000 || !company.expires_at || Date.parse(company.expires_at)<=Date.now())throw new ServiceUnavailableException({code:'workbench_replica_authorization_stale',message:'Company authorization expired during the query'})
       for(const resource of context.resources){
         const grants=await this.grants(this.db,company,resource)
-        if(this.grantSignature(grants)!==context.grants.get(`${company.company_id}:${resource}`) || !grants.some(grant=>this.freshGrant(grant)))throw new ConflictException({code:'workbench_scope_changed',message:'Current resource authorization changed; reload the list'})
+        if(this.grantSignature(grants)!==context.grants.get(`${company.company_id}:${resource}`) || !grants.some(grant=>this.recordedGrant(grant)))throw new ConflictException({code:'workbench_scope_changed',message:'Current resource authorization changed; reload the list'})
       }
     }
   }
@@ -155,9 +150,10 @@ export class LocalWorkbenchService {
   private async grants(manager: Pick<EntityManager,'query'>, company: CompanyRow, resource: string): Promise<LocalRow[]> {
     return manager.query(`SELECT id,target_key,decision,grant_version,verified_at,source_as_of,expires_at FROM hz_fop_resource_grants WHERE connection_id=$1 AND company_id=$2 AND resource_type=$3 ORDER BY id`,[company.connection_id,company.company_id,resource])
   }
-  private freshGrant(grant: LocalRow): boolean {
+  private recordedGrant(grant: LocalRow): boolean {
     const now=Date.now()
-    return !!grant.verified_at && Date.parse(grant.verified_at)<=now && Date.parse(grant.verified_at)>=now-60_000 && !!grant.source_as_of && Date.parse(grant.source_as_of)<=now && Date.parse(grant.source_as_of)>=now-60_000 && !!grant.expires_at && Date.parse(grant.expires_at)>now
+    // Keep explicit persisted allow/deny decisions. A failed sync cannot expire local reads.
+    return !!grant.verified_at && Date.parse(grant.verified_at)<=now && !!grant.source_as_of && Date.parse(grant.source_as_of)<=now
   }
 
   private async read<T>(run: (manager: EntityManager) => Promise<T>): Promise<T> {
@@ -208,7 +204,7 @@ export class LocalWorkbenchService {
         LEFT JOIN hz_fop_reference_items warehouse ON warehouse.connection_id=sd.connection_id AND warehouse.company_id=sd.company_id AND warehouse.resource_type='warehouse' AND warehouse.source_id=r.warehouse_id AND warehouse.deleted_at IS NULL`
       const authorized = `sd.deleted_at IS NULL AND ${localResourceGrantSql('receipt_notices', 'sd.source_id', 'sd.company_id', 'sd.connection_id')}`
       // Unmapped authorized notices must not disappear into a misleading zero total.
-      const [missing] = await manager.query(`SELECT count(*)::int AS n ${from} WHERE ${authorized} AND (p.document_id IS NULL OR sd.validation_state<>'verified' OR p.source_version<>sd.source_version OR p.ownership_verified_at<CURRENT_TIMESTAMP-INTERVAL '60 seconds' OR p.ownership_verified_at>CURRENT_TIMESTAMP)`, values)
+      const [missing] = await manager.query(`SELECT count(*)::int AS n ${from} WHERE ${authorized} AND (p.document_id IS NULL OR sd.validation_state<>'verified' OR p.source_version<>sd.source_version OR p.ownership_verified_at IS NULL OR p.ownership_verified_at<=TIMESTAMPTZ '1970-01-01 00:00:00+00' OR p.ownership_verified_at>CURRENT_TIMESTAMP)`, values)
       if (missing.n) throw new ServiceUnavailableException({ code: 'workbench_replica_incomplete', total: null, message: 'Receipt notice projection or current ownership is incomplete' })
       const scoped = `${authorized} AND (scope.employee_ids IS NULL OR p.owner_employee_ids <@ scope.employee_ids)`
       const [unknown] = await manager.query(`SELECT count(*)::int AS n ${from} WHERE ${scoped} AND sd.raw_bill_status='C' AND (p.shipment_state='unknown' OR (p.shipment_state='shipped' AND (r.raw_wms_status IS NULL OR r.raw_wms_status NOT IN ('0','5','10','15','20','25','30') OR r.supplier_shipped_at IS NULL)))`, values)
@@ -264,7 +260,7 @@ export class LocalWorkbenchService {
       const sql = buildLocalOrderQuery(context.scopes, {...query,searchOwnerIds}, stock)
       const completeness: LocalRow[] = await manager.query(`SELECT count(*)::text AS unknown_count ${sql.from} WHERE ${sql.completenessWhere}
         AND (${!stock && ['dispatch','procurement','allocation','allocation_review'].includes(query.queue) ? 'delivery.incomplete OR' : !stock && query.queue==='shipping' && !query.completed ? 'delivery.incomplete OR allocation_approval.incomplete OR' : ''} ${!stock && query.queue==='shipping' ? "native.raw_delivery_status IS NULL OR native.raw_delivery_status NOT IN ('0','1','2') OR" : ''} o.readiness <> 'ready' OR o.published_at IS NULL OR o.total_amount IS NULL OR o.total_quantity IS NULL OR sd.validation_state <> 'verified'
-          OR o.ownership_verified_at IS NULL OR o.ownership_verified_at < CURRENT_TIMESTAMP - INTERVAL '60 seconds' OR o.ownership_verified_at > CURRENT_TIMESTAMP OR o.ownership_version IS NULL
+          OR o.ownership_verified_at IS NULL OR o.ownership_verified_at<=TIMESTAMPTZ '1970-01-01 00:00:00+00' OR o.ownership_verified_at > CURRENT_TIMESTAMP OR o.ownership_version IS NULL
           OR ${query.queue==='exceptions' ? `NOT ${localOrderExceptionSql} AND` : ''} (m.classification_state IS NULL OR m.classification_state = 'unknown' OR m.projection_revision <> o.projection_revision OR m.rule_version <> o.rule_version)
           OR EXISTS (SELECT 1 FROM hz_fop_workbench_order_lines invalid_line WHERE invalid_line.order_document_id = o.document_id AND invalid_line.company_id = o.company_id AND invalid_line.dataset_id = o.dataset_id AND invalid_line.projection_revision <> o.projection_revision))`, sql.completenessValues)
       if (Number(completeness[0]?.unknown_count) > 0) throw new ServiceUnavailableException({ code: 'workbench_replica_incomplete', queueState: 'incomplete', total: null, message: 'Authorized candidates contain unknown or incomplete queue classifications' })
@@ -363,7 +359,7 @@ export class LocalWorkbenchService {
     return this.read(async manager=>{
       const context=await this.context(manager,userId,'procurement',query,['orders','purchases'])
       const sql=buildLocalOrderQuery(context.scopes,{...query,purchaseGrouping:true})
-      const incomplete: LocalRow[]=await manager.query(`SELECT count(*) AS n ${sql.from} WHERE ${sql.completenessWhere} AND (${query.queue==='procurement' ? 'delivery.incomplete OR' : ''} o.readiness<>'ready' OR o.ownership_verified_at IS NULL OR o.ownership_verified_at<CURRENT_TIMESTAMP-INTERVAL '60 seconds' OR sd.validation_state<>'verified' OR m.classification_state IS NULL OR m.classification_state='unknown' OR m.projection_revision<>o.projection_revision)`,sql.completenessValues)
+      const incomplete: LocalRow[]=await manager.query(`SELECT count(*) AS n ${sql.from} WHERE ${sql.completenessWhere} AND (${query.queue==='procurement' ? 'delivery.incomplete OR' : ''} o.readiness<>'ready' OR o.ownership_verified_at IS NULL OR o.ownership_verified_at<=TIMESTAMPTZ '1970-01-01 00:00:00+00' OR o.ownership_verified_at>CURRENT_TIMESTAMP OR sd.validation_state<>'verified' OR m.classification_state IS NULL OR m.classification_state='unknown' OR m.projection_revision<>o.projection_revision)`,sql.completenessValues)
       if(Number(incomplete[0]?.n)>0) throw new ServiceUnavailableException({code:'workbench_replica_incomplete',total:null,queueState:'incomplete',message:'Procurement queue projection is incomplete'})
       const scoped=`SELECT o.*,sd.source_id ${sql.from} WHERE ${sql.where} AND ${query.completed ? "m.classification_state IN ('member','non_member') AND (native.raw_purchase_status IN ('3','4') OR EXISTS(SELECT 1 FROM hz_fop_workbench_purchase_allocations candidate_purchase WHERE candidate_purchase.order_document_id=o.document_id AND candidate_purchase.company_id=o.company_id AND candidate_purchase.dataset_id=o.dataset_id))" : "m.classification_state='member'"} AND o.readiness='ready' AND m.projection_revision=o.projection_revision`
       const broken:LocalRow[]=await manager.query(`WITH scoped AS (${scoped}) SELECT count(*) AS n FROM scoped o WHERE NOT EXISTS (SELECT 1 FROM hz_fop_workbench_procurement_demands d WHERE d.order_document_id=o.document_id AND d.company_id=o.company_id AND d.dataset_id=o.dataset_id AND d.projection_revision=o.projection_revision)
@@ -470,49 +466,14 @@ export class LocalWorkbenchService {
   async getStockInventory(userId: string, query: unknown): Promise<any> { await this.account(userId); if(this.mock)return new MockWorkbenchCapabilities(this.db,this).stockInventory(userId,query as LocalRow); throw unconfigured('On-demand FOP reserved-stock API is not configured') }
   async getAllocationInventory(userId: string, query: unknown): Promise<any> { await this.account(userId,(query as LocalRow).queue==='shipping'?'warehouse':'allocation'); if(this.mock)return new MockWorkbenchCapabilities(this.db,this).allocationInventory(userId,query as LocalRow); throw unconfigured('On-demand FOP current-inventory API is not configured') }
   async unavailableSupplier(userId: string): Promise<any> { await this.account(userId); throw unconfigured('Supplier contacts require independent current source revalidation') }
-  private async refreshExportAuthorization(userId: string): Promise<void> {
-    if (this.mock) return
-    const unavailable = () => new ServiceUnavailableException({ code: 'workbench_replica_export_revalidation_required', message: 'Export delivery requires current source authorization and ownership revalidation; the source adapter is unavailable' })
-    const authorization = this.authorization
-    if (!authorization) throw unavailable()
-    const account = await this.account(userId), companies = await this.companies(account)
-    if (!companies.length) throw unavailable()
-    try {
-      for (const company of companies) {
-        const proof = await authorization.refresh({ connectionId: company.connection_id, companyId: company.company_id })
-        const streams: LocalRow[] = await this.db.query(`SELECT s.stream_key,s.source_scope_version,s.applied_cursor FROM hz_fop_sync_streams s
-          JOIN hz_fop_companies co ON co.active_dataset_id=s.dataset_id AND co.id=s.company_id AND co.connection_id=s.connection_id
-          WHERE co.connection_id=$1 AND co.id=$2 AND co.enabled`, [company.connection_id, company.company_id])
-        // A fresh authorization lease alone cannot prove that local ownership has caught up.
-        if (!streams.length || streams.length !== Object.keys(proof.ownershipVector).length
-          || streams.some(stream => stream.source_scope_version !== proof.scopeVersion || proof.ownershipVector[stream.stream_key] !== stream.applied_cursor)) throw unavailable()
-      }
-    } catch (error) {
-      if (error instanceof ForbiddenException || /(?:company_access_denied|permission_denied)/.test((error as Error).message)) {
-        throw new ForbiddenException('Current source authorization does not allow export delivery', { cause: error })
-      }
-      throw new ServiceUnavailableException(unavailable().getResponse(), { cause: error })
-    }
-  }
-
   private async exportSnapshot(userId: string): Promise<{ replica: ReplicaExportProof; signature: string }> {
     const user = await this.account(userId), companies = await this.companies(user)
     if (!companies.length || companies.some(company => !company.active_dataset_id || company.dataset_state !== 'active' || !company.validated_at || !company.activated_at)) throw new ConflictException('Active export dataset is unavailable')
     const organizations: unknown[] = []
-    for (const company of companies) organizations.push([company.company_id, (await this.organization(this.db, user, company)).version])
-    if (!this.mock) {
-      const proofs: { company: CompanyRow; grants: LocalRow[] }[] = []
-      for (const company of companies) proofs.push({ company, grants: await this.db.query(`SELECT verified_at,source_as_of,expires_at FROM hz_fop_resource_grants
-        WHERE connection_id=$1 AND company_id=$2`, [company.connection_id, company.company_id]) })
-      // Evaluate after every awaited lookup: a proof may expire while organizations or another company are read.
-      const now = Date.now(), time = (value: unknown) => value instanceof Date ? value.getTime() : typeof value === 'string' ? Date.parse(value) : NaN
-      for (const { company, grants } of proofs) {
-        const verified = time(company.verified_at), expires = time(company.expires_at)
-        if (!Number.isFinite(verified) || verified > now || verified < now - 60_000 || !Number.isFinite(expires) || expires <= now || !grants.length
-          || grants.some(grant => time(grant.verified_at) !== verified || time(grant.source_as_of) !== verified || time(grant.expires_at) !== expires)) {
-          throw new ServiceUnavailableException({ code: 'workbench_replica_export_revalidation_required', message: 'Current company and resource proofs expired or no longer share the verified source lease' })
-        }
-      }
+    for (const company of companies) {
+      const grants=await this.db.query(`SELECT id,resource_type,target_key,decision,grant_version,verified_at,source_as_of,expires_at
+        FROM hz_fop_resource_grants WHERE connection_id=$1 AND company_id=$2 ORDER BY id`,[company.connection_id,company.company_id])
+      organizations.push([company.company_id,(await this.organization(this.db,user,company)).version,this.grantSignature(grants)])
     }
     return {
       replica: { readMode: 'local', datasetId: companies.map(company => company.active_dataset_id!).sort().join(','), revision: companies.map(company => `${company.company_id}:${String(company.applied_watermarks?._local?.projectionRevision ?? '0')}`).sort().join(',') },
@@ -527,7 +488,6 @@ export class LocalWorkbenchService {
     await assertSession()
     const ids=kind==='groups'?query.groupIds:kind==='rma'?query.caseIds:query.orderIds
     if(!['selected','filtered'].includes(query.mode)||query.mode==='selected'&&(!Array.isArray(ids)||!ids.length||new Set(ids).size!==ids.length)||query.mode==='filtered'&&ids!==undefined)throw new BadRequestException('Invalid export selection')
-    await this.refreshExportAuthorization(userId)
     const initial = await this.exportSnapshot(userId), source = this.mock ? 'mock' as const : 'fop' as const
     const assertSnapshot = async () => {
       const current = await this.exportSnapshot(userId)
@@ -561,7 +521,6 @@ export class LocalWorkbenchService {
     }else buffer=kind==='orders'?await buildFulfillmentWorkbook(rows as any,query as any,source):kind==='stock'?await buildStockWorkbook(rows as any,source,query.queue!=='procurement',query):kind==='rma'?await buildRmaWorkbook(rows as any,query as any,source):await buildPurchaseReturnWorkbook(rows as any,query as any,source)
     const digest=(value:unknown)=>createHash('sha256').update(JSON.stringify(value,(key,item)=>key==='hours'?undefined:item)).digest('hex')
     if(digest(rows)!==digest(await currentRows()))throw new ConflictException('Data or permissions changed before export delivery')
-    await this.refreshExportAuthorization(userId)
     await assertSnapshot()
     await assertSession()
     await assertSnapshot()

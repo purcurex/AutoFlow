@@ -157,6 +157,7 @@ export class KingdeeFopDataProvider extends FopDataProvider {
     return new KingdeeRealtimeAdapter(this.config, this.organizationIds, (key, body, mutate) => this.performCall(key, body, undefined, !mutate))
   }
   async readApprovalContext(identity: Readonly<FopIdentity>, scope: FopRealtimeScope, queue: ApprovalQueue, orderId: string): Promise<FopRealtimeApprovalContext> {
+    if (queue !== 'review') throw new FopPermissionDeniedError('Allocation approval is not supported')
     this.assertManualApprovalEnabled()
     const manual = this.approvalProvider(); if (manual) return manual.readApprovalContext(identity, scope, queue, orderId)
     this.assertQueriesEnabled()
@@ -164,6 +165,7 @@ export class KingdeeFopDataProvider extends FopDataProvider {
     return this.config.get('FOP_KINGDEE_APPROVAL_MODE') === 'native' ? this.nativeApprovalAdapter().context(identity, scope, queue, orderId) : this.realtimeAdapter().approval(identity, scope, queue, orderId)
   }
   async approveDocument(identity: Readonly<FopIdentity>, command: ApprovalCommand): Promise<ApprovalOutcome> {
+    if (command.entity !== 'hzkj_orders') throw new FopPermissionDeniedError('Allocation approval is not supported')
     this.assertManualApprovalEnabled()
     const manual = this.approvalProvider(); if (manual) return manual.approveDocument(identity, command)
     this.assertQueriesEnabled()

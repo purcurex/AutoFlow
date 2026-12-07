@@ -242,6 +242,24 @@ CREATE FUNCTION public.autoflow_valid_chart_permissions_v1(value jsonb) RETURNS 
 
 
 --
+-- Name: crm_register_customer_ref(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.crm_register_customer_ref() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$ BEGIN
+    INSERT INTO crm_customer_refs(workspace_owner_id,tenant_id,company_id,source_entity,source_id)
+    SELECT b.workspace_owner_id,b.tenant_id,b.company_id,NEW.source_entity,NEW.source_id
+    FROM hz_fop_collected_batches b WHERE b.id=NEW.batch_id AND b.company_id=NEW.company_id
+    ON CONFLICT DO NOTHING;
+    PERFORM r.id FROM crm_customer_refs r JOIN hz_fop_collected_batches b ON b.id=NEW.batch_id
+    WHERE r.workspace_owner_id=b.workspace_owner_id AND r.tenant_id=b.tenant_id AND r.company_id=b.company_id
+     AND r.source_entity=NEW.source_entity AND r.source_id=NEW.source_id FOR UPDATE OF r;
+    RETURN NEW;
+   END $$;
+
+
+--
 -- Name: hz_enqueue_relation_root(uuid, text, text, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -2742,6 +2760,644 @@ CREATE TABLE public.crm_activities (
 
 
 --
+-- Name: crm_customer_binding_audit; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.crm_customer_binding_audit (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    opportunity_id uuid NOT NULL,
+    old_customer_id uuid,
+    new_customer_id uuid,
+    actor_id uuid NOT NULL,
+    reason text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: crm_customer_refs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.crm_customer_refs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    workspace_owner_id uuid NOT NULL,
+    tenant_id text NOT NULL,
+    company_id text NOT NULL,
+    source_entity text NOT NULL,
+    source_id text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: hz_fop_collected_batches; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hz_fop_collected_batches (
+    id uuid NOT NULL,
+    workspace_owner_id uuid NOT NULL,
+    tenant_id text NOT NULL,
+    company_id text NOT NULL,
+    state text NOT NULL,
+    source_as_of timestamp with time zone NOT NULL,
+    completed_at timestamp with time zone,
+    row_count integer DEFAULT 0 NOT NULL,
+    page_count integer DEFAULT 0 NOT NULL,
+    metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
+    CONSTRAINT hz_fop_collected_batches_page_count_check CHECK ((page_count >= 0)),
+    CONSTRAINT hz_fop_collected_batches_row_count_check CHECK ((row_count >= 0)),
+    CONSTRAINT hz_fop_collected_batches_state_check CHECK ((state = ANY (ARRAY['staging'::text, 'active'::text, 'failed'::text, 'superseded'::text])))
+);
+
+
+--
+-- Name: hz_fop_collected_customer_registrations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hz_fop_collected_customer_registrations (
+    batch_id uuid NOT NULL,
+    source_id text NOT NULL,
+    company_id text NOT NULL,
+    source_entity text NOT NULL,
+    source_owner_user_id text,
+    created_at timestamp with time zone,
+    raw jsonb NOT NULL,
+    captured_at timestamp with time zone NOT NULL,
+    CONSTRAINT hz_fop_collected_customer_registrations_source_entity_check CHECK ((source_entity = 'hzkj_member_customer'::text))
+);
+
+
+--
+-- Name: hz_fop_companies; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hz_fop_companies (
+    id uuid NOT NULL,
+    connection_id uuid NOT NULL,
+    source_company_id character varying(128) NOT NULL,
+    company_number character varying(128) NOT NULL,
+    name character varying(200),
+    enabled boolean DEFAULT false NOT NULL,
+    scope_version bigint DEFAULT 1 NOT NULL,
+    verified_at timestamp with time zone,
+    expires_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    active_dataset_id uuid
+);
+
+
+--
+-- Name: TABLE hz_fop_companies; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.hz_fop_companies IS 'FOP 公司范围；隔离公司；测试公司内码 100000、编码 hyperzone，仅作为测试配置。；公司权限过期停止访问；不以请求参数伪造业务单据公司。；复合 FK(id,active_dataset_id)→datasets(company_id,id)；NULL 时公司处于未初始化，不返回假空清单。';
+
+
+--
+-- Name: COLUMN hz_fop_companies.id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_companies.id IS '本地主键；来源：本地设计；PK；应用生成 UUID；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_companies.connection_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_companies.connection_id IS '集成连接；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_companies.source_company_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_companies.source_company_id IS 'FOP 公司内码；来源：org.id；FOP ID／外部编号按字符串保存，不能转 JS number；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_companies.company_number; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_companies.company_number IS '公司编码；来源：配置／目录；证据：契约／规则待逐项核验';
+
+
+--
+-- Name: COLUMN hz_fop_companies.name; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_companies.name IS '公司名称；来源：目录；证据：映射待确认';
+
+
+--
+-- Name: COLUMN hz_fop_companies.enabled; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_companies.enabled IS '当前允许同步；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_companies.scope_version; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_companies.scope_version IS '公司范围版本；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_companies.verified_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_companies.verified_at IS '授权核验时间；来源：本地设计；存 UTC；业务日期按 UTC+8 解释；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_companies.expires_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_companies.expires_at IS '授权有效截止；来源：本地设计；存 UTC；业务日期按 UTC+8 解释；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_companies.created_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_companies.created_at IS '本地首次登记；来源：本地设计；存 UTC；业务日期按 UTC+8 解释；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_companies.updated_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_companies.updated_at IS '本地最近更新；来源：本地设计；存 UTC；业务日期按 UTC+8 解释；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_companies.active_dataset_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_companies.active_dataset_id IS '当前在线数据集；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: hz_fop_connections; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hz_fop_connections (
+    id uuid NOT NULL,
+    workspace_owner_id uuid NOT NULL,
+    name character varying(100) NOT NULL,
+    environment character varying(40) NOT NULL,
+    tenant_id character varying(128) NOT NULL,
+    base_url text NOT NULL,
+    credential_ref character varying(160) NOT NULL,
+    status character varying(40) DEFAULT 'draft'::character varying NOT NULL,
+    capabilities jsonb DEFAULT '{}'::jsonb NOT NULL,
+    schema_version integer DEFAULT 1 NOT NULL,
+    scope_version bigint DEFAULT 1 NOT NULL,
+    source_timezone character varying(64) DEFAULT 'Asia/Shanghai'::character varying NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    sync_schedule jsonb DEFAULT '{"scope": "all_authorized_companies_and_resources_changes", "manual": {"mode": "incremental", "capture_request_barrier": true, "include_membership_removals": true}, "status": "configured_not_enabled", "calendar": "daily", "timezone": "Asia/Shanghai", "off_hours": {"slots": ["20:30", "22:30", "00:30", "02:30", "04:30", "06:30"], "anchor": "18:30", "interval_minutes": 120}, "morning_at": "08:30", "navigation": {"after_local_load": true, "filters_trigger_sync": false, "min_interval_seconds": 60, "coalesce_across_users": true}, "business_window": {"end": "18:30", "start": "09:00", "end_inclusive": true, "interval_minutes": 30}, "sync_on_page_open": true}'::jsonb NOT NULL,
+    CONSTRAINT ck_hz_fop_connections_capabilities_shape CHECK ((jsonb_typeof(capabilities) = 'object'::text)),
+    CONSTRAINT ck_hz_fop_connections_environment CHECK (((environment)::text = ANY ((ARRAY['test'::character varying, 'production'::character varying])::text[]))),
+    CONSTRAINT ck_hz_fop_connections_status CHECK (((status)::text = ANY ((ARRAY['draft'::character varying, 'active'::character varying, 'disabled'::character varying])::text[]))),
+    CONSTRAINT ck_hz_fop_connections_sync_schedule_shape CHECK ((jsonb_typeof(sync_schedule) = 'object'::text))
+);
+
+
+--
+-- Name: TABLE hz_fop_connections; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.hz_fop_connections IS 'FOP 集成连接；按工作空间、测试／生产环境隔离同步及授权。；FK workspace_owner_id→users.id，删除 RESTRICT；不按每位业务员建立独立全量副本。';
+
+
+--
+-- Name: COLUMN hz_fop_connections.id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_connections.id IS '本地主键；来源：本地设计；PK；应用生成 UUID；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_connections.workspace_owner_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_connections.workspace_owner_id IS '复用本地组织工作空间；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_connections.name; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_connections.name IS '连接名称；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_connections.environment; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_connections.environment IS '环境；来源：本地设计；选项：test, production；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_connections.tenant_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_connections.tenant_id IS 'FOP 租户；来源：配置；FOP ID／外部编号按字符串保存，不能转 JS number；证据：契约／规则待逐项核验';
+
+
+--
+-- Name: COLUMN hz_fop_connections.base_url; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_connections.base_url IS 'FOP 服务地址；来源：配置；证据：契约／规则待逐项核验';
+
+
+--
+-- Name: COLUMN hz_fop_connections.credential_ref; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_connections.credential_ref IS '私有凭据引用；来源：配置；只存密钥管理／环境配置标识，不存 Token、AppSecret；证据：契约／规则待逐项核验';
+
+
+--
+-- Name: COLUMN hz_fop_connections.status; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_connections.status IS '连接状态；来源：本地设计；选项：draft, active, disabled；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_connections.capabilities; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_connections.capabilities IS '已验证接口能力；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_connections.schema_version; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_connections.schema_version IS '本地映射模式版本；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_connections.scope_version; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_connections.scope_version IS '连接授权范围版本；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_connections.source_timezone; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_connections.source_timezone IS '源无时区时间解释；来源：配置；证据：契约／规则待逐项核验';
+
+
+--
+-- Name: COLUMN hz_fop_connections.created_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_connections.created_at IS '本地首次登记；来源：本地设计；存 UTC；业务日期按 UTC+8 解释；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_connections.updated_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_connections.updated_at IS '本地最近更新；来源：本地设计；存 UTC；业务日期按 UTC+8 解释；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_connections.sync_schedule; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_connections.sync_schedule IS 'V2.2策略：先查本地；进入/切换清单按需增量，60秒节流及跨用户合并；08:30、工作时段每30分钟、非工作时段每2小时兜底。配置不启用真实FOP，暂停规则优先。';
+
+
+--
+-- Name: hz_fop_employee_bindings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hz_fop_employee_bindings (
+    id uuid NOT NULL,
+    connection_id uuid NOT NULL,
+    local_account_id uuid NOT NULL,
+    person_record_id character varying(128),
+    employee_master_id character varying(128),
+    employee_number character varying(128),
+    username character varying(160),
+    auth_user_id character varying(128),
+    display_name character varying(160),
+    state character varying(40) DEFAULT 'pending'::character varying NOT NULL,
+    enabled boolean,
+    directory_verified_at timestamp with time zone,
+    identity_verified_at timestamp with time zone,
+    last_checked_at timestamp with time zone,
+    evidence jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_hz_fop_employee_bindings_evidence_shape CHECK ((jsonb_typeof(evidence) = 'object'::text)),
+    CONSTRAINT ck_hz_fop_employee_bindings_state CHECK (((state)::text = ANY ((ARRAY['pending'::character varying, 'directory_verified'::character varying, 'identity_verified'::character varying, 'disabled'::character varying, 'conflict'::character varying])::text[])))
+);
+
+
+--
+-- Name: TABLE hz_fop_employee_bindings; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.hz_fop_employee_bindings IS '账号与 FOP 业务员映射；逐步接替 users 的混合身份字段，明确区分人员 ID、业务员 masterId 与认证主体。；FK local_account_id→users.id；迁移期间双读校验，未验证映射不伪造 verifiedAt。；admin→Ethan；不与本地 Ethan 账号重复绑定；不覆盖本地部门、角色及个人／部门偏好。';
+
+
+--
+-- Name: COLUMN hz_fop_employee_bindings.id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_employee_bindings.id IS '本地主键；来源：本地设计；PK；应用生成 UUID；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_employee_bindings.connection_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_employee_bindings.connection_id IS '集成连接；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_employee_bindings.local_account_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_employee_bindings.local_account_id IS '本地账号；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_employee_bindings.person_record_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_employee_bindings.person_record_id IS 'FOP 人员记录 ID；来源：directory/page；FOP ID／外部编号按字符串保存，不能转 JS number；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_employee_bindings.employee_master_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_employee_bindings.employee_master_id IS '业务归属 masterId；来源：已验证人员／订单事实；FOP ID／外部编号按字符串保存，不能转 JS number；证据：契约／规则待逐项核验';
+
+
+--
+-- Name: COLUMN hz_fop_employee_bindings.employee_number; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_employee_bindings.employee_number IS '工号；来源：directory/page.number；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_employee_bindings.username; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_employee_bindings.username IS 'FOP 用户名；来源：directory/page；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_employee_bindings.auth_user_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_employee_bindings.auth_user_id IS '已核验认证主体；来源：本人身份验证；FOP ID／外部编号按字符串保存，不能转 JS number；证据：映射待确认';
+
+
+--
+-- Name: COLUMN hz_fop_employee_bindings.display_name; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_employee_bindings.display_name IS '人员姓名；来源：directory/page；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_employee_bindings.state; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_employee_bindings.state IS '映射状态；来源：本地设计；选项：pending, directory_verified, identity_verified, disabled, conflict；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_employee_bindings.enabled; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_employee_bindings.enabled IS '源人员是否启用；来源：directory/accountStates；证据：接口文档';
+
+
+--
+-- Name: COLUMN hz_fop_employee_bindings.directory_verified_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_employee_bindings.directory_verified_at IS '目录验证时间；来源：本地设计；存 UTC；业务日期按 UTC+8 解释；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_employee_bindings.identity_verified_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_employee_bindings.identity_verified_at IS '本人身份验证时间；来源：本地设计；存 UTC；业务日期按 UTC+8 解释；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_employee_bindings.last_checked_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_employee_bindings.last_checked_at IS '最近人员状态核验；来源：本地设计；存 UTC；业务日期按 UTC+8 解释；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_employee_bindings.evidence; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_employee_bindings.evidence IS '非敏感绑定证据；来源：本地设计；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_employee_bindings.created_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_employee_bindings.created_at IS '本地首次登记；来源：本地设计；存 UTC；业务日期按 UTC+8 解释；证据：本地设计';
+
+
+--
+-- Name: COLUMN hz_fop_employee_bindings.updated_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.hz_fop_employee_bindings.updated_at IS '本地最近更新；来源：本地设计；存 UTC；业务日期按 UTC+8 解释；证据：本地设计';
+
+
+--
+-- Name: organization_employees; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.organization_employees (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    owner_user_id uuid NOT NULL,
+    department_id uuid NOT NULL,
+    name character varying(100) NOT NULL,
+    code character varying(40) NOT NULL,
+    email character varying(160) NOT NULL,
+    workbench_roles text[] NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    account_id uuid,
+    job_title character varying(100) DEFAULT ''::character varying NOT NULL,
+    phone character varying(40) DEFAULT ''::character varying NOT NULL,
+    archived_at timestamp with time zone,
+    directory_profile jsonb,
+    CONSTRAINT chk_employee_directory_profile CHECK (((directory_profile IS NULL) OR (jsonb_typeof(directory_profile) = 'object'::text))),
+    CONSTRAINT chk_organization_employees_roles CHECK (((workbench_roles <@ ARRAY['sales'::text, 'procurement'::text, 'allocation'::text, 'dispatch'::text, 'warehouse'::text]) AND (cardinality(workbench_roles) <= 5)))
+);
+
+
+--
+-- Name: users_display_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.users_display_id_seq
+    START WITH 2
+    INCREMENT BY 1
+    MINVALUE 2
+    MAXVALUE 999999
+    CACHE 1;
+
+
+--
+-- Name: users; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.users (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    email character varying NOT NULL,
+    password character varying NOT NULL,
+    username character varying NOT NULL,
+    avatar_url character varying,
+    created_at timestamp without time zone DEFAULT now() NOT NULL,
+    updated_at timestamp without time zone DEFAULT now() NOT NULL,
+    role public.users_role_enum DEFAULT 'user'::public.users_role_enum NOT NULL,
+    display_id character varying(6) DEFAULT lpad((nextval('public.users_display_id_seq'::regclass))::text, 6, '0'::text) NOT NULL,
+    next_workflow_number integer DEFAULT 1 NOT NULL,
+    workbench_roles text[] DEFAULT ARRAY['sales'::text] NOT NULL,
+    fop_tenant_id character varying(128),
+    fop_user_id character varying(128),
+    business_role character varying(24) DEFAULT 'salesperson'::character varying NOT NULL,
+    business_department_id character varying(128),
+    business_employee_id character varying(128),
+    chart_permissions jsonb DEFAULT '[]'::jsonb NOT NULL,
+    account_disabled boolean DEFAULT false NOT NULL,
+    session_version integer DEFAULT 0 NOT NULL,
+    organization_workspace_owner_id uuid,
+    fop_binding_details jsonb,
+    data_display_scope character varying(16) DEFAULT 'self'::character varying NOT NULL,
+    CONSTRAINT chk_users_business_ids CHECK ((((business_department_id IS NULL) OR ((char_length((business_department_id)::text) > 0) AND ((business_department_id)::text = btrim((business_department_id)::text)))) AND ((business_employee_id IS NULL) OR ((char_length((business_employee_id)::text) > 0) AND ((business_employee_id)::text = btrim((business_employee_id)::text)))))),
+    CONSTRAINT chk_users_business_role CHECK (((business_role)::text = ANY ((ARRAY['none'::character varying, 'admin'::character varying, 'department_manager'::character varying, 'salesperson'::character varying])::text[]))),
+    CONSTRAINT chk_users_chart_permissions CHECK (public.autoflow_valid_chart_permissions(chart_permissions)),
+    CONSTRAINT chk_users_data_display_scope CHECK (((data_display_scope)::text = ANY ((ARRAY['department'::character varying, 'self'::character varying])::text[]))),
+    CONSTRAINT chk_users_display_id CHECK (((display_id)::text ~ '^[0-9]{6}$'::text)),
+    CONSTRAINT chk_users_fop_identity CHECK ((((fop_tenant_id IS NULL) AND (fop_user_id IS NULL)) OR ((fop_tenant_id IS NOT NULL) AND (fop_user_id IS NOT NULL) AND ((char_length((fop_tenant_id)::text) >= 1) AND (char_length((fop_tenant_id)::text) <= 128)) AND ((char_length((fop_user_id)::text) >= 1) AND (char_length((fop_user_id)::text) <= 128)) AND ((fop_tenant_id)::text !~ '^[[:space:]]|[[:space:]]$'::text) AND ((fop_user_id)::text !~ '^[[:space:]]|[[:space:]]$'::text)))),
+    CONSTRAINT chk_users_next_workflow_number CHECK (((next_workflow_number >= 1) AND (next_workflow_number <= 1000000))),
+    CONSTRAINT chk_users_verified_fop_binding CHECK (((fop_binding_details IS NULL) OR (((fop_tenant_id IS NOT NULL) AND (fop_user_id IS NOT NULL) AND (jsonb_typeof(fop_binding_details) = 'object'::text) AND (fop_binding_details ?& ARRAY['username'::text, 'name'::text, 'employeeRecordId'::text, 'employeeMasterId'::text, 'departmentId'::text, 'organizationId'::text, 'localEmployeeId'::text, 'localDepartmentId'::text, 'verifiedAt'::text]) AND ((length((fop_binding_details ->> 'username'::text)) >= 1) AND (length((fop_binding_details ->> 'username'::text)) <= 128)) AND ((fop_binding_details ->> 'employeeRecordId'::text) ~ '^[1-9][0-9]{0,18}$'::text) AND ((fop_binding_details ->> 'employeeMasterId'::text) ~ '^[1-9][0-9]{0,18}$'::text) AND ((fop_binding_details ->> 'departmentId'::text) ~ '^[1-9][0-9]{0,18}$'::text) AND ((fop_binding_details ->> 'organizationId'::text) ~ '^[1-9][0-9]{0,18}$'::text)) IS TRUE))),
+    CONSTRAINT chk_users_workbench_roles CHECK (((workbench_roles <@ ARRAY['sales'::text, 'procurement'::text, 'allocation'::text, 'dispatch'::text, 'warehouse'::text]) AND (cardinality(workbench_roles) = ((((
+CASE
+    WHEN ('sales'::text = ANY (workbench_roles)) THEN 1
+    ELSE 0
+END +
+CASE
+    WHEN ('procurement'::text = ANY (workbench_roles)) THEN 1
+    ELSE 0
+END) +
+CASE
+    WHEN ('allocation'::text = ANY (workbench_roles)) THEN 1
+    ELSE 0
+END) +
+CASE
+    WHEN ('dispatch'::text = ANY (workbench_roles)) THEN 1
+    ELSE 0
+END) +
+CASE
+    WHEN ('warehouse'::text = ANY (workbench_roles)) THEN 1
+    ELSE 0
+END)))),
+    CONSTRAINT users_session_version_check CHECK ((session_version >= 0))
+);
+
+
+--
+-- Name: crm_customer_directory; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.crm_customer_directory AS
+ SELECT r.id,
+    r.workspace_owner_id,
+    r.tenant_id,
+    r.company_id,
+    r.source_entity,
+    r.source_id,
+    r.created_at,
+    (c.raw ->> 'name'::text) AS name,
+    (c.raw ->> 'number'::text) AS number,
+    (c.raw ->> 'hzkj_country_name'::text) AS country_name,
+    (c.raw ->> 'hzkj_country_number'::text) AS country_code,
+    c.source_owner_user_id,
+    (c.raw ->> 'hzkj_biz_user_name'::text) AS source_owner_name,
+    (c.raw ->> 'enable'::text) AS enabled,
+    (c.raw ->> 'status_title'::text) AS source_status,
+    c.created_at AS registered_at,
+    c.captured_at,
+        CASE
+            WHEN (jsonb_typeof((c.raw -> 'hzkj_shop_entry'::text)) = 'array'::text) THEN (c.raw -> 'hzkj_shop_entry'::text)
+            ELSE '[]'::jsonb
+        END AS stores,
+        CASE
+            WHEN (own.n = 1) THEN own.account_id
+            ELSE NULL::uuid
+        END AS owner_user_id,
+        CASE
+            WHEN (own.n = 1) THEN own.owner_name
+            ELSE NULL::text
+        END AS owner_name
+   FROM (((public.crm_customer_refs r
+     JOIN public.hz_fop_collected_batches batch ON (((batch.workspace_owner_id = r.workspace_owner_id) AND (batch.tenant_id = r.tenant_id) AND (batch.company_id = r.company_id) AND (batch.state = 'active'::text))))
+     JOIN public.hz_fop_collected_customer_registrations c ON (((c.batch_id = batch.id) AND (c.company_id = r.company_id) AND (c.source_entity = r.source_entity) AND (c.source_id = r.source_id))))
+     LEFT JOIN LATERAL ( SELECT count(DISTINCT u.id) AS n,
+            (min((u.id)::text))::uuid AS account_id,
+            min((e.name)::text) AS owner_name
+           FROM ((((public.users u
+             JOIN public.organization_employees e ON (((e.account_id = u.id) AND (e.owner_user_id = r.workspace_owner_id) AND (e.archived_at IS NULL))))
+             JOIN public.hz_fop_connections con ON (((con.workspace_owner_id = r.workspace_owner_id) AND ((con.tenant_id)::text = r.tenant_id))))
+             JOIN public.hz_fop_companies co ON (((co.connection_id = con.id) AND ((co.source_company_id)::text = r.company_id))))
+             JOIN public.hz_fop_employee_bindings b ON (((b.connection_id = con.id) AND (b.local_account_id = u.id))))
+          WHERE (((u.fop_tenant_id)::text = r.tenant_id) AND ((u.fop_user_id)::text = c.source_owner_user_id) AND (NOT u.account_disabled) AND b.enabled AND ((b.state)::text = ANY ((ARRAY['directory_verified'::character varying, 'identity_verified'::character varying])::text[])) AND (b.directory_verified_at <= now()) AND ((b.employee_master_id)::text ~ '^[0-9]+$'::text) AND ((b.person_record_id)::text ~ '^[0-9]+$'::text) AND (length(btrim((b.employee_number)::text)) > 0) AND ((((con.status)::text = 'active'::text) AND co.enabled AND (COALESCE((con.capabilities ->> 'offlineCollectedOnly'::text), 'false'::text) <> 'true'::text)) OR (((con.capabilities ->> 'offlineCollectedOnly'::text) = 'true'::text) AND ((b.evidence ->> 'source'::text) = ANY (ARRAY['captured_employee_directory'::text, 'shared_proxy_directory'::text])) AND ((b.evidence ->> 'workspaceOwnerId'::text) = (e.owner_user_id)::text) AND ((b.evidence ->> 'tenantId'::text) = r.tenant_id) AND ((b.evidence ->> 'companyId'::text) = r.company_id) AND ((b.evidence ->> 'localEmployeeId'::text) = (e.id)::text) AND ((b.evidence ->> 'selectedFopUserId'::text) = (u.fop_user_id)::text))))) own ON (true));
+
+
+--
+-- Name: crm_customer_initializations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.crm_customer_initializations (
+    customer_id uuid NOT NULL,
+    opportunity_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: crm_opportunity_leads; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.crm_opportunity_leads (
+    lead_id uuid NOT NULL,
+    opportunity_id uuid NOT NULL,
+    created_by uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: fop_handoffs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -3524,27 +4180,6 @@ COMMENT ON TABLE public.hz_fop_collected_analytics_facts IS '现有来源单据�
 
 
 --
--- Name: hz_fop_collected_batches; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.hz_fop_collected_batches (
-    id uuid NOT NULL,
-    workspace_owner_id uuid NOT NULL,
-    tenant_id text NOT NULL,
-    company_id text NOT NULL,
-    state text NOT NULL,
-    source_as_of timestamp with time zone NOT NULL,
-    completed_at timestamp with time zone,
-    row_count integer DEFAULT 0 NOT NULL,
-    page_count integer DEFAULT 0 NOT NULL,
-    metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
-    CONSTRAINT hz_fop_collected_batches_page_count_check CHECK ((page_count >= 0)),
-    CONSTRAINT hz_fop_collected_batches_row_count_check CHECK ((row_count >= 0)),
-    CONSTRAINT hz_fop_collected_batches_state_check CHECK ((state = ANY (ARRAY['staging'::text, 'active'::text, 'failed'::text, 'superseded'::text])))
-);
-
-
---
 -- Name: hz_fop_collected_chains; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -3564,23 +4199,6 @@ CREATE TABLE public.hz_fop_collected_chains (
 --
 
 COMMENT ON TABLE public.hz_fop_collected_chains IS '已采集非一致快照的规范关联索引；不得用作正式增量初始化证明';
-
-
---
--- Name: hz_fop_collected_customer_registrations; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.hz_fop_collected_customer_registrations (
-    batch_id uuid NOT NULL,
-    source_id text NOT NULL,
-    company_id text NOT NULL,
-    source_entity text NOT NULL,
-    source_owner_user_id text,
-    created_at timestamp with time zone,
-    raw jsonb NOT NULL,
-    captured_at timestamp with time zone NOT NULL,
-    CONSTRAINT hz_fop_collected_customer_registrations_source_entity_check CHECK ((source_entity = 'hzkj_member_customer'::text))
-);
 
 
 --
@@ -3684,256 +4302,6 @@ CREATE TABLE public.hz_fop_collected_stock_consumptions (
 --
 
 COMMENT ON TABLE public.hz_fop_collected_stock_consumptions IS '备货单当前耗用记录：0预占，1客户支付确认；按备货单类型和订单SKU拆分，缺SKU保留未知。';
-
-
---
--- Name: hz_fop_companies; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.hz_fop_companies (
-    id uuid NOT NULL,
-    connection_id uuid NOT NULL,
-    source_company_id character varying(128) NOT NULL,
-    company_number character varying(128) NOT NULL,
-    name character varying(200),
-    enabled boolean DEFAULT false NOT NULL,
-    scope_version bigint DEFAULT 1 NOT NULL,
-    verified_at timestamp with time zone,
-    expires_at timestamp with time zone,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    active_dataset_id uuid
-);
-
-
---
--- Name: TABLE hz_fop_companies; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON TABLE public.hz_fop_companies IS 'FOP 公司范围；隔离公司；测试公司内码 100000、编码 hyperzone，仅作为测试配置。；公司权限过期停止访问；不以请求参数伪造业务单据公司。；复合 FK(id,active_dataset_id)→datasets(company_id,id)；NULL 时公司处于未初始化，不返回假空清单。';
-
-
---
--- Name: COLUMN hz_fop_companies.id; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_companies.id IS '本地主键；来源：本地设计；PK；应用生成 UUID；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_companies.connection_id; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_companies.connection_id IS '集成连接；来源：本地设计；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_companies.source_company_id; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_companies.source_company_id IS 'FOP 公司内码；来源：org.id；FOP ID／外部编号按字符串保存，不能转 JS number；证据：接口文档';
-
-
---
--- Name: COLUMN hz_fop_companies.company_number; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_companies.company_number IS '公司编码；来源：配置／目录；证据：契约／规则待逐项核验';
-
-
---
--- Name: COLUMN hz_fop_companies.name; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_companies.name IS '公司名称；来源：目录；证据：映射待确认';
-
-
---
--- Name: COLUMN hz_fop_companies.enabled; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_companies.enabled IS '当前允许同步；来源：本地设计；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_companies.scope_version; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_companies.scope_version IS '公司范围版本；来源：本地设计；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_companies.verified_at; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_companies.verified_at IS '授权核验时间；来源：本地设计；存 UTC；业务日期按 UTC+8 解释；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_companies.expires_at; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_companies.expires_at IS '授权有效截止；来源：本地设计；存 UTC；业务日期按 UTC+8 解释；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_companies.created_at; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_companies.created_at IS '本地首次登记；来源：本地设计；存 UTC；业务日期按 UTC+8 解释；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_companies.updated_at; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_companies.updated_at IS '本地最近更新；来源：本地设计；存 UTC；业务日期按 UTC+8 解释；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_companies.active_dataset_id; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_companies.active_dataset_id IS '当前在线数据集；来源：本地设计；证据：本地设计';
-
-
---
--- Name: hz_fop_connections; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.hz_fop_connections (
-    id uuid NOT NULL,
-    workspace_owner_id uuid NOT NULL,
-    name character varying(100) NOT NULL,
-    environment character varying(40) NOT NULL,
-    tenant_id character varying(128) NOT NULL,
-    base_url text NOT NULL,
-    credential_ref character varying(160) NOT NULL,
-    status character varying(40) DEFAULT 'draft'::character varying NOT NULL,
-    capabilities jsonb DEFAULT '{}'::jsonb NOT NULL,
-    schema_version integer DEFAULT 1 NOT NULL,
-    scope_version bigint DEFAULT 1 NOT NULL,
-    source_timezone character varying(64) DEFAULT 'Asia/Shanghai'::character varying NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    sync_schedule jsonb DEFAULT '{"scope": "all_authorized_companies_and_resources_changes", "manual": {"mode": "incremental", "capture_request_barrier": true, "include_membership_removals": true}, "status": "configured_not_enabled", "calendar": "daily", "timezone": "Asia/Shanghai", "off_hours": {"slots": ["20:30", "22:30", "00:30", "02:30", "04:30", "06:30"], "anchor": "18:30", "interval_minutes": 120}, "morning_at": "08:30", "navigation": {"after_local_load": true, "filters_trigger_sync": false, "min_interval_seconds": 60, "coalesce_across_users": true}, "business_window": {"end": "18:30", "start": "09:00", "end_inclusive": true, "interval_minutes": 30}, "sync_on_page_open": true}'::jsonb NOT NULL,
-    CONSTRAINT ck_hz_fop_connections_capabilities_shape CHECK ((jsonb_typeof(capabilities) = 'object'::text)),
-    CONSTRAINT ck_hz_fop_connections_environment CHECK (((environment)::text = ANY ((ARRAY['test'::character varying, 'production'::character varying])::text[]))),
-    CONSTRAINT ck_hz_fop_connections_status CHECK (((status)::text = ANY ((ARRAY['draft'::character varying, 'active'::character varying, 'disabled'::character varying])::text[]))),
-    CONSTRAINT ck_hz_fop_connections_sync_schedule_shape CHECK ((jsonb_typeof(sync_schedule) = 'object'::text))
-);
-
-
---
--- Name: TABLE hz_fop_connections; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON TABLE public.hz_fop_connections IS 'FOP 集成连接；按工作空间、测试／生产环境隔离同步及授权。；FK workspace_owner_id→users.id，删除 RESTRICT；不按每位业务员建立独立全量副本。';
-
-
---
--- Name: COLUMN hz_fop_connections.id; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_connections.id IS '本地主键；来源：本地设计；PK；应用生成 UUID；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_connections.workspace_owner_id; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_connections.workspace_owner_id IS '复用本地组织工作空间；来源：本地设计；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_connections.name; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_connections.name IS '连接名称；来源：本地设计；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_connections.environment; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_connections.environment IS '环境；来源：本地设计；选项：test, production；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_connections.tenant_id; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_connections.tenant_id IS 'FOP 租户；来源：配置；FOP ID／外部编号按字符串保存，不能转 JS number；证据：契约／规则待逐项核验';
-
-
---
--- Name: COLUMN hz_fop_connections.base_url; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_connections.base_url IS 'FOP 服务地址；来源：配置；证据：契约／规则待逐项核验';
-
-
---
--- Name: COLUMN hz_fop_connections.credential_ref; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_connections.credential_ref IS '私有凭据引用；来源：配置；只存密钥管理／环境配置标识，不存 Token、AppSecret；证据：契约／规则待逐项核验';
-
-
---
--- Name: COLUMN hz_fop_connections.status; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_connections.status IS '连接状态；来源：本地设计；选项：draft, active, disabled；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_connections.capabilities; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_connections.capabilities IS '已验证接口能力；来源：本地设计；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_connections.schema_version; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_connections.schema_version IS '本地映射模式版本；来源：本地设计；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_connections.scope_version; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_connections.scope_version IS '连接授权范围版本；来源：本地设计；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_connections.source_timezone; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_connections.source_timezone IS '源无时区时间解释；来源：配置；证据：契约／规则待逐项核验';
-
-
---
--- Name: COLUMN hz_fop_connections.created_at; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_connections.created_at IS '本地首次登记；来源：本地设计；存 UTC；业务日期按 UTC+8 解释；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_connections.updated_at; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_connections.updated_at IS '本地最近更新；来源：本地设计；存 UTC；业务日期按 UTC+8 解释；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_connections.sync_schedule; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_connections.sync_schedule IS 'V2.2策略：先查本地；进入/切换清单按需增量，60秒节流及跨用户合并；08:30、工作时段每30分钟、非工作时段每2小时兜底。配置不启用真实FOP，暂停规则优先。';
 
 
 --
@@ -4591,159 +4959,6 @@ COMMENT ON COLUMN public.hz_fop_document_relations.removed_at IS '关系失效�
 --
 
 COMMENT ON COLUMN public.hz_fop_document_relations.relation_grain IS '真实关联粒度；来源：本地设计；选项：document, document_line, line_document, line_line；分别对应两端分录均空、仅下游有分录、仅上游有分录、两端均有分录；CHECK与端点空值组合一致；证据：本地设计';
-
-
---
--- Name: hz_fop_employee_bindings; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.hz_fop_employee_bindings (
-    id uuid NOT NULL,
-    connection_id uuid NOT NULL,
-    local_account_id uuid NOT NULL,
-    person_record_id character varying(128),
-    employee_master_id character varying(128),
-    employee_number character varying(128),
-    username character varying(160),
-    auth_user_id character varying(128),
-    display_name character varying(160),
-    state character varying(40) DEFAULT 'pending'::character varying NOT NULL,
-    enabled boolean,
-    directory_verified_at timestamp with time zone,
-    identity_verified_at timestamp with time zone,
-    last_checked_at timestamp with time zone,
-    evidence jsonb DEFAULT '{}'::jsonb NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT ck_hz_fop_employee_bindings_evidence_shape CHECK ((jsonb_typeof(evidence) = 'object'::text)),
-    CONSTRAINT ck_hz_fop_employee_bindings_state CHECK (((state)::text = ANY ((ARRAY['pending'::character varying, 'directory_verified'::character varying, 'identity_verified'::character varying, 'disabled'::character varying, 'conflict'::character varying])::text[])))
-);
-
-
---
--- Name: TABLE hz_fop_employee_bindings; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON TABLE public.hz_fop_employee_bindings IS '账号与 FOP 业务员映射；逐步接替 users 的混合身份字段，明确区分人员 ID、业务员 masterId 与认证主体。；FK local_account_id→users.id；迁移期间双读校验，未验证映射不伪造 verifiedAt。；admin→Ethan；不与本地 Ethan 账号重复绑定；不覆盖本地部门、角色及个人／部门偏好。';
-
-
---
--- Name: COLUMN hz_fop_employee_bindings.id; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_employee_bindings.id IS '本地主键；来源：本地设计；PK；应用生成 UUID；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_employee_bindings.connection_id; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_employee_bindings.connection_id IS '集成连接；来源：本地设计；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_employee_bindings.local_account_id; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_employee_bindings.local_account_id IS '本地账号；来源：本地设计；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_employee_bindings.person_record_id; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_employee_bindings.person_record_id IS 'FOP 人员记录 ID；来源：directory/page；FOP ID／外部编号按字符串保存，不能转 JS number；证据：接口文档';
-
-
---
--- Name: COLUMN hz_fop_employee_bindings.employee_master_id; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_employee_bindings.employee_master_id IS '业务归属 masterId；来源：已验证人员／订单事实；FOP ID／外部编号按字符串保存，不能转 JS number；证据：契约／规则待逐项核验';
-
-
---
--- Name: COLUMN hz_fop_employee_bindings.employee_number; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_employee_bindings.employee_number IS '工号；来源：directory/page.number；证据：接口文档';
-
-
---
--- Name: COLUMN hz_fop_employee_bindings.username; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_employee_bindings.username IS 'FOP 用户名；来源：directory/page；证据：接口文档';
-
-
---
--- Name: COLUMN hz_fop_employee_bindings.auth_user_id; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_employee_bindings.auth_user_id IS '已核验认证主体；来源：本人身份验证；FOP ID／外部编号按字符串保存，不能转 JS number；证据：映射待确认';
-
-
---
--- Name: COLUMN hz_fop_employee_bindings.display_name; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_employee_bindings.display_name IS '人员姓名；来源：directory/page；证据：接口文档';
-
-
---
--- Name: COLUMN hz_fop_employee_bindings.state; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_employee_bindings.state IS '映射状态；来源：本地设计；选项：pending, directory_verified, identity_verified, disabled, conflict；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_employee_bindings.enabled; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_employee_bindings.enabled IS '源人员是否启用；来源：directory/accountStates；证据：接口文档';
-
-
---
--- Name: COLUMN hz_fop_employee_bindings.directory_verified_at; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_employee_bindings.directory_verified_at IS '目录验证时间；来源：本地设计；存 UTC；业务日期按 UTC+8 解释；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_employee_bindings.identity_verified_at; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_employee_bindings.identity_verified_at IS '本人身份验证时间；来源：本地设计；存 UTC；业务日期按 UTC+8 解释；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_employee_bindings.last_checked_at; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_employee_bindings.last_checked_at IS '最近人员状态核验；来源：本地设计；存 UTC；业务日期按 UTC+8 解释；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_employee_bindings.evidence; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_employee_bindings.evidence IS '非敏感绑定证据；来源：本地设计；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_employee_bindings.created_at; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_employee_bindings.created_at IS '本地首次登记；来源：本地设计；存 UTC；业务日期按 UTC+8 解释；证据：本地设计';
-
-
---
--- Name: COLUMN hz_fop_employee_bindings.updated_at; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.hz_fop_employee_bindings.updated_at IS '本地最近更新；来源：本地设计；存 UTC；业务日期按 UTC+8 解释；证据：本地设计';
 
 
 --
@@ -12042,6 +12257,8 @@ CREATE TABLE public.local_opportunities (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
     deleted_by uuid,
+    customer_id uuid,
+    customer_store_id text,
     CONSTRAINT chk_local_opportunities_deletion CHECK (((deleted_at IS NULL) = (deleted_by IS NULL))),
     CONSTRAINT local_opportunities_country_check CHECK ((((country)::text = ''::text) OR ((country)::text ~ '^[A-Z]{2}$'::text))),
     CONSTRAINT local_opportunities_currency_check CHECK (((currency)::text = 'USD'::text)),
@@ -12076,30 +12293,6 @@ CREATE TABLE public.local_opportunity_follow_ups (
     CONSTRAINT local_opportunity_follow_ups_monthly_amount_check CHECK (((monthly_amount >= (0)::numeric) AND (monthly_amount <> 'NaN'::numeric))),
     CONSTRAINT local_opportunity_follow_ups_next_follow_up_plan_check CHECK ((length(btrim((next_follow_up_plan)::text)) > 0)),
     CONSTRAINT local_opportunity_follow_ups_stage_check CHECK (((stage)::text = ANY ((ARRAY['a_a_intentional_cooperation'::character varying, 'f_non-viable_lead'::character varying, 'a_Place_an_order'::character varying, 'b_related_stores'::character varying, 'c_registration_platform'::character varying, 'd_business_opportunity_conflict'::character varying, 'e_terminate_cooperation'::character varying])::text[])))
-);
-
-
---
--- Name: organization_employees; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.organization_employees (
-    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
-    owner_user_id uuid NOT NULL,
-    department_id uuid NOT NULL,
-    name character varying(100) NOT NULL,
-    code character varying(40) NOT NULL,
-    email character varying(160) NOT NULL,
-    workbench_roles text[] NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    account_id uuid,
-    job_title character varying(100) DEFAULT ''::character varying NOT NULL,
-    phone character varying(40) DEFAULT ''::character varying NOT NULL,
-    archived_at timestamp with time zone,
-    directory_profile jsonb,
-    CONSTRAINT chk_employee_directory_profile CHECK (((directory_profile IS NULL) OR (jsonb_typeof(directory_profile) = 'object'::text))),
-    CONSTRAINT chk_organization_employees_roles CHECK (((workbench_roles <@ ARRAY['sales'::text, 'procurement'::text, 'allocation'::text, 'dispatch'::text, 'warehouse'::text]) AND (cardinality(workbench_roles) <= 5)))
 );
 
 
@@ -12438,78 +12631,6 @@ ALTER SEQUENCE public.typeorm_migrations_id_seq OWNED BY public.typeorm_migratio
 
 
 --
--- Name: users_display_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-CREATE SEQUENCE public.users_display_id_seq
-    START WITH 2
-    INCREMENT BY 1
-    MINVALUE 2
-    MAXVALUE 999999
-    CACHE 1;
-
-
---
--- Name: users; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.users (
-    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
-    email character varying NOT NULL,
-    password character varying NOT NULL,
-    username character varying NOT NULL,
-    avatar_url character varying,
-    created_at timestamp without time zone DEFAULT now() NOT NULL,
-    updated_at timestamp without time zone DEFAULT now() NOT NULL,
-    role public.users_role_enum DEFAULT 'user'::public.users_role_enum NOT NULL,
-    display_id character varying(6) DEFAULT lpad((nextval('public.users_display_id_seq'::regclass))::text, 6, '0'::text) NOT NULL,
-    next_workflow_number integer DEFAULT 1 NOT NULL,
-    workbench_roles text[] DEFAULT ARRAY['sales'::text] NOT NULL,
-    fop_tenant_id character varying(128),
-    fop_user_id character varying(128),
-    business_role character varying(24) DEFAULT 'salesperson'::character varying NOT NULL,
-    business_department_id character varying(128),
-    business_employee_id character varying(128),
-    chart_permissions jsonb DEFAULT '[]'::jsonb NOT NULL,
-    account_disabled boolean DEFAULT false NOT NULL,
-    session_version integer DEFAULT 0 NOT NULL,
-    organization_workspace_owner_id uuid,
-    fop_binding_details jsonb,
-    data_display_scope character varying(16) DEFAULT 'self'::character varying NOT NULL,
-    CONSTRAINT chk_users_business_ids CHECK ((((business_department_id IS NULL) OR ((char_length((business_department_id)::text) > 0) AND ((business_department_id)::text = btrim((business_department_id)::text)))) AND ((business_employee_id IS NULL) OR ((char_length((business_employee_id)::text) > 0) AND ((business_employee_id)::text = btrim((business_employee_id)::text)))))),
-    CONSTRAINT chk_users_business_role CHECK (((business_role)::text = ANY ((ARRAY['none'::character varying, 'admin'::character varying, 'department_manager'::character varying, 'salesperson'::character varying])::text[]))),
-    CONSTRAINT chk_users_chart_permissions CHECK (public.autoflow_valid_chart_permissions(chart_permissions)),
-    CONSTRAINT chk_users_data_display_scope CHECK (((data_display_scope)::text = ANY ((ARRAY['department'::character varying, 'self'::character varying])::text[]))),
-    CONSTRAINT chk_users_display_id CHECK (((display_id)::text ~ '^[0-9]{6}$'::text)),
-    CONSTRAINT chk_users_fop_identity CHECK ((((fop_tenant_id IS NULL) AND (fop_user_id IS NULL)) OR ((fop_tenant_id IS NOT NULL) AND (fop_user_id IS NOT NULL) AND ((char_length((fop_tenant_id)::text) >= 1) AND (char_length((fop_tenant_id)::text) <= 128)) AND ((char_length((fop_user_id)::text) >= 1) AND (char_length((fop_user_id)::text) <= 128)) AND ((fop_tenant_id)::text !~ '^[[:space:]]|[[:space:]]$'::text) AND ((fop_user_id)::text !~ '^[[:space:]]|[[:space:]]$'::text)))),
-    CONSTRAINT chk_users_next_workflow_number CHECK (((next_workflow_number >= 1) AND (next_workflow_number <= 1000000))),
-    CONSTRAINT chk_users_verified_fop_binding CHECK (((fop_binding_details IS NULL) OR (((fop_tenant_id IS NOT NULL) AND (fop_user_id IS NOT NULL) AND (jsonb_typeof(fop_binding_details) = 'object'::text) AND (fop_binding_details ?& ARRAY['username'::text, 'name'::text, 'employeeRecordId'::text, 'employeeMasterId'::text, 'departmentId'::text, 'organizationId'::text, 'localEmployeeId'::text, 'localDepartmentId'::text, 'verifiedAt'::text]) AND ((length((fop_binding_details ->> 'username'::text)) >= 1) AND (length((fop_binding_details ->> 'username'::text)) <= 128)) AND ((fop_binding_details ->> 'employeeRecordId'::text) ~ '^[1-9][0-9]{0,18}$'::text) AND ((fop_binding_details ->> 'employeeMasterId'::text) ~ '^[1-9][0-9]{0,18}$'::text) AND ((fop_binding_details ->> 'departmentId'::text) ~ '^[1-9][0-9]{0,18}$'::text) AND ((fop_binding_details ->> 'organizationId'::text) ~ '^[1-9][0-9]{0,18}$'::text)) IS TRUE))),
-    CONSTRAINT chk_users_workbench_roles CHECK (((workbench_roles <@ ARRAY['sales'::text, 'procurement'::text, 'allocation'::text, 'dispatch'::text, 'warehouse'::text]) AND (cardinality(workbench_roles) = ((((
-CASE
-    WHEN ('sales'::text = ANY (workbench_roles)) THEN 1
-    ELSE 0
-END +
-CASE
-    WHEN ('procurement'::text = ANY (workbench_roles)) THEN 1
-    ELSE 0
-END) +
-CASE
-    WHEN ('allocation'::text = ANY (workbench_roles)) THEN 1
-    ELSE 0
-END) +
-CASE
-    WHEN ('dispatch'::text = ANY (workbench_roles)) THEN 1
-    ELSE 0
-END) +
-CASE
-    WHEN ('warehouse'::text = ANY (workbench_roles)) THEN 1
-    ELSE 0
-END)))),
-    CONSTRAINT users_session_version_check CHECK ((session_version >= 0))
-);
-
-
---
 -- Name: workflow_jobs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -12747,6 +12868,46 @@ ALTER TABLE ONLY hz_workbench_read.publications
 
 ALTER TABLE ONLY public.typeorm_migrations
     ADD CONSTRAINT "PK_bb2f075707dd300ba86d0208923" PRIMARY KEY (id);
+
+
+--
+-- Name: crm_customer_binding_audit crm_customer_binding_audit_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.crm_customer_binding_audit
+    ADD CONSTRAINT crm_customer_binding_audit_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: crm_customer_initializations crm_customer_initializations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.crm_customer_initializations
+    ADD CONSTRAINT crm_customer_initializations_pkey PRIMARY KEY (customer_id);
+
+
+--
+-- Name: crm_customer_refs crm_customer_refs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.crm_customer_refs
+    ADD CONSTRAINT crm_customer_refs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: crm_customer_refs crm_customer_refs_workspace_owner_id_tenant_id_company_id_s_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.crm_customer_refs
+    ADD CONSTRAINT crm_customer_refs_workspace_owner_id_tenant_id_company_id_s_key UNIQUE (workspace_owner_id, tenant_id, company_id, source_entity, source_id);
+
+
+--
+-- Name: crm_opportunity_leads crm_opportunity_leads_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.crm_opportunity_leads
+    ADD CONSTRAINT crm_opportunity_leads_pkey PRIMARY KEY (lead_id);
 
 
 --
@@ -14511,6 +14672,13 @@ CREATE INDEX idx_local_opportunity_follow_ups_parent_date ON public.local_opport
 
 
 --
+-- Name: idx_opportunity_customer; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_opportunity_customer ON public.local_opportunities USING btree (customer_id) WHERE (deleted_at IS NULL);
+
+
+--
 -- Name: idx_organization_employees_owner_department; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -16208,6 +16376,13 @@ CREATE UNIQUE INDEX uq_sourcing_offers_search_provider_fingerprint ON public.sou
 
 
 --
+-- Name: hz_fop_collected_customer_registrations crm_customer_ref_sync; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER crm_customer_ref_sync AFTER INSERT OR UPDATE ON public.hz_fop_collected_customer_registrations FOR EACH ROW EXECUTE FUNCTION public.crm_register_customer_ref();
+
+
+--
 -- Name: hz_fop_collected_entities hz_entities_relation_dirty; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -16296,6 +16471,86 @@ CREATE TRIGGER hz_orders_relation_dirty AFTER INSERT OR DELETE OR UPDATE ON publ
 --
 
 CREATE TRIGGER lead_origin_immutable BEFORE UPDATE ON public.leads FOR EACH ROW EXECUTE FUNCTION public.hz_lead_origin_immutable();
+
+
+--
+-- Name: crm_customer_binding_audit crm_customer_binding_audit_actor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.crm_customer_binding_audit
+    ADD CONSTRAINT crm_customer_binding_audit_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES public.users(id);
+
+
+--
+-- Name: crm_customer_binding_audit crm_customer_binding_audit_new_customer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.crm_customer_binding_audit
+    ADD CONSTRAINT crm_customer_binding_audit_new_customer_id_fkey FOREIGN KEY (new_customer_id) REFERENCES public.crm_customer_refs(id);
+
+
+--
+-- Name: crm_customer_binding_audit crm_customer_binding_audit_old_customer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.crm_customer_binding_audit
+    ADD CONSTRAINT crm_customer_binding_audit_old_customer_id_fkey FOREIGN KEY (old_customer_id) REFERENCES public.crm_customer_refs(id);
+
+
+--
+-- Name: crm_customer_binding_audit crm_customer_binding_audit_opportunity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.crm_customer_binding_audit
+    ADD CONSTRAINT crm_customer_binding_audit_opportunity_id_fkey FOREIGN KEY (opportunity_id) REFERENCES public.local_opportunities(id);
+
+
+--
+-- Name: crm_customer_initializations crm_customer_initializations_customer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.crm_customer_initializations
+    ADD CONSTRAINT crm_customer_initializations_customer_id_fkey FOREIGN KEY (customer_id) REFERENCES public.crm_customer_refs(id);
+
+
+--
+-- Name: crm_customer_initializations crm_customer_initializations_opportunity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.crm_customer_initializations
+    ADD CONSTRAINT crm_customer_initializations_opportunity_id_fkey FOREIGN KEY (opportunity_id) REFERENCES public.local_opportunities(id);
+
+
+--
+-- Name: crm_customer_refs crm_customer_refs_workspace_owner_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.crm_customer_refs
+    ADD CONSTRAINT crm_customer_refs_workspace_owner_id_fkey FOREIGN KEY (workspace_owner_id) REFERENCES public.users(id);
+
+
+--
+-- Name: crm_opportunity_leads crm_opportunity_leads_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.crm_opportunity_leads
+    ADD CONSTRAINT crm_opportunity_leads_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id);
+
+
+--
+-- Name: crm_opportunity_leads crm_opportunity_leads_lead_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.crm_opportunity_leads
+    ADD CONSTRAINT crm_opportunity_leads_lead_id_fkey FOREIGN KEY (lead_id) REFERENCES public.leads(id);
+
+
+--
+-- Name: crm_opportunity_leads crm_opportunity_leads_opportunity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.crm_opportunity_leads
+    ADD CONSTRAINT crm_opportunity_leads_opportunity_id_fkey FOREIGN KEY (opportunity_id) REFERENCES public.local_opportunities(id);
 
 
 --
@@ -18968,6 +19223,14 @@ ALTER TABLE ONLY public.leads
 
 ALTER TABLE ONLY public.local_opportunities
     ADD CONSTRAINT local_opportunities_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: local_opportunities local_opportunities_customer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.local_opportunities
+    ADD CONSTRAINT local_opportunities_customer_id_fkey FOREIGN KEY (customer_id) REFERENCES public.crm_customer_refs(id);
 
 
 --

@@ -4,16 +4,16 @@ const qty=(v:unknown):number|null=>v===null||v===undefined?null:typeof v==='numb
 export function reservedInventoryRow(r:Row){
  for(const key of ['id','org_id','hzkj_customer_id','hzkj_local_sku_id','hzkj_local_sku_number','hzkj_warehouse_number'])if(typeof r[key]!=='string'||!r[key])throw Error('Invalid inventory identity')
  const balance=(available:string,locked:string)=>({available:qty(r[available]),locked:qty(r[locked]),onHand:null})
- return {id:r.id,customerId:r.hzkj_customer_id,customerCode:r.hzkj_customer_number??'',customerName:r.hzkj_customer_name??'',skuId:r.hzkj_local_sku_id,sku:r.hzkj_local_sku_number,name:r.hzkj_local_sku_name??'',imageUrl:typeof r.hzkj_local_sku_hzkj_picturefield==='string'&&/^https:\/\//.test(r.hzkj_local_sku_hzkj_picturefield)?r.hzkj_local_sku_hzkj_picturefield:null,warehouseCode:r.hzkj_warehouse_number,warehouse:r.hzkj_warehouse_name??'',fullPayment:balance('hzkj_total_available_qty','hzkj_lock_qty'),deposit:balance('hzkj_deposit_avail_qty','hzkj_deposit_lock_qty'),onHand:null,owner:null,department:null}
+ return {id:r.id,customerId:r.hzkj_customer_id,customerCode:r.hzkj_customer_number??'',customerName:r.hzkj_customer_name??'',skuId:r.hzkj_local_sku_id,sku:r.hzkj_local_sku_number,name:r.hzkj_local_sku_name??'',englishName:r.hzkj_local_sku_hzkj_name??'',imageUrl:typeof r.hzkj_local_sku_hzkj_picturefield==='string'&&/^https:\/\//.test(r.hzkj_local_sku_hzkj_picturefield)?r.hzkj_local_sku_hzkj_picturefield:null,warehouseCode:r.hzkj_warehouse_number,warehouse:r.hzkj_warehouse_name??'',fullPayment:balance('hzkj_total_available_qty','hzkj_lock_qty'),deposit:balance('hzkj_deposit_avail_qty','hzkj_deposit_lock_qty'),onHand:null,owner:null,department:null}
 }
-export async function inventoryPages(read:InventoryRead,kind:'reserved'|'current',companyId:string,orgNumber:string,filters:Row={}){
+export async function inventoryPages(read:InventoryRead,kind:'reserved'|'current',companyId:string,orgNumber:string,filters:Row={},verifyOrganization=true){
  const rows:Row[]=[],ids=new Set<string>();let total:number|undefined
  for(let pageNo=1;pageNo<=20;pageNo++){
-  const d=await read(kind,{data:{org_number:orgNumber,...filters},pageNo,pageSize:100})
+  const d=await read(kind,{data:{...(verifyOrganization?{org_number:orgNumber}:{}),...filters},pageNo,pageSize:100})
   if(!d||d.pageNo!==pageNo||d.pageSize!==100||!Array.isArray(d.rows)||d.rows.length>100||!Number.isSafeInteger(d.totalCount)||d.totalCount<0||typeof d.lastPage!=='boolean'||(total!==undefined&&total!==d.totalCount))throw Error('Invalid inventory page')
   total=d.totalCount
   for(const r of d.rows){
-   if(typeof r.id!=='string'||ids.has(r.id)||r.org_id!==companyId||r.org_number!==orgNumber)throw Error('Invalid inventory scope')
+   if(typeof r.id!=='string'||ids.has(r.id)||verifyOrganization&&(r.org_id!==companyId||r.org_number!==orgNumber))throw Error('Invalid inventory scope')
    ids.add(r.id);rows.push(r)
   }
   if(d.lastPage){if(rows.length!==total)throw Error('Incomplete inventory page');return rows}
@@ -36,7 +36,7 @@ export function inventoryMaterial(line:Row):{id:string;sku:string;name:string}{
 }
 
 /** Current inventory uses a cursor contract, not the retired material-ID balance API. */
-export async function customerInventoryPages(read: InventoryRead, materialCode: string) {
+export async function customerInventoryPages(read: InventoryRead, materialCode: string, exact=true) {
  if (!materialCode.trim()) throw Error('Missing inventory material code')
  const result: Row[] = [], cursors = new Set<string>(); let cursor: string | undefined
  for (let page = 0; page < 20; page++) {
@@ -45,10 +45,10 @@ export async function customerInventoryPages(read: InventoryRead, materialCode: 
   for (const r of d.items) {
    if (typeof r.materialCode !== 'string' || typeof r.warehouse !== 'string') throw Error('Invalid current inventory identity')
    // Upstream keyword is fuzzy; only the selected material belongs to this result.
-   if (r.materialCode !== materialCode) continue
+   if (exact && r.materialCode !== materialCode) continue
    const value = typeof r.quantity === 'string' && r.quantity.trim() ? Number(r.quantity) : r.quantity
-   result.push({ id: JSON.stringify([materialCode, page, result.length]), sku: materialCode, name: r.materialName ?? '',
-    warehouseCode: null, warehouse: r.warehouse, customer: r.customer ?? null,
+   result.push({ id: JSON.stringify([materialCode, page, result.length]), sku: r.materialCode, name: r.materialName ?? '',
+    warehouseCode: null, warehouse: r.warehouse, customer: r.customer && r.customer !== '公共库存' ? {id:null,name:r.customer} : null, baseUnit:r.baseUnit??null, imageUrl:r.materialPicture??null,
     pool: r.customer === '公共库存' ? 'public' : r.customer ? 'customer' : 'unknown', onHand: qty(value), occupied: null, free: null })
   }
   if (!d.nextCursor) return result

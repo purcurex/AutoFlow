@@ -1,3 +1,4 @@
+import { localQueryRetryDelay } from '@/api/fop-access'
 import { computed, shallowRef } from 'vue'
 import { getWorkbenchAccess, type WorkbenchAccess } from '@/api/workbench-access'
 import { assertCurrentSession, captureSession, onSessionReset } from '@/utils/session'
@@ -14,7 +15,7 @@ export async function refreshWorkbenchAccess() {
   const session = captureSession()
   const request = ++requestId
   // Keep this session's display structure while the server rechecks authorization.
-  // Data endpoints still enforce permissions on every query; errors/revocation clear the snapshot.
+  // This display snapshot cannot authorize navigation; failures still reject below.
   const flight = (async () => {
     try {
       const result = await getWorkbenchAccess()
@@ -24,7 +25,7 @@ export async function refreshWorkbenchAccess() {
       access.value = orderedAccess
       return orderedAccess
     } catch (cause) {
-      if (request === requestId) access.value = undefined
+      if (request === requestId && !localQueryRetryDelay(cause)) access.value = undefined
       throw cause
     }
   })()

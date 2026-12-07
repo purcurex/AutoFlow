@@ -10,25 +10,29 @@ import { getStockInventory, type StockInventoryPage } from '@/api/fop-stock'
 import { fopAccessError } from '@/api/fop-access'
 import { captureSession, isCurrentSession, onSessionReset } from '@/utils/session'
 
-const props = defineProps<{ orderIds?: string[]; queue?: 'all' | 'procurement'; departmentId?: string; ownerId?: string; warehouseCode?: string }>()
+const props = defineProps<{ orderSource?: 'stock' | 'fulfillment'; workbenchRole?: 'sales'|'dispatch'|'procurement'|'allocation'|'warehouse'; orderIds?: string[]; queue?: 'all' | 'procurement'; departmentId?: string; ownerId?: string; warehouseCode?: string }>()
 const emit = defineEmits<{ close: [] }>()
 const { locale } = useI18n(), zh = computed(() => String(locale.value).startsWith('zh'))
 const text = (cn: string, en: string) => zh.value ? cn : en
+const owner=ref(props.ownerId??''), owners=ref<NonNullable<StockInventoryPage['owners']>>([])
 const customerSearch = ref(''), appliedCustomer = ref(''), sku = ref(''), appliedSku = ref('')
 const warehouse = ref(props.warehouseCode ?? ''), page = ref(1), pageSize = ref(50), result = ref<StockInventoryPage>(), loading = ref(false), error = ref('')
 let inventoryRequest = 0, disposed = false, sessionClosed = false
-const scope = computed(() => ({ orderIds: props.orderIds, queue: props.queue, departmentId: props.departmentId, ownerId: props.ownerId }))
+const scope = computed(() => ({ orderIds: props.orderIds, orderSource: props.orderSource, queue: props.queue, departmentId: props.departmentId, ownerId: owner.value||undefined,workbenchRole:props.workbenchRole }))
 const pages = computed(() => Math.max(1, Math.ceil((result.value?.total ?? 0) / pageSize.value)))
 const date = (value: string) => new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(new Date(value))
 async function load() {
   if (disposed || sessionClosed) return
   const ticket = ++inventoryRequest, session = captureSession()
-  error.value = ''; result.value = undefined; loading.value = true
+  error.value = ''; result.value = undefined; loading.value = false
+  if (!props.orderIds?.length && !appliedCustomer.value && !appliedSku.value) return
+  loading.value = true
   try {
     const next = await getStockInventory({ ...scope.value, customerSearch: appliedCustomer.value || undefined, search: appliedSku.value || undefined, warehouseCode: warehouse.value || undefined, page: page.value, pageSize: pageSize.value })
     if (disposed || ticket !== inventoryRequest || !isCurrentSession(session)) return
     if (next.total > 0 && (page.value - 1) * pageSize.value >= next.total) { page.value = Math.ceil(next.total / pageSize.value); void load(); return }
     result.value = next
+    if(next.owners&&!owner.value)owners.value=next.owners
   } catch (cause) { if (!disposed && ticket === inventoryRequest && isCurrentSession(session)) error.value = fopAccessError(cause, zh.value) }
   finally { if (ticket === inventoryRequest && isCurrentSession(session)) loading.value = false }
 }
@@ -47,14 +51,15 @@ onBeforeUnmount(() => { disposed = true; inventoryRequest++; off() })
     <form class="inventory-filters" @submit.prevent="search">
       <label class="inventory-field"><span>{{ text('客户', 'Customer') }}</span><span class="inventory-search"><Search :size="15" /><input v-model="customerSearch" type="search" maxlength="200" :placeholder="text('客户名称 / 编码', 'Customer name / code')" :aria-label="text('搜索客户', 'Search customers')" /></span></label>
       <label class="inventory-field"><span>{{ text('商品', 'Product') }}</span><span class="inventory-search"><Search :size="15" /><input v-model="sku" type="search" maxlength="200" :aria-label="text('搜索库存 SKU', 'Search inventory SKU')" :placeholder="text('SKU / 商品名称', 'SKU / product name')" /></span></label>
-      <button class="btn workbench-primary" :disabled="loading">{{ text('查询', 'Search') }}</button>
+      <button class="btn workbench-primary" :disabled="loading || (!orderIds?.length && !customerSearch.trim() && !sku.trim())">{{ text('查询', 'Search') }}</button>
+      <label v-if="owners.length>1" class="inventory-field">{{text('业务员','Salesperson')}}<select v-model="owner" class="input" :aria-label="text('库存业务员','Inventory salesperson')"><option value="">{{text('全部','All')}}</option><option v-for="person in owners" :key="person.id" :value="person.id">{{zh?person.name:person.englishName||'—'}}</option></select></label>
       <label class="inventory-warehouse">{{ text('收货仓库', 'Warehouse') }}<select v-model="warehouse" class="input" :aria-label="text('收货仓库', 'Warehouse')"><option value="">{{ text('全部', 'All') }}</option><option value="HZ">{{ 'HangZhou' }}</option><option value="SZ">{{ 'ShenZhen' }}</option></select></label>
-      <button class="btn btn-secondary workbench-refresh" type="button" :disabled="loading" :aria-label="text('刷新', 'Refresh')" @click="load"><RefreshCw :size="14" /></button>
+      <button class="btn btn-secondary workbench-refresh" type="button" :disabled="loading || (!orderIds?.length && !appliedCustomer && !appliedSku)" :aria-label="text('刷新', 'Refresh')" @click="load"><RefreshCw :size="14" /></button>
     </form>
     <div class="inventory-caption"><strong>{{ text('客户备货库存', 'Customer stock inventory') }}</strong><small v-if="result">{{ text(`共 ${result.total} 条`, `${result.total} records`) }}</small></div>
     <p v-if="error" class="inventory-error" role="alert">{{ error }}</p>
-    <table v-if="result?.items.length" class="inventory-table"><colgroup><col style="width:18%" /><col style="width:27%" /><col style="width:10%" /><col style="width:17%" /><col style="width:17%" /></colgroup><thead><tr><th>{{ text('客户', 'Customer') }}</th><th>{{ text('商品 / SKU', 'Product / SKU') }}</th><th>{{ text('仓库', 'Warehouse') }}</th><th>{{ text('全款备货', 'Full payment') }}</th><th>{{ text('押金备货', 'Deposit') }}</th></tr></thead><tbody><tr v-for="row in result.items" :key="row.id"><td :data-label="text('客户', 'Customer')" class="inventory-customer"><strong>{{ row.customerName }}</strong><small>{{ row.customerCode }}</small></td><td :data-label="text('商品 / SKU', 'Product / SKU')"><div class="inventory-product"><OrderProductImage :src="row.imageUrl" :name="row.name" /><div><p :title="row.name">{{ row.name }}</p><StockCopy :value="row.sku" /></div></div></td><td :data-label="text('仓库', 'Warehouse')">{{ warehouseName(row.warehouse) }}</td><td v-for="(balance, index) in [row.fullPayment, row.deposit]" :key="index" :data-label="index ? text('押金备货', 'Deposit') : text('全款备货', 'Full payment')" class="inventory-balance" :class="{ deposit: index }"><div>{{ text('可用', 'Available') }} <strong>{{ balance.available ?? '—' }}</strong></div><small>{{ text('锁定', 'Reserved') }} {{ balance.locked ?? '—' }}</small></td></tr></tbody></table>
-    <div v-else class="inventory-empty">{{ loading ? text('正在查询库存…', 'Loading inventory…') : error ? text('请刷新重试', 'Refresh to retry') : text('暂无符合条件的库存记录', 'No matching inventory records') }}</div>
+    <table v-if="result?.items.length" class="inventory-table"><colgroup><col style="width:18%" /><col style="width:27%" /><col style="width:10%" /><col style="width:17%" /><col style="width:17%" /></colgroup><thead><tr><th>{{ text('客户', 'Customer') }}</th><th>{{ text('商品 / SKU', 'Product / SKU') }}</th><th>{{ text('仓库', 'Warehouse') }}</th><th>{{ text('全款备货', 'Full payment') }}</th><th>{{ text('押金备货', 'Deposit') }}</th></tr></thead><tbody><tr v-for="row in result.items" :key="row.id"><td :data-label="text('客户', 'Customer')" class="inventory-customer"><strong>{{ row.customerName }}</strong><small>{{ row.customerCode }}</small></td><td :data-label="text('商品 / SKU', 'Product / SKU')"><div class="inventory-product"><OrderProductImage :src="row.imageUrl" :name="row.name" /><div><p :title="zh?row.name:row.englishName||row.sku">{{ zh?row.name:row.englishName||row.sku }}</p><StockCopy :value="row.sku" /></div></div></td><td :data-label="text('仓库', 'Warehouse')">{{ warehouseName(row.warehouse) }}</td><td v-for="(balance, index) in [row.fullPayment, row.deposit]" :key="index" :data-label="index ? text('押金备货', 'Deposit') : text('全款备货', 'Full payment')" class="inventory-balance" :class="{ deposit: index }"><div>{{ text('可用', 'Available') }} <strong>{{ balance.available ?? '—' }}</strong></div><small>{{ text('锁定', 'Reserved') }} {{ balance.locked ?? '—' }}</small></td></tr></tbody></table>
+    <div v-else class="inventory-empty">{{ loading ? text('正在查询库存…', 'Loading inventory…') : error ? text('请刷新重试', 'Refresh to retry') : result ? text('暂无符合条件的库存记录', 'No matching inventory records') : text('输入客户或 SKU 后查询库存', 'Enter a customer or SKU to query inventory') }}</div>
     <div v-if="result" class="inventory-bottom"><small>{{ text('更新时间', 'Updated') }} {{ date(result.refreshedAt) }} · UTC+8<br />{{ text(`共 ${result.total} 项客户 / SKU / 仓库记录`, `${result.total} customer / SKU / warehouse records`) }}</small><label>{{ text('每页', 'Per page') }}<select v-model.number="pageSize" class="input"><option v-for="size in [20, 50, 100]" :key="size" :value="size">{{ size }}</option></select></label><button class="btn btn-secondary" :disabled="page <= 1 || loading" @click="changePage(page - 1)">‹</button><span>{{ page }} / {{ pages }}</span><button class="btn btn-secondary" :disabled="page >= pages || loading" @click="changePage(page + 1)">›</button></div>
     <template #footer><button class="btn btn-secondary" @click="emit('close')">{{ text('关闭', 'Close') }}</button></template>
   </OrganizationModal>

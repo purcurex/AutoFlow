@@ -48,13 +48,28 @@ describe('local workbench fail-closed lifecycle', () => {
     const { service } = setup([{ connection_id: 'c', company_id: 'co', active_dataset_id: null }])
     await expect(service.replicaScope('account')).resolves.toEqual([{ connectionId: 'c', companyId: 'co', datasetId: null }])
   })
-  it('does not deliver exports without current source revalidation while FOP is paused', async () => {
+  it('does not deliver exports without an initialized local dataset', async () => {
     const { service } = setup()
-    await expect(service.exportOrders('account', { mode: 'filtered', queue: 'review' }, 0)).rejects.toMatchObject({ response: { code: 'workbench_replica_export_revalidation_required' } })
+    await expect(service.exportOrders('account', { mode: 'filtered', queue: 'review' }, 0)).rejects.toMatchObject({ status: 409 })
   })
   it('rejects unsupported projections explicitly rather than returning a zero queue', async () => {
     const { service } = setup()
     await expect(service.getPurchaseReturns('account', { workbenchRole: 'procurement', paidAtOrder: 'desc', page: 1, pageSize: 20 })).rejects.toMatchObject({ status: 503 })
     await expect(service.getStockInventory('account', { page: 1, pageSize: 50 })).rejects.toMatchObject({ status: 503 })
   })
+})
+
+it('reads a validated local snapshot with old source leases without invoking FOP renewal',async()=>{
+ const at='2026-01-01T00:00:00Z'
+ const company={connection_id:'c',company_id:'co',active_dataset_id:'d',dataset_state:'active',validated_at:at,activated_at:at,verified_at:at,expires_at:at}
+ const {service}=setup([company])
+ const source={ensure:jest.fn().mockRejectedValue(new Error('FOP 429')),refresh:jest.fn().mockRejectedValue(new Error('FOP unavailable'))}
+ ;(service as any).authorization=source
+ jest.spyOn(service as any,'organization').mockResolvedValue({version:'local',employeeIds:null,departments:[],members:[]})
+ jest.spyOn(service as any,'grants').mockResolvedValue([{id:'grant',target_key:'*',decision:'allow',verified_at:at,source_as_of:at,expires_at:at}])
+ const context=await (service as any).context((service as any).db,'account','sales',{},'orders')
+ await (service as any).recheck(context,{})
+ expect(context.scopes[0].datasetId).toBe('d')
+ expect(source.ensure).not.toHaveBeenCalled()
+ expect(source.refresh).not.toHaveBeenCalled()
 })

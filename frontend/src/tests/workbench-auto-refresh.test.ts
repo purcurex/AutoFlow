@@ -15,6 +15,7 @@ it('merges explicit collection into the single refresh button, with no source ca
  const {w,local,reload}=setup();await flushPromises();expect(w.findAll('button')).toHaveLength(1);expect(requestCollectedSync).not.toHaveBeenCalled()
  vi.mocked(requestCollectedSync).mockResolvedValue({id:'job',state:'running',entities:[]});vi.mocked(getCollectedSyncJob).mockResolvedValue({id:'job',state:'succeeded',entities:[]})
  await w.get('button').trigger('click');await flushPromises();expect(local).toHaveBeenCalledTimes(1);expect(requestCollectedSync).toHaveBeenCalledTimes(1)
+ vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({available:true,version:'v2',revision:'r2',publishing:false,pollAfterMs:5000})
  await vi.advanceTimersByTimeAsync(5000);await flushPromises();expect(reload).toHaveBeenCalledTimes(1);w.unmount()
 })
 it('updates local rows once per version and defers while the list is busy',async()=>{
@@ -150,5 +151,16 @@ it('mobile refresh queries the local view without submitting a FOP sync job',asy
  const {w,local}=setup();await flushPromises()
  await w.get('button').trigger('click');await flushPromises()
  expect(local).toHaveBeenCalledOnce();expect(requestCollectedSync).not.toHaveBeenCalled()
+ w.unmount()
+})
+
+it('does not query twice when sync completion and local publication are observed together',async()=>{
+ vi.mocked(getCollectedSyncStatus).mockResolvedValue({allowed:true,enabled:true,job:{id:'job',state:'running',entities:[]}})
+ vi.mocked(getCollectedSyncJob).mockResolvedValue({id:'job',state:'succeeded',entities:[]})
+ const {w,reload,replica}=setup();await flushPromises()
+ reload.mockImplementation(()=>{replica.value={readMode:'local',revision:'r2'}})
+ vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({available:true,version:'v2',revision:'r2',publishing:false,pollAfterMs:5000})
+ await vi.advanceTimersByTimeAsync(5000);expect(reload).toHaveBeenCalledTimes(1)
+ await vi.advanceTimersByTimeAsync(10000);expect(reload).toHaveBeenCalledTimes(1)
  w.unmount()
 })

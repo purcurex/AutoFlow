@@ -380,6 +380,7 @@ export class FulfillmentOrdersController {
   @Header('Cache-Control', 'private, no-store')
   getDashboard(@Request() req: ExpressRequest, @Query() query: FopDashboardQueryDto) {
     if (this.collected?.enabled) return this.collected.dashboardShell(req.user!.userId)
-    return this.data.getDashboard(req.user!.userId, query, query.includeQueues === false ? undefined : this.reads)
+    if (this.local?.mock) return this.data.getDashboard(req.user!.userId, query, query.includeQueues === false ? undefined : this.reads)
+    throw new ServiceUnavailableException({ code: 'workbench_collected_not_initialized', message: 'Local dashboard data is not initialized' })
   }
 }

@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { buildLocalOrderQuery } from './local-workbench-query'
+import { buildLocalOrderQuery, localResourceGrantSql } from './local-workbench-query'
 
 // Opt-in, self-created Unix-socket PostgreSQL only. Never reads application credentials or a real database.
 const isolated = process.env.RUN_LOCAL_QUEUE_ISOLATED_SQL_TEST === '1' ? describe : describe.skip
@@ -44,6 +44,13 @@ isolated('formal warehouse admission in isolated PostgreSQL', () => {
     await source(order,'hzkj_orders','C')
     await db.query(`INSERT INTO hz_fop_resource_grants VALUES($1,$2,'orders','*','allow',now(),now(),now()+interval '60 seconds')`,[connection,company])
     await db.query(`INSERT INTO hz_fop_workbench_memberships VALUES($1,$2,$3,'shipping','member'),($1,$2,$3,'warehouse_completed','member')`,[order,company,dataset])
+  })
+  it('keeps persisted grants usable after source lease expiry and still honors a local deny',async()=>{
+    await db.query("UPDATE hz_fop_resource_grants SET verified_at=now()-interval '30 days',source_as_of=now()-interval '30 days',expires_at=now()-interval '29 days'")
+    const read=()=>db.query(`SELECT ${localResourceGrantSql('orders','$1','$2','$3')} AS allowed`,[order,company,connection])
+    expect((await read()).rows[0].allowed).toBe(true)
+    await db.query("UPDATE hz_fop_resource_grants SET decision='deny'")
+    expect((await read()).rows[0].allowed).toBe(false)
   })
   async function source(id: string, entity: string, audit: string) {
     await db.query(`INSERT INTO hz_fop_source_documents VALUES($1::uuid,$2,$3,$4,($1::uuid)::text,$5,'N-'||($1::uuid)::text,$6,'verified',NULL,now())`,[id,connection,company,dataset,entity,audit])

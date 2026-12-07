@@ -25,8 +25,11 @@ export class StockOrdersQueryDto extends StockFiltersDto {
   @Type(() => Number) @IsIn([20, 50, 100, 200, 500, 1000, 2000]) pageSize = 1000
 }
 export class StockInventoryQueryDto extends StockScopeDto {
+  @IsOptional() @IsIn(['stock', 'fulfillment']) orderSource?: 'stock' | 'fulfillment'
+  @ValidateIf((_object,value)=>value!==undefined) @IsIn(['sales','dispatch','procurement','allocation','warehouse']) workbenchRole?: 'sales'|'dispatch'|'procurement'|'allocation'|'warehouse'
+
   @ValidateIf((_object, value) => value !== undefined) @Transform(({ value }) => typeof value === 'string' ? [value] : value)
-  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(100) @ArrayUnique() @IsString({ each: true }) @MinLength(1, { each: true }) @MaxLength(200, { each: true }) orderIds?: string[]
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(1000) @ArrayUnique() @IsString({ each: true }) @MinLength(1, { each: true }) @MaxLength(200, { each: true }) orderIds?: string[]
   @IsOptional() @IsIn(['all', 'procurement']) queue?: 'all' | 'procurement'
   @IsOptional() @IsString() @MinLength(1) @MaxLength(160) customerId?: string
   @IsOptional() @IsString() @MaxLength(200) @Transform(({ value }) => typeof value === 'string' ? value.trim() : value) customerSearch?: string

@@ -25,61 +25,27 @@ function setup() {
   return { service, authorization, company, user, users, grant, read, proof, readCount: () => reads }
 }
 describe('real local replica exports with offline authorization source', () => {
-  it('forces independent authorization before reading and immediately before delivery, preserving real source labeling', async () => {
-    const { service, authorization, read, proof } = setup()
-    const events: string[] = []
-    authorization.refresh.mockImplementation(async () => { events.push('refresh'); return proof })
-    const original = read.getMockImplementation()!
-    read.mockImplementation(async (id, query) => { events.push('read'); return original(id, query) })
-    const buffer = await service.exportOrders('account', { queue: 'review', mode: 'filtered' }, 2)
-    const book = new ExcelJS.Workbook(); await book.xlsx.load(buffer as unknown as ExcelJS.Buffer)
+  it('exports the last local snapshot while FOP is unavailable and source leases have expired', async () => {
+    const { service, authorization, company, grant } = setup()
+    const expired=new Date('2026-01-01T00:00:00Z')
+    company.verified_at=expired;company.expires_at=expired;grant.verified_at=expired;grant.source_as_of=expired;grant.expires_at=expired
+    authorization.refresh.mockRejectedValue(new Error('FOP 429'))
+    const buffer=await service.exportOrders('account',{queue:'review',mode:'filtered'},2)
+    const book=new ExcelJS.Workbook();await book.xlsx.load(buffer as unknown as ExcelJS.Buffer)
     expect(book.getWorksheet('订单清单')?.getCell('A2').text).toBe('TO1')
-    const info = JSON.stringify(book.getWorksheet('导出说明')?.getSheetValues())
-    expect(info).toContain('FOP'); expect(info).not.toContain('Mock')
-    expect(events[0]).toBe('refresh'); expect(events[events.length - 1]).toBe('refresh')
-    expect(authorization.refresh).toHaveBeenCalledTimes(2)
-    expect(authorization.refresh).toHaveBeenCalledWith({ connectionId: 'connection', companyId: 'company' })
+    expect(authorization.refresh).not.toHaveBeenCalled()
     expect(authorization.ensure).not.toHaveBeenCalled()
   })
-  it('refuses delivery when authorization is revoked after the workbook was generated', async () => {
-    const { service, authorization, proof } = setup()
-    authorization.refresh.mockResolvedValueOnce(proof).mockRejectedValueOnce(new Error('fop_replica_company_access_denied'))
-    await expect(service.exportOrders('account', { queue: 'review', mode: 'filtered' }, 2)).rejects.toThrow()
-    expect(authorization.refresh).toHaveBeenCalledTimes(2)
-  })
-  it('refuses a final authorization proof whose ownership barrier is ahead of the published local streams', async () => {
-    const { service, authorization, proof } = setup()
-    authorization.refresh.mockResolvedValueOnce(proof).mockResolvedValueOnce({ ...proof, ownershipVector: { orders: '8' } })
-    await expect(service.exportOrders('account', { queue: 'review', mode: 'filtered' }, 2)).rejects.toMatchObject({ response: { code: 'workbench_replica_export_revalidation_required' } })
-  })
-  it('rechecks freshness after the final session lookup consumes the remaining source lease', async () => {
-    const { service, authorization, company, grant, users, user, proof } = setup()
-    let clock = Date.now(), refreshed = 0, finalAccountReads = 0
-    const now = jest.spyOn(Date, 'now').mockImplementation(() => clock)
-    authorization.refresh.mockImplementation(async () => {
-      if (++refreshed === 2) {
-        company.verified_at = new Date(clock); company.expires_at = new Date(clock + 1000)
-        grant.verified_at = company.verified_at; grant.source_as_of = company.verified_at; grant.expires_at = company.expires_at
-      }
-      return proof
+  it('rejects a local grant change before export delivery',async()=>{
+    const {service,grant,read}=setup()
+    const original=read.getMockImplementation()!
+    let n=0
+    read.mockImplementation(async(id,query)=>{
+      const result=await original(id,query)
+      if(++n===2)Object.assign(grant,{decision:'deny',grant_version:'2'})
+      return result
     })
-    users.findById.mockImplementation(async () => { if (refreshed === 2 && ++finalAccountReads === 2) clock += 2000; return user })
-    try { await expect(service.exportOrders('account', { queue: 'review', mode: 'filtered' }, 2)).rejects.toMatchObject({ response: { code: 'workbench_replica_export_revalidation_required' } }) }
-    finally { now.mockRestore() }
-  })
-  it.each(['stale', 'future', 'grant'])('rejects a final %s company/resource proof even when data and role stay identical', async invalid => {
-    const { service, authorization, company, grant, proof } = setup()
-    let refreshed = 0
-    authorization.refresh.mockImplementation(async () => {
-      if (++refreshed === 2) {
-        if (invalid === 'stale') company.verified_at = new Date(Date.now() - 60_001)
-        if (invalid === 'future') company.verified_at = new Date(Date.now() + 5000)
-        grant.verified_at = company.verified_at; grant.source_as_of = company.verified_at
-        if (invalid === 'grant') grant.expires_at = new Date(Date.now() - 1)
-      }
-      return proof
-    })
-    await expect(service.exportOrders('account', { queue: 'review', mode: 'filtered' }, 2)).rejects.toMatchObject({ response: { code: 'workbench_replica_export_revalidation_required' } })
+    await expect(service.exportOrders('account',{queue:'review',mode:'filtered'},2)).rejects.toMatchObject({response:{code:'workbench_replica_export_changed'}})
   })
   it.each(['dataset', 'revision', 'session', 'content'])('refuses delivery after %s changes during complete re-read', async change => {
     const { service, company, user, read } = setup()

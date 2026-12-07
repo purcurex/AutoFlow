@@ -80,7 +80,7 @@ export class DemoFopDataProvider extends FopDataProvider {
   private allocationId(order: FopOrderCandidate) { return `${order.id}:alloc:1` }
   async approvalTargets(identity: Readonly<FopIdentity>, queue: ApprovalQueue, orderId: string): Promise<ApprovalTarget[]> {
     const permission = await this.resolvePermissions(identity)
-    if (!permission.approvalActions?.includes(queue) || !permission.allowedOrderIds.includes(orderId)) throw new FopPermissionDeniedError('Approval denied')
+    if (queue !== 'review' || !permission.allowedOrderIds.includes(orderId)) throw new FopPermissionDeniedError('Approval denied')
     const order = (await this.orders(identity)).find(o => o.id === orderId)
     if (!order) return []
     const entity = approvalEntity(queue)
@@ -90,7 +90,7 @@ export class DemoFopDataProvider extends FopDataProvider {
     return documents.map(({ id, number }) => {
       const approved = this.approved.has(this.documentKey(identity.tenantId, entity, id)) || (queue === 'review' ? order.reviewStatus === 'approved' : order.fulfillmentProgress.allocationReview === 'approved')
       const eligible = paid && !approved && (queue === 'review' || order.reviewStatus === 'approved' && order.fulfillmentProgress.stockReadiness === 'ready' && dispatchReady && order.fulfillmentProgress.outbound !== 'completed')
-      return { tenantId: identity.tenantId, orderId, id, number, entity, version: approved ? '2' : '1', status: approved ? 'C' : 'B', eligible, reason: approved ? '已审核' : !paid ? '订单未支付或已取消' : queue === 'allocation_review' && !dispatchReady ? '请先完成发运单制作' : !eligible ? '配货尚未齐套或单据状态不符' : null }
+      return { tenantId: identity.tenantId, orderId, id, number, entity, version: approved ? '2' : '1', status: approved ? 'C' : 'B', eligible, reason: approved ? '已审核' : !paid ? '订单未支付或已取消' : !eligible ? '配货尚未齐套或单据状态不符' : null }
     })
   }
   async approveDocument(identity: Readonly<FopIdentity>, command: ApprovalCommand): Promise<ApprovalOutcome> {

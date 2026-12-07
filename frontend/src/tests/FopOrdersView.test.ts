@@ -17,6 +17,7 @@ import WorkbenchTaskHeading from '@/components/autoflow/WorkbenchTaskHeading.vue
 import { previewOrderApproval } from '@/api/fop-approvals'
 import AllocationInventoryDialog from '@/components/autoflow/AllocationInventoryDialog.vue'
 vi.mock('@/api/allocation-inventory', () => ({ getAllocationInventory: vi.fn(async () => ({ items: [], total: 0, page: 1, pageSize: 50, asOf: '2026-10-28T01:00:00Z', source: 'mock' })) }))
+vi.mock('@/api/fop-stock', () => ({ getStockInventory: vi.fn(async () => ({ items: [], total: 0, page: 1, pageSize: 50, refreshedAt: '2026-12-06T00:00:00Z', source: 'fop' })) }))
 vi.mock('@/api/fop-approvals', () => ({ previewOrderApproval: vi.fn(), submitOrderApproval: vi.fn() }))
 
 vi.mock('@/components/layout', () => ({ AppLayout: { template: '<div><slot /></div>' } }))
@@ -243,7 +244,7 @@ describe('fulfillment order list', () => {
     expect(wrapper.get('tbody tr').findAll('td')).toHaveLength(columnCount)
     expect(wrapper.findAll('tfoot th,tfoot td').reduce((sum,cell)=>sum+Number(cell.attributes('colspan')||1),0)).toBe(columnCount)
     expect(wrapper.find('[data-testid="open-approval"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="open-inventory"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="open-inventory"]').exists()).toBe(true)
     expect(get).toHaveBeenLastCalledWith(expect.objectContaining({ queue, completed: true, timeRange: '3m', sortBy: 'consumerPaidAt', sortOrder: 'desc' }), expect.any(AbortSignal))
     await wrapper.get(`select[aria-label="${rangeLabel}"]`).setValue('1m'); await flushPromises()
     expect(router.currentRoute.value.query).toMatchObject({ queue: 'completed', timeRange: '1m' })
@@ -289,6 +290,14 @@ describe('fulfillment order list', () => {
     const { wrapper } = await setup('?queue=unpaid', 'sales')
     await wrapper.get('tbody .amount-cell button').trigger('click'); await flushPromises()
     expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('产品—运费—税费—优惠—')
+  })
+  it('passes only selected fulfillment orders to reserved inventory', async () => {
+    const { wrapper } = await setup('?queue=allocation', 'allocation')
+    await wrapper.findAll('tbody input.order-checkbox')[0]!.setValue(true)
+    await wrapper.get('[data-testid="open-reserved-inventory"]').trigger('click')
+    const dialog = wrapper.findComponent({ name: 'StockInventoryDialog' })
+    expect(dialog.props('orderSource')).toBe('fulfillment')
+    expect(dialog.props('orderIds')).toEqual([mockFopOrders.find(o => orders.matchesFopQueue(o, 'allocation'))!.id])
   })
   it.each([['allocation', 'allocation'], ['shipping', 'warehouse']] as const)('opens inventory from %s with selected orders and clears it on navigation', async (queue, role) => {
     const { wrapper, router } = await setup(`?queue=${queue}`, role)
@@ -508,7 +517,7 @@ describe('fulfillment order list', () => {
     await filter.setValue('dispatch_incomplete'); await flushPromises()
     expect(router.currentRoute.value.query.taskStatus).toBe('dispatch_incomplete')
   })
-  it('shows allocation document numbers, binary dispatch filters and enables approval for completed selections', async () => {
+  it('shows allocation numbers and dispatch filters without an approval action', async () => {
     const source = mockFopOrders.find(o => orders.matchesFopQueue(o, 'allocation_review'))!
     const items = [
       { ...source, id: 'ready', allocationDocument: { id: 'ao1', number: 'AO261028000404', rawBillStatus: 'B' as const }, dispatchDocuments: [{ id: 'fy1', number: 'FY-001', status: 'approved' as const }] },
@@ -519,14 +528,9 @@ describe('fulfillment order list', () => {
     const { wrapper } = await setup('?queue=allocation_review', 'allocation')
     expect(wrapper.get('select[aria-label="发运单状态筛选"]').findAll('option').map(o => o.text())).toEqual(['全部状态', '未完成', '已完成'])
     expect(wrapper.findAll('.order-identity .allocation-reference-number').map(c => c.text())).toEqual(['AO261028000404', 'AO261028000405'])
-    const button = wrapper.get('[data-testid="open-approval"]')
-    await wrapper.findAll('tbody input.order-checkbox')[1]!.setValue(true)
-    expect(button.attributes('disabled')).toBeDefined()
     await wrapper.findAll('tbody input.order-checkbox')[0]!.setValue(true)
-    expect(button.attributes('disabled')).toBeUndefined()
-    await button.trigger('click'); await flushPromises()
-    expect(previewOrderApproval).toHaveBeenLastCalledWith('allocation_review', ['ready'])
-    expect(wrapper.getComponent(OrderApprovalDialog).props('queue')).toBe('allocation_review')
+    expect(wrapper.find('[data-testid="open-approval"]').exists()).toBe(false)
+    expect(wrapper.findComponent(OrderApprovalDialog).exists()).toBe(false)
   })
   it.each([
     ['taskStatus=dispatch_missing', 'taskStatus', 'dispatch_preparation'],
@@ -907,9 +911,9 @@ describe('fulfillment order list', () => {
     await router.push('/workbench/sales?queue=review&pageSize=20'); await flushPromises()
     expect(wrapper.get('.workbench-list-actions').text()).toContain('已选 0 笔')
     await router.push('/workbench/allocation?queue=allocation_review'); await flushPromises()
-    expect(wrapper.find('[data-testid="open-approval"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="open-approval"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('业务处理请在 FOP 完成')
-    expect(wrapper.get('.task-heading-description').text()).toContain('单笔或批量审核')
+    expect(wrapper.get('.task-heading-description').text()).toContain('审核操作请在 FOP')
     expect(wrapper.find('.list-heading .info-tip-trigger').exists()).toBe(false)
     await router.push('/workbench/allocation?queue=allocation'); await flushPromises()
     expect(wrapper.find('[data-testid="open-approval"]').exists()).toBe(false)

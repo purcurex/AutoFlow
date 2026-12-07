@@ -130,3 +130,14 @@ describe('account session isolation', () => {
     expect(users.user?.id).toBe('user-b')
   })
 })
+
+it('preserves navigation display on a temporary local failure but never treats it as fresh authorization',async()=>{
+ vi.mocked(getWorkbenchAccess).mockResolvedValueOnce({roles:['sales'],isAdmin:false})
+ await refreshWorkbenchAccess()
+ vi.mocked(getWorkbenchAccess).mockRejectedValueOnce({statusCode:503})
+ await expect(refreshWorkbenchAccess()).rejects.toEqual({statusCode:503})
+ expect(useWorkbenchAccess().roles.value).toEqual(['sales'])
+ vi.mocked(getWorkbenchAccess).mockRejectedValueOnce({statusCode:403})
+ await expect(refreshWorkbenchAccess()).rejects.toEqual({statusCode:403})
+ expect(useWorkbenchAccess().roles.value).toEqual([])
+})
