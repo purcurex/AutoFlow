@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import LoginView from '@/views/LoginView.vue'
+import App from '@/App.vue'
 import { useTheme } from '@/composables/useTheme'
 import { useUserStore } from '@/stores/user'
 import { authApi } from '@/api/auth'
@@ -19,6 +20,26 @@ beforeEach(() => {
 afterEach(() => vi.clearAllMocks())
 
 describe('login theme continuity', () => {
+  it('shows the incorrect-credentials alert and stays on the login page after a 401', async () => {
+    vi.mocked(authApi.login).mockRejectedValueOnce({ statusCode: 401 })
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+      { path: '/login', component: LoginView, meta: { guest: true } },
+      { path: '/register', component: { template: '<div />' } },
+    ] })
+    await router.push('/login')
+    const wrapper = mount(App, { global: { plugins: [router, i18n] } })
+    await wrapper.get('input[type="email"]').setValue('theme@example.com')
+    await wrapper.get('input[type="password"]').setValue('wrong-password')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.get('[role="alert"]').text()).toBe(i18n.global.t('auth.invalidCredentials'))
+    expect(wrapper.get<HTMLInputElement>('input[type="email"]').element.value).toBe('theme@example.com')
+    expect(wrapper.get<HTMLInputElement>('input[type="password"]').element.value).toBe('wrong-password')
+    expect(router.currentRoute.value.path).toBe('/login')
+    wrapper.unmount()
+  })
+
   it.each([
     { dark: false, query: '', expected: '/dashboard' },
     { dark: true, query: '', expected: '/dashboard' },

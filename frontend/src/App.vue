@@ -3,5 +3,5 @@ import { sessionEpoch } from '@/utils/session'
 </script>
 
 <template>
-  <RouterView :key="sessionEpoch" />
+  <RouterView :key="$route.meta.guest ? 'guest' : sessionEpoch" />
 </template>
