@@ -30,7 +30,10 @@ async function handleLogin() {
     const redirect = typeof target === 'string' && target.startsWith('/') && !target.startsWith('//') && target !== '/' ? target : route.path.startsWith('/m/') ? '/m' : '/dashboard'
     await router.replace(redirect)
   } catch (err: unknown) {
-    error.value = (err as { message?: string }).message || t('auth.loginFailed')
+    const failure = err as { statusCode?: number; message?: string } | null
+    error.value = failure?.statusCode === 401
+      ? t('auth.invalidCredentials')
+      : failure?.message || t('auth.loginFailed')
   } finally {
     isLoading.value = false
   }
