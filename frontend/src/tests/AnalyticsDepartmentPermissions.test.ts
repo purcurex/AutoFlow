@@ -72,7 +72,8 @@ it.each(['registrations','department_receipts','salesperson_receipts','order_vol
  const select=w.get('select[aria-label="展示维度"]')
  const dimensions=select.findAll('option').map(o=>o.attributes('value'))
  expect(dimensions).not.toContain('person');expect(dimensions).not.toContain('customer')
- if(chartId==='registrations')await select.setValue('department')
+ if(chartId==='department_receipts'){expect((select.element as HTMLSelectElement).value).toBe('month');await select.setValue('department')}
+ else if(chartId==='registrations')await select.setValue('department')
  else expect((select.element as HTMLSelectElement).value).toBe('department')
  const option=w.findComponent({name:'EChart'}).props('option')
  expect(option.xAxis.data).toEqual(['业务一部'])

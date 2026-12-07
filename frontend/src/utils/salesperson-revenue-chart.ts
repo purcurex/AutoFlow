@@ -53,7 +53,7 @@ export function salespersonGroupedChart(input: AnalyticsRow[], metric: Salespers
     tooltip: { trigger: 'axis', renderMode: 'richText', ...(usdOnly ? { valueFormatter: usd } : {}), formatter: (raw: unknown) => {
       const points = (Array.isArray(raw) ? raw : [raw]) as { dataIndex?: number; seriesIndex: number; value: number | null }[]
       const column = points[0]?.dataIndex === undefined ? null : columns[points[0].dataIndex]
-      if (!column) return ''
+      if (!column || column.rows.every(row=>row.layoutPlaceholder)) return ''
       const name = !registration && !monetary ? column.rows[0]?.label : column.label === '—' ? uiText('未设置英文名') : column.label
       const revenue=monetary&&column.rows.some(row=>row.fullStockAmount!==undefined)
       const heading=revenue?[`${column.kind==='department'?column.departmentName:name}：${column.rows.map(row=>formatKnownCurrency(row.amount==null?null:Number(row.amount),row.currency)).join(' / ')}`]:[column.departmentName,column.kind==='department'?uiText('部门汇总'):`${uiText("业务员：")}${name}`]

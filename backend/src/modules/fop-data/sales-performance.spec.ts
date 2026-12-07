@@ -20,9 +20,9 @@ describe('sales performance period contributions', () => {
     expect(() => publicProfit(settled('invalid', { settlementNumber: ' ' }))).toThrow()
     expect(() => publicProfit(profit('invalid', { settlementNumber: 'GP202601000001' }))).toThrow()
   })
-  it('uses UTC+8 and clips Monday-start weeks and months to the selected range', () => {
+  it('uses UTC+8 and clips Saturday-start weeks and months to the selected range', () => {
     expect(performancePeriods({ from: '2026-01-31', to: '2026-02-03', grain: 'week' }, now)).toEqual([
-      { id: '2026-01-26', label: '01-31 — 02-01', from: '2026-01-31', to: '2026-02-01' }, { id: '2026-02-02', label: '02-02 — 02-03', from: '2026-02-02', to: '2026-02-03' },
+      { id: '2026-01-31', label: '01-31 — 02-03', from: '2026-01-31', to: '2026-02-03' },
     ])
     const summary = aggregateSalesPerformance([receipt('utc8', { paidAt: '2026-01-31T16:00:00Z' })], [], { from: '2026-01-31', to: '2026-02-01', grain: 'month' }, now)
     expect(summary.periods.map(p => p.collectionsAmount)).toEqual([0, 80])

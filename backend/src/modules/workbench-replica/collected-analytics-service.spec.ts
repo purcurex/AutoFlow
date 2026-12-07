@@ -501,3 +501,10 @@ it.each(['department_receipts','salesperson_receipts','order_volume'] as const)(
  expect(db.query.mock.calls[0][1].filter(Array.isArray)).toContainEqual(['70','71'])
  await expect(service.dashboardTrend('u',{...query,chartId,dimension:'person',id:'71',grain:'month'})).rejects.toThrow()
 })
+it.each(['department_receipts','salesperson_receipts','order_volume'] as const)('limits %s layout to the selected department, not all filter choices',async chartId=>{
+ const {service,db}=setup();db.query.mockResolvedValue([{analytics:{rows:[],orderCount:0}}])
+ const result=await service.dashboardAnalytics('u',{...query,chartId,departmentId:'d1'})
+ expect(result.departments.map((d:any)=>d.id)).toContain('d2')
+ expect(result.chartLayout.departments.map((d:any)=>d.id)).toEqual(['d1'])
+ expect(result.chartLayout.people.map((p:any)=>p.id)).toEqual(['70'])
+})

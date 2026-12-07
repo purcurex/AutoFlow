@@ -1,3 +1,4 @@
+import { trendPeriodSql } from './trend-period-sql'
 import { analyticsAxisSql } from './analytics-axis-reference'
 import type { DashboardAnalyticsOptions } from './dashboard-analytics-query'
 
@@ -6,7 +7,7 @@ export function customerRegistrationQuery(o: DashboardAnalyticsOptions) {
   const dimensions = ["('department',coalesce(department_id,'unknown'),coalesce(department_name,'未关联业务部门'))"]
   dimensions.push("('day',to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'),to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'))", "('month',to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM'),to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM'))")
   if (!o.summaryOnly) dimensions.push("('person',coalesce(employee_id,'unknown'),coalesce(owner_name,'未绑定业务员'))")
-  if(o.trend){const format=o.trend.grain==='day'?'YYYY-MM-DD':'YYYY-MM';dimensions.splice(0,dimensions.length,`('${o.trend.grain}',to_char(created_at AT TIME ZONE 'Asia/Shanghai','${format}'),to_char(created_at AT TIME ZONE 'Asia/Shanghai','${format}'))`)}
+  if(o.trend){const period=trendPeriodSql('created_at',o.trend.grain);dimensions.splice(0,dimensions.length,`('${o.trend.grain}',${period},${period})`)}
   const axis=o.axisPeriods?.length&&!o.trend?analyticsAxisSql({param:7,dimensions,registration:true}):undefined
   const sql = `WITH member_input AS (
     SELECT * FROM jsonb_to_recordset($6::jsonb) AS m("employeeId" text,"fopUserId" text,"departmentId" text,"name" text,"englishName" text,"departmentName" text)

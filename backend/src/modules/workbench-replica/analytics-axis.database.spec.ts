@@ -41,4 +41,21 @@ integration('calendar axis references in isolated PostgreSQL temporary tables',(
   expect(maxima.find((b:any)=>b.period==='previous').max).toBe(metric==='amount'?'100':chartId==='registrations'?'2':'1')
   expect(maxima.find((b:any)=>b.period==='halfYear').max).toBe(metric==='amount'?'410':chartId==='registrations'?'4':'3')
  })
+ it('ranks five stable customer IDs across the selected period with warehouse, date and owner filters',async()=>{
+  await db.query('SAVEPOINT customer_trend')
+  try {
+   for(let i=1;i<=6;i++)for(let n=0;n<i;n++){
+    await db.query(`INSERT INTO hz_fop_collected_analytics_facts VALUES('b','100000','fulfillment',$1,$1,$2,'allowed',$3,$4,1,'C','USD')`,[
+     `rank-${i}-${n}`,n%2?'2026-11-05':'2026-10-05',JSON.stringify({hzkj_total_amount:'1',hzkj_receipt_status:'1'}),JSON.stringify({customer:{id:`rank${i}`,name:i>4?'Same name':`Customer ${i}`},warehouse:{number:'HangZhou'},scope:{verified:true,companyId:'100000'},sourceOwnershipVerified:true})])
+   }
+   const options={batchId:'b',companyId:'100000',employeeIds:['allowed'],members,start:'2026-07-01',end:'2026-12-01',chartId:'customer_orders',summaryOnly:false,currency:'USD',warehouseCode:'HangZhou'}
+   const q=dashboardAnalyticsQuery(options),result=(await db.query(q.sql,q.params)).rows[0].analytics
+   expect(result.customerMonthlyTop?.map((r:any)=>r.customerId)).toEqual(['rank6','rank5','rank4','rank3','rank2'])
+   expect(result.customerMonthlyTop[0]).toMatchObject({orderCount:6,months:[{id:'2026-10',orderCount:3},{id:'2026-11',orderCount:3}]})
+   expect(result.customerMonthlyTop[1].customerName).toBe('Same name')
+   const restricted=dashboardAnalyticsQuery({...options,summaryOnly:true})
+   expect((await db.query(restricted.sql,restricted.params)).rows[0].analytics.customerMonthlyTop).toBeUndefined()
+  }finally{await db.query('ROLLBACK TO SAVEPOINT customer_trend')}
+ })
+
 })

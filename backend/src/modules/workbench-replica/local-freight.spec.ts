@@ -112,8 +112,9 @@ describe('local dispatch freight', () => {
  it('rejects weekly anchors before June and aligns partial weeks across years',()=>{
   expect(()=>localFreightPeriods({...query,grain:'week',weekOf:'2026-05-31'},now)).toThrow()
   const periods=localFreightPeriods({...query,grain:'week',year:2027,weekOf:'2027-01-02'},new Date('2027-01-02T10:00:00Z'))
-  expect(periods).toHaveLength(1)
-  expect(periods[0]).toMatchObject({from:'2027-01-01',to:'2027-01-02',previousFrom:'2026-12-25',previousTo:'2026-12-26'})
+  expect(periods).toHaveLength(2)
+  expect(periods[0]).toMatchObject({from:'2027-01-01',to:'2027-01-01',previousFrom:'2026-12-25',previousTo:'2026-12-25'})
+  expect(periods[1]).toMatchObject({from:'2027-01-02',to:'2027-01-02',previousFrom:'2026-12-26',previousTo:'2026-12-26'})
  })
  it('preserves zero baselines and disappearing groups in other-group comparisons',()=>{
   const input=[row({day:'2026-06-05',dimension_id:'new',amount:'20'}),row({day:'2026-05-05',dimension_id:'old',amount:'10'}),...Array.from({length:12},(_,i)=>row({day:'2026-06-05',dimension_id:`g${i}`,amount:'1'}))]

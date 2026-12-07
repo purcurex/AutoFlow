@@ -78,9 +78,9 @@ export function freightPeriods(query: FreightQuery, now = new Date()): { query: 
     const anchor = query.weekOf ?? (query.year === currentYear ? today : `${query.year}-12-31`)
     if (!validBusinessDay(anchor) || anchor > today || Number(anchor.slice(0, 4)) !== query.year) throw new BadRequestException('Invalid freight week anchor')
     normalized.weekOf = anchor
-    const monday = time(anchor) - ((new Date(time(anchor)).getUTCDay() + 6) % 7) * DAY_MS
+    const saturday = time(anchor) - ((new Date(time(anchor)).getUTCDay() + 1) % 7) * DAY_MS
     for (let i = 3; i >= 0; i--) {
-      const start = monday - i * 7 * DAY_MS
+      const start = saturday - i * 7 * DAY_MS
       push(iso(start), `${iso(start).slice(5)} — ${iso(start + 6 * DAY_MS).slice(5)}`, [iso(start), iso(start + 6 * DAY_MS)], [iso(start - 7 * DAY_MS), iso(start - DAY_MS)])
     }
   } else {

@@ -12,3 +12,11 @@ describe('dashboard selected-object trend',()=>{
   expect(result.map(p=>p.period)).toEqual(['2026-01','2026-02','2026-03'])
  })
 })
+
+it('fills Saturday-based weeks across month boundaries and clips tooltip dates to the selection',()=>{
+ const weekly={...data,grain:'week' as const,from:'2026-11-30',to:'2026-12-12',points:[{period:'2026-11-28',orderCount:2,quantity:'2',amount:'20'},{period:'2026-12-12',orderCount:1,quantity:'1',amount:'10'}]}
+ expect(trendPoints(weekly).map(p=>[p.period,p.orderCount])).toEqual([['2026-11-28',2],['2026-12-05',0],['2026-12-12',1]])
+ const chart=trendChart(weekly,'amount','收款合计')
+ expect(chart.tooltip.formatter([{dataIndex:0}])).toContain('2026-11-30 — 2026-12-04')
+ expect(chart.tooltip.formatter([{dataIndex:2}])).toContain('2026-12-12 — 2026-12-12')
+})

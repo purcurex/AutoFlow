@@ -15,3 +15,7 @@ it('keeps same-department members stable when values reverse',()=>{
  const second=first.map(r=>({...r,amount:r.id==='21'?'9999':'1',orderCount:r.id==='21'?100:1}))
  expect(salespersonGroupedChart(first,'amount').option.xAxis).toEqual(salespersonGroupedChart(second,'orders').option.xAxis)
 })
+it('does not present empty layout slots as zero-order business records',()=>{
+ const chart=salespersonGroupedChart(stableSalespersonRows([],layout),'amount')
+ expect((chart.option.tooltip as any).formatter([{dataIndex:0,seriesIndex:0,value:null}])).toBe('')
+})

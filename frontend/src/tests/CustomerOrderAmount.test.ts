@@ -62,6 +62,7 @@ it.each(['department_receipts','salesperson_receipts','customer_orders'] as cons
  const dimension=chartId==='customer_orders'?'customer':chartId==='department_receipts'?'department':'person'
  get.mockResolvedValue({...data(),chartId,rows:[{...row('one','150',2),dimension,fulfillmentAmount:'100',fullStockAmount:'50'}],amountsByCurrency:[{currency:'USD',amount:'150',orderCount:2}]})
  const w=mount(LocalDashboardAnalytics,{props:{chartId,title:'收款业绩'}});await flushPromises()
+ if(chartId==='department_receipts')await w.get('select[aria-label="展示维度"]').setValue('department')
  const option=w.findComponent({name:'EChart'}).props('option')
  expect(option.series[0].data).toEqual([150])
  const tip=option.tooltip.formatter([{dataIndex:0,seriesIndex:0,value:150}])

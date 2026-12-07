@@ -16,18 +16,25 @@ export interface OpportunityFollowUp {
 }
 export type FollowUpInput = Omit<OpportunityFollowUp, 'id' | 'createdAt' | 'createdByName'> & { version: number }
 export interface Opportunity extends OpportunityFields {
+  sourceLeads?: {id:string;name:string}[];
+  customerId?: string | null; customerNumber?: string | null; fopCustomerId?: string | null; customerBindingStatus?: string; customerStoreId?: string | null;
+  customerStores?: FopCustomer['stores']; customerSyncedAt?: string; bindingHistory?: {createdAt:string;reason:string;actorName:string;oldNumber:string|null;newNumber:string|null}[];
   id: string; number: string; ownerUserId: string; ownerName: string; sourceLeadId: string | null;
   sourceLeadName: string | null; status: 'draft'; currency: 'USD'; lastFollowedOn: string | null;
   version: number; createdAt: string; updatedAt: string; canEdit: boolean; canDelete: boolean; followUps?: OpportunityFollowUp[];
 }
 export interface OpportunityQuery { sortBy?: 'registeredOn' | 'lastFollowedOn'; sortDirection?: 'asc' | 'desc'; search?: string; stage?: string; country?: string; ownerId?: string; from?: string; to?: string; page?: number; pageSize?: number }
 export interface OpportunityList { items: Opportunity[]; total: number; page: number; pageSize: number; owners: { id: string; name: string }[] }
+export interface FopCustomer {id:string;sourceId:string;name:string;number:string;ownerName:string|null;sourceOwnerName:string|null;ownerUserId:string|null;countryName:string|null;canBind:boolean;opportunityCount:number;opportunities:{id:string;number:string;stage:string|null}[];stores:{hzkj_shop_id:string;hzkj_shop_name:string;hzkj_shop_number:string}[]}
 export const opportunitiesApi = {
+  customers: (params:{search?:string;page?:number}) => api.get<never,{items:FopCustomer[];total:number;page:number;pageSize:number}>('/opportunities/customers',{params}),
+  fromCustomer: (id:string) => api.post<never,Opportunity>(`/opportunities/from-customer/${encodeURIComponent(id)}`),
+  bindCustomer: (id:string,body:{customerId:string;version:number;reason:string;storeId?:string}) => api.post<never,Opportunity>(`/opportunities/${encodeURIComponent(id)}/customer`,body),
   options: () => api.get<never, OpportunityOptions>('/opportunities/options'),
   list: (params: OpportunityQuery) => api.get<never, OpportunityList>('/opportunities', { params }),
   get: (id: string) => api.get<never, Opportunity>(`/opportunities/${encodeURIComponent(id)}`),
   create: (fields: OpportunityFields) => api.post<never, Opportunity>('/opportunities', fields),
-  fromLead: (id: string) => api.post<never, Opportunity>(`/opportunities/from-lead/${encodeURIComponent(id)}`),
+  fromLead: (id: string, body: {customerId?:string;opportunityId?:string}={}) => api.post<never, Opportunity>(`/opportunities/from-lead/${encodeURIComponent(id)}`,body),
   update: (id: string, fields: OpportunityFields & { version: number }) => api.patch<never, Opportunity>(`/opportunities/${encodeURIComponent(id)}`, fields),
   followUp: (id: string, fields: FollowUpInput) => api.post<never, Opportunity>(`/opportunities/${encodeURIComponent(id)}/follow-ups`, fields),
   remove: (id: string, version: number) => api.delete<never, void>(`/opportunities/${encodeURIComponent(id)}`, { params: { version } }),
@@ -35,6 +42,7 @@ export const opportunitiesApi = {
 }
 export function opportunityError(error: unknown) {
   const e = error as { statusCode?: number; response?: { status?: number }; message?: string | string[] }
+  if(e?.message==='该线索已生成商机，请打开原商机变更客户关联')return uiText('该线索已生成商机，请打开原商机变更客户关联')
   if (e?.statusCode === 409 || e?.response?.status === 409) return uiText('商机已被其他操作更新，当前填写内容已保留。请先复制需要保留的内容，再重新加载后保存。')
   return uiError(Array.isArray(e?.message) ? e.message.join('; ') : e?.message || '操作失败，请重试。')
 }

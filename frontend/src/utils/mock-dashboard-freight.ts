@@ -33,9 +33,9 @@ export function mockDashboardFreight(query: FreightQuery, access: EffectiveChart
     const anchor = query.weekOf ?? (query.year === currentYear ? today : `${query.year}-12-31`)
     const date = midnight(anchor)
     if (!Number.isFinite(date) || iso(date) !== anchor || anchor > today || Number(anchor.slice(0, 4)) !== query.year) throw new Error('Invalid mock freight week')
-    const monday = date - (new Date(date).getUTCDay() + 6) % 7 * DAY
+    const saturday = date - (new Date(date).getUTCDay() + 1) % 7 * DAY
     for (let i = 3; i >= 0; i--) {
-      const from = monday - i * 7 * DAY
+      const from = saturday - i * 7 * DAY
       push(iso(from), `${iso(from).slice(5)} — ${iso(from + 6 * DAY).slice(5)}`, iso(from), iso(from + 6 * DAY), iso(from - 7 * DAY), iso(from - DAY))
     }
   } else {

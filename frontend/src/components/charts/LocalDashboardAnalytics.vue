@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { customerMonthlyTrend } from '@/utils/customer-monthly-trend'
+import { departmentMonthlyTrend } from '@/utils/department-monthly-trend'
 import { uiText } from '@/i18n/ui-text'
 import { localQueryRetryDelay } from '@/api/fop-access'
 import { analyticsDateRange, initialAnalyticsRange, type AnalyticsDateShortcut } from '@/utils/analytics-date-default'
@@ -8,6 +10,7 @@ import ChartUpdateStatus from '@/components/charts/ChartUpdateStatus.vue'
 import { peekAnalyticsQuery, analyticsIsStale } from '@/utils/analytics-cache'
 import { isWorkbenchScopeError } from '@/api/workbench-dashboard'
 import { useChartQuerySchedule } from '@/composables/useChartQuerySchedule'
+import { useChartPreferences, preferenceChoice, preferenceDate, preferenceId } from '@/composables/useChartPreferences'
 import { warehouseName } from '@/utils/warehouse'
 import ComparisonSummary from './ComparisonSummary.vue'
 import { comparisonChart, comparisonDates, periodDates, type ComparisonMode } from '@/utils/analytics-comparison'
@@ -31,7 +34,7 @@ const { access }=useWorkbenchAccess()
 const today=ref(localDate(new Date()))
 const availableEnd=computed(()=>props.chartId==='registrations'&&props.availableWindow? [today.value,props.availableWindow.to].sort()[0]! : today.value)
 const availableStart=computed(()=>[BUSINESS_START_DATE,props.chartId==='registrations'?props.availableWindow?.from??'':''].sort().at(-1)!)
-const defaultRange=()=>props.chartId==='registrations'?{...analyticsDateRange(today.value,'last6months',{min:availableStart.value,max:availableEnd.value}),shortcut:'last6months' as const}:initialAnalyticsRange(today.value,{min:availableStart.value,max:availableEnd.value})
+const defaultRange=()=>['registrations','department_receipts'].includes(props.chartId)?{...analyticsDateRange(today.value,'last6months',{min:availableStart.value,max:availableEnd.value}),shortcut:'last6months' as const}:initialAnalyticsRange(today.value,{min:availableStart.value,max:availableEnd.value})
 const departmentSummaries=['department_receipts','salesperson_receipts','order_volume'].includes(props.chartId)
 const initialRange=defaultRange()
 const from=ref(initialRange.from),to=ref(initialRange.to),department=ref(!departmentSummaries&&!access.value?.isAdmin&&access.value?.businessRole==='salesperson'?access.value.businessDepartment?.id??'':''),warehouse=ref('')
@@ -77,12 +80,13 @@ const departmentChoices=computed(()=>{
 })
 const initialDepartmentLabel=computed(()=>department.value&&access.value?.businessRole==='salesperson'?access.value.businessDepartment?.name??uiText('本部门'):uiText('正在加载筛选条件'))
 const summaryOnly=ref(false)
-const result=ref<LocalAnalyticsResult>(),busy=ref(false),error=ref(''),dimension=ref(props.chartId==='registrations'?'day':['salesperson_receipts','order_volume'].includes(props.chartId)?'person':props.chartId==='department_receipts'?'department':props.chartId==='customer_orders'?'customer':'month')
+const result=ref<LocalAnalyticsResult>(),busy=ref(false),error=ref(''),dimension=ref(props.chartId==='registrations'?'day':['salesperson_receipts','order_volume'].includes(props.chartId)?'person':props.chartId==='department_receipts'?'month':props.chartId==='customer_orders'?'customer':'month')
 let generation=0
 const registration=computed(()=>props.chartId==='registrations')
 const monetary=computed(()=>['department_receipts','salesperson_receipts','customer_orders'].includes(props.chartId))
 const departmentRevenue=computed(()=>props.chartId==='department_receipts')
 const salespersonGrouping=computed(()=>dimension.value==='person'&&!summaryOnly.value)
+const customerOrderTrend=computed(()=>dimension.value==='month'&&result.value&&appliedRange.value?customerMonthlyTrend(result.value,appliedRange.value):undefined)
 const displayedTotals=computed(()=>salespersonGrouping.value?result.value?.departmentSummary??result.value:result.value)
 const displayedComparison=computed(()=>result.value?.comparison?{...result.value.comparison,...salespersonGrouping.value&&result.value.comparison.departmentMetrics?{metrics:result.value.comparison.departmentMetrics}:{}}:undefined)
 const groupedSalespeople=computed(()=>!result.value?.comparison?.available&&salespersonGrouping.value&&salespersonRows(result.value?.rows??[]).some(row=>row.dimension==='department'))
@@ -104,6 +108,30 @@ const dimensions=computed(()=>{
  if(registration.value)return [{id:'day',name:uiText('注册日期')},...people,...monthly]
  return [...people,{id:'customer',name:uiText('客户')},{id:'warehouse',name:uiText('仓库')},{id:'country',name:uiText('国家')},...monthly]
 })
+// Migrate old department defaults once; subsequent explicit user choices stay remembered.
+const preferences=useChartPreferences(`${props.workbench?'workbench':'dashboard'}:${props.chartId}${departmentRevenue.value?':monthly-default-v2':''}`,
+ {from,to,department,warehouse,comparison,comparisonAnchor,receiptShortcut,entity,metric,dimension},
+ {from:preferenceDate,to:preferenceDate,department:preferenceId,warehouse:preferenceId,comparison:preferenceChoice('','week','month'),comparisonAnchor:preferenceDate,receiptShortcut:preferenceChoice('','current','previous','last6months'),entity:preferenceChoice('fulfillment','stock'),metric:preferenceChoice('orders','quantity'),dimension:preferenceChoice(...new Set([...dimensions.value.map(d=>d.id),'department']))},
+ (values,phase)=>{
+  const limits={min:availableStart.value,max:availableEnd.value}
+  if(phase==='restore'){
+   if(values.comparison){
+    if(validDateRange(values.comparisonAnchor,values.comparisonAnchor,limits)){
+     const period=periodDates(values.comparison,values.comparisonAnchor,limits.max)
+     values.from=period.from<limits.min?limits.min:period.from;values.to=period.to
+    }else values.comparison=''
+   }else if(values.receiptShortcut)Object.assign(values,quickReceiptRange(values.receiptShortcut))
+   if(!validDateRange(values.from,values.to,limits)){
+    const range=defaultRange();values.from=range.from;values.to=range.to;values.receiptShortcut=range.shortcut;values.comparison=''
+   }
+  }else{
+   if(!validDateRange(values.from,values.to,limits))return null
+   const shortcut=values.receiptShortcut?quickReceiptRange(values.receiptShortcut):undefined
+   if(values.comparison||shortcut?.from!==values.from||shortcut?.to!==values.to)values.receiptShortcut=''
+  }
+  return values
+ })
+let retrySavedDepartment=preferences.restored&&!!department.value
 const displayRows=computed(()=>stableSalespersonRows(result.value?.rows??[],result.value?.chartLayout).map(row=>({...row,label:['department','person_department','warehouse','country'].includes(row.dimension)?uiText(row.label):row.label,departmentName:row.departmentName?uiText(row.departmentName):row.departmentName,customerDepartmentName:row.customerDepartmentName?uiText(row.customerDepartmentName):row.customerDepartmentName})))
 const dimensionRows=computed(()=>displayRows.value.filter(r=>r.dimension===dimension.value&&(!summaryOnly.value||!['person','customer','person_department'].includes(r.dimension))&&(!monetary.value||r.currency==='USD')))
 const rows=computed(()=>{
@@ -118,6 +146,10 @@ const registrationReference=ref<LocalAnalyticsResult>()
 const baseOption=computed(()=>{
  const compared=comparisonOption.value
  if(compared){const {trendTargets:_targets,...chart}=compared;return chart}
+ if(departmentRevenue.value&&dimension.value==='month'&&!result.value?.comparison&&result.value&&appliedRange.value){
+  const monthly=departmentMonthlyTrend(result.value,appliedRange.value)
+  if(monthly)return monthly
+ }
  if(salespersonChart.value)return salespersonChart.value.option
  const ids=[...new Set(rows.value.map(r=>r.id))]
  const labels=ids.map(id=>rows.value.find(r=>r.id===id)!.label)
@@ -202,7 +234,8 @@ async function load(force=false,automatic=false){
  if(!automatic){dateQuery.cancel();if(!dateQuery.isValid())return;dateQuery.markApplied()}
  selectedTrend.value=undefined;if(!automatic)selectedContribution.value=undefined
  const request=++generation;busy.value=true;error.value=''
- const submitted=automatic&&appliedQuery?appliedQuery:{chartId:props.chartId,from:from.value,to:to.value,comparison:comparison.value||undefined,departmentId:department.value||undefined,warehouseCode:registration.value?undefined:warehouse.value||undefined,currency:monetary.value?'USD':undefined,entityType:registration.value?undefined:entity.value}
+ const canRetryDepartment=retrySavedDepartment;retrySavedDepartment=false
+ let submitted=automatic&&appliedQuery?appliedQuery:{chartId:props.chartId,from:from.value,to:to.value,comparison:comparison.value||undefined,departmentId:department.value||undefined,warehouseCode:registration.value?undefined:warehouse.value||undefined,currency:monetary.value?'USD':undefined,entityType:registration.value?undefined:entity.value}
  const cached=peekAnalyticsQuery<LocalAnalyticsResult>(props.workbench?'/workbench/analytics/workbench':'/workbench/analytics/dashboard',submitted)
  const referenceQueries=registration.value?registrationReferences(submitted,departmentChoices.value):[]
  const endpoint=props.workbench?'/workbench/analytics/workbench':'/workbench/analytics/dashboard'
@@ -212,9 +245,21 @@ async function load(force=false,automatic=false){
   applyResult(cached,submitted)
  }
  try{
- const dataRequest=getLocalDashboardAnalytics(submitted,{force},props.workbench)
- const references=referenceQueries.map(query=>query.departmentId===submitted.departmentId?dataRequest:getLocalDashboardAnalytics(query,{force},props.workbench))
- const [value,referenceValues]=await Promise.all([dataRequest,Promise.all(references)])
+ const fetchResult=async()=>{
+  const dataRequest=getLocalDashboardAnalytics(submitted,{force},props.workbench)
+  const references=referenceQueries.map(query=>query.departmentId===submitted.departmentId?dataRequest:getLocalDashboardAnalytics(query,{force},props.workbench))
+  return Promise.all([dataRequest,Promise.all(references)] as const)
+ }
+ let response:Awaited<ReturnType<typeof fetchResult>>
+ try{response=await fetchResult()}
+ catch(cause){
+  if(!canRetryDepartment||request!==generation||(cause as {response?:{status?:number}})?.response?.status!==403)throw cause
+  // A remembered department is a preference, never a grant. Resolve the current server default once.
+  submitted={...submitted,departmentId:undefined};department.value=''
+  referenceQueries.splice(0,referenceQueries.length,...registration.value?[{...submitted}]:[])
+  response=await fetchResult()
+ }
+ const [value,referenceValues]=response
  if(request!==generation)return
  if(registration.value)registrationReference.value=mergeRegistrationReferences(referenceValues)
  chartRefresh.updated(value);applyResult(value,submitted);if(analyticsIsStale(value))error.value=uiText('本地数据更新中，稍后自动重试。')}
@@ -226,7 +271,7 @@ const stop=onSessionReset(()=>{
  today.value=localDate(new Date());const initial=defaultRange()
  from.value=initial.from;to.value=initial.to
  entity.value='fulfillment';metric.value='orders';comparison.value='';comparisonAnchor.value=availableEnd.value;receiptShortcut.value=initial.shortcut;summaryOnly.value=false
- dimension.value=registration.value?'day':['salesperson_receipts','order_volume'].includes(props.chartId)?'person':departmentRevenue.value?'department':'customer'
+ dimension.value=registration.value?'day':['salesperson_receipts','order_volume'].includes(props.chartId)?'person':departmentRevenue.value?'month':'customer'
  dateQuery.markApplied();filterQuery.cancel();error.value='';busy.value=false
 })
 onBeforeUnmount(()=>{generation++;stop()})
@@ -255,6 +300,10 @@ watch(department,value=>{if(result.value?.personalDepartmentId&&value!==result.v
    <button type="button" :aria-pressed="receiptRangeSelected('last6months')" :disabled="quickReceiptRange('last6months').from>quickReceiptRange('last6months').to" @click="chooseReceiptRange('last6months')">{{ uiText("近半年") }}</button>
    <button type="button" :aria-pressed="receiptRangeSelected()" :disabled="quickReceiptRange().from>quickReceiptRange().to" @click="chooseReceiptRange()">{{ uiText("本月") }}</button>
    <button type="button" :aria-pressed="receiptRangeSelected('previous')" :disabled="quickReceiptRange('previous').from>quickReceiptRange('previous').to" @click="chooseReceiptRange('previous')">{{ uiText("上月") }}</button>
+   <template v-if="chartId==='salesperson_receipts'">
+    <button type="button" :aria-pressed="receiptRangeSelected('currentWeek')" :disabled="quickReceiptRange('currentWeek').from>quickReceiptRange('currentWeek').to" :title="uiText('每周六至周五，本周截至今天')" @click="chooseReceiptRange('currentWeek')">{{ uiText('本周') }}</button>
+    <button type="button" :aria-pressed="receiptRangeSelected('previousWeek')" :disabled="quickReceiptRange('previousWeek').from>quickReceiptRange('previousWeek').to" :title="uiText('上一个完整周六至周五')" @click="chooseReceiptRange('previousWeek')">{{ uiText('上周') }}</button>
+   </template>
   </div>
   <label>{{ registration?uiText('客户创建时间'):uiText('收款日期') }}<input v-model="displayFrom" type="date" required :min="comparisonRange?.from ?? availableStart" :max="displayTo"></label><span>—</span><input v-model="displayTo" :aria-label="registration?uiText('客户创建结束日期'):uiText('收款结束日期')" type="date" required :min="displayFrom" :max="availableEnd">
   <label>{{ uiText("业务部门") }}<select v-model="department" @change="filterQuery.schedule()" :aria-label='uiText("业务部门")' :disabled="busy||!departmentChoices.length"><option v-if="!departmentChoices.length" :value="department">{{ initialDepartmentLabel }}</option><option v-for="d in departmentChoices" :key="d.id" :value="d.id">{{ uiText(d.name) }}</option></select></label>
@@ -269,13 +318,21 @@ watch(department,value=>{if(result.value?.personalDepartmentId&&value!==result.v
  <ComparisonSummary v-if="displayedComparison" :comparison="displayedComparison" :metric="monetary?'amount':registration?'count':metric==='quantity'?'quantity':'count'"/>
  <p v-if="error" role="alert">{{ error }}</p>
  <div v-if="groupedSalespeople&&hasData" class="revenue-legend"><span><i class="department-swatch"/>{{ uiText("部门汇总") }}</span><span><i class="person-swatch"/>{{ uiText("业务员") }}</span></div>
- <div class="chart" :class="{'grouped-revenue':groupedSalespeople||comparisonPeople}" :aria-busy="busy"><EChart v-if="hasData" :option="option" :style="comparisonPeople?{minWidth:`${Math.max(600, (option.xAxis as {data:unknown[]}).data.length*85)}px`}:salespersonChart?{minWidth:`${salespersonChart.minWidth}px`}:undefined" :label="title" :can-export="false" @select="selectChart"/><p v-else class="empty">{{ busy?uiText('正在查询…'):monetary&&result?.missingCurrencyCount?uiText('订单结算币种待补齐，暂不汇总业绩金额'):error?uiText('暂不可用'):uiText('所选范围暂无可展示数据') }}</p></div>
+ <div class="chart" :class="{'grouped-revenue':groupedSalespeople||comparisonPeople}" :aria-busy="busy"><EChart v-if="hasData" :option="option" :fit-width="true" :label="title" :can-export="false" @select="selectChart"/><p v-else class="empty">{{ busy?uiText('正在查询…'):monetary&&result?.missingCurrencyCount?uiText('订单结算币种待补齐，暂不汇总业绩金额'):error?uiText('暂不可用'):uiText('所选范围暂无可展示数据') }}</p></div>
+ <section v-if="customerOrderTrend" class="customer-order-trend" :aria-label="uiText('前5名客户订单量趋势')">
+  <h3>{{ uiText('前5名客户订单量趋势') }}</h3>
+  <p class="note">{{ uiText('按所选期间订单总量排名 · 与本图收款日期及筛选范围一致') }}</p>
+  <div class="chart" :aria-busy="busy"><EChart :option="customerOrderTrend" :fit-width="true" :label="uiText('前5名客户订单量趋势')" :can-export="false"/></div>
+ </section>
  <p v-if="displayedTotals" class="note">{{ registration&&displayedTotals.missingCreatedAtCount?`${displayedTotals.missingCreatedAtCount.toLocaleString()}${uiText(" 位客户缺少创建时间，未计入。")}`:'' }}<span v-if="!registration&&displayedTotals.missingPaidAtCount" class="payment-date-note" :title='uiText("按收款日期统计；缺日期记录不限定所选付款期间。")'><template v-if="displayedTotals.missingPaidAtBreakdown"><span v-if="displayedTotals.missingPaidAtBreakdown.unpaid">{{ uiText("未收款") }} {{ displayedTotals.missingPaidAtBreakdown.unpaid.toLocaleString('zh-CN') }} {{ uiText("笔未计入。") }} </span><span v-if="paymentDateWarning" class="payment-date-warning">{{ paymentDateWarning }}{{ uiText("，未计入。") }} </span></template><template v-else>{{ displayedTotals.missingPaidAtCount.toLocaleString() }} {{ uiText("笔无收款日期，未计入。") }} </template></span>{{ monetary&&displayedTotals.missingCurrencyCount?`${displayedTotals.missingCurrencyCount.toLocaleString()}${uiText(" 笔缺少币种，未计入金额。")}`:'' }}{{ categoriesTruncated?uiText('仅显示前 20 项。'):'' }}</p>
 <CustomerContributionDialog v-if="selectedContribution" :target="selectedContribution.target" :targets="contributionTargets" :query="selectedContribution.query" :scope="trendScope" @close="selectedContribution=undefined" @select="selectedContribution.target=$event"/>
 <AnalyticsTrendDialog v-if="selectedTrend" :title="title" :target="selectedTrend.target" :targets="availableTrendTargets" :query="selectedTrend.query" :metric="trendMetric" :metric-label="trendMetricLabel" :scope="trendScope" @close="selectedTrend=undefined" @select="selectedTrend.target=$event"/>
 </section>
 </template>
 <style scoped>
+.customer-order-trend{margin-top:20px;padding-top:18px;border-top:1px solid var(--color-border);min-width:0}
+.customer-order-trend h3{font-size:14px;font-weight:600;margin:0 0 6px;color:var(--color-text)}
+
 .receipt-month-shortcuts{display:inline-flex;align-items:center;gap:4px}
 .receipt-month-shortcuts button{background:transparent;color:var(--color-text-secondary);padding:5px 8px;font-size:11px;line-height:18px}
 .receipt-month-shortcuts button:hover:not(:disabled){color:var(--color-selection-text);background:var(--color-selection-surface);border-color:var(--color-selection-border)}
@@ -284,11 +341,11 @@ watch(department,value=>{if(result.value?.personalDepartmentId&&value!==result.v
 .receipt-month-shortcuts button:disabled{opacity:.5;cursor:default}
 
 .analysis-controls .trend-open{margin-left:auto;background:transparent;color:var(--color-chart-link,var(--color-link));border-color:var(--color-border,var(--color-border))}.trend-open:disabled{opacity:.5;cursor:default}
-.grouped-revenue{overflow-x:auto;overflow-y:hidden;padding-bottom:12px}
+.grouped-revenue{min-width:0;max-width:100%}
 .revenue-legend{display:flex;gap:18px;margin:12px 0;color:var(--color-text-secondary);font-size:12px}.revenue-legend span{display:flex;align-items:center;gap:6px}.revenue-legend i{width:10px;height:10px;border-radius:2px}.department-swatch{background:var(--color-primary)}.person-swatch{background:var(--color-chart-detail)}
 .available-range{margin:-8px 0 16px;color:var(--color-text-secondary);font-size:12px}
 .payment-date-warning{color:#a66313}:global(.dark .payment-date-warning){color:#efb65b}
 .income-total{display:flex;gap:16px;align-items:center;margin:12px 0;font-size:13px}.income-total strong{font-size:20px;font-variant-numeric:tabular-nums}
-.local-analytics{margin-top:22px;padding:24px;border:1px solid var(--color-border);border-radius:12px;background:var(--color-surface);color:var(--color-text)}
-header,form,.analysis-controls{display:flex;align-items:center;flex-wrap:wrap;gap:12px}header{justify-content:space-between;margin-bottom:20px}h2{font-size:16px;font-weight:600}small,.note,.analysis-controls>span{color:var(--color-text-secondary);font-size:12px}label{display:inline-flex;align-items:center;gap:8px;font-size:12px}input,select,button{border:1px solid var(--color-border);border-radius:6px;padding:7px 9px;background:transparent;color:inherit;font-size:12px}button{background:var(--color-primary);color:var(--color-on-primary)}.analysis-controls{margin:18px 0}.chart{height:340px}.empty{height:100%;display:grid;place-content:center;color:var(--color-text-secondary);font-size:13px}.note{min-height:18px;margin-top:8px}:global(.dark .local-analytics){background:var(--color-surface);border-color:var(--color-border);color:var(--color-text)}:global(.dark .local-analytics input),:global(.dark .local-analytics select){color-scheme:dark;border-color:var(--color-border);background:var(--color-surface)}
+.local-analytics{min-width:0;max-width:100%;box-sizing:border-box;margin-top:22px;padding:24px;border:1px solid var(--color-border);border-radius:12px;background:var(--color-surface);color:var(--color-text)}
+header,form,.analysis-controls{display:flex;align-items:center;flex-wrap:wrap;gap:12px}header{justify-content:space-between;margin-bottom:20px}h2{font-size:16px;font-weight:600}small,.note,.analysis-controls>span{color:var(--color-text-secondary);font-size:12px}label{display:inline-flex;align-items:center;gap:8px;font-size:12px}input,select,button{border:1px solid var(--color-border);border-radius:6px;padding:7px 9px;background:transparent;color:inherit;font-size:12px}button{background:var(--color-primary);color:var(--color-on-primary)}.analysis-controls{margin:18px 0}.chart{height:340px;min-width:0;width:100%;max-width:100%}.empty{height:100%;display:grid;place-content:center;color:var(--color-text-secondary);font-size:13px}.note{min-height:18px;margin-top:8px}:global(.dark .local-analytics){background:var(--color-surface);border-color:var(--color-border);color:var(--color-text)}:global(.dark .local-analytics input),:global(.dark .local-analytics select){color-scheme:dark;border-color:var(--color-border);background:var(--color-surface)}
 </style>

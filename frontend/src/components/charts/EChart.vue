@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { fitChartWidth } from '@/utils/fit-chart-width'
 import { uiText } from '@/i18n/ui-text'
 import { isMobileQueryMode } from '@/mobile/query-mode'
 import { mobileChartPage } from '@/mobile/chart-layout'
@@ -12,7 +13,7 @@ import { AriaComponent, DataZoomComponent, GridComponent, LegendComponent, MarkL
 import { SVGRenderer } from 'echarts/renderers'
 
 use([BarChart, LineChart, CustomChart, AriaComponent, DataZoomComponent, GridComponent, LegendComponent, MarkLineComponent, TooltipComponent, ToolboxComponent, SVGRenderer])
-const props = withDefaults(defineProps<{ option: EChartsCoreOption; label: string; canExport?: boolean; logisticsColors?: boolean; countryColors?: boolean }>(), { canExport: undefined })
+const props = withDefaults(defineProps<{ option: EChartsCoreOption; label: string; canExport?: boolean; logisticsColors?: boolean; countryColors?: boolean; fitWidth?: boolean }>(), { canExport: undefined })
 const { canExport: inheritedExport } = useChartCapabilities()
 const { isDark, palette } = useTheme()
 const allowExport = computed(() => !isMobileQueryMode() && (props.canExport ?? inheritedExport.value))
@@ -39,7 +40,8 @@ function rememberRange() {
 }
 function renderOption(preserveRange = false, styleOnly = false) {
   if (!chart) return
-  const source=mobile?pageWindow.value.option:props.option
+  const base=mobile?pageWindow.value.option:props.option
+  const source=props.fitWidth?fitChartWidth(base,element.value?.clientWidth||600):base
   const raw = source.dataZoom
   const sliders = (Array.isArray(raw) ? raw : raw ? [raw] : [])
     .filter(item => item.type !== 'inside')
@@ -102,7 +104,7 @@ onMounted(() => {
     if (frame !== undefined) cancelAnimationFrame(frame)
     frame = requestAnimationFrame(() => {
       chart?.resize()
-      if (props.countryColors) renderOption(true, true)
+      if (props.countryColors || props.fitWidth) renderOption(true, true)
     })
   })
   observer.observe(element.value)

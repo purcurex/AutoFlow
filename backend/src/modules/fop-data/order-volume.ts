@@ -51,9 +51,9 @@ export function orderVolumePeriods(query: OrderVolumeQueryDto, now = new Date())
   }
   const anchor = query.weekOf ?? today, at = Date.parse(`${anchor}T00:00:00Z`)
   if (!Number.isFinite(at) || iso(at) !== anchor || anchor > today || anchor < BUSINESS_START_DATE) throw new BadRequestException('Invalid week date')
-  const monday = at - (new Date(at).getUTCDay() + 6) % 7 * DAY
+  const saturday = at - (new Date(at).getUTCDay() + 1) % 7 * DAY
   return Array.from({ length: 4 }, (_, i) => {
-    const start = monday - (3 - i) * 7 * DAY, from = iso(start), to = iso(start + 6 * DAY)
+    const start = saturday - (3 - i) * 7 * DAY, from = iso(start), to = iso(start + 6 * DAY)
     const first = from < BUSINESS_START_DATE ? BUSINESS_START_DATE : from
     return period(first, to, `${first.slice(5)}—${to.slice(5)}`)
   }).filter(p => p.to >= BUSINESS_START_DATE)

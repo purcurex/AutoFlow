@@ -20,7 +20,7 @@ const canManage = computed(() => access.value?.isAdmin === true)
 const navItems = computed(() => [
   { label: t('nav.overview'), to: '/dashboard', match: ['FopDashboard'], icon: LayoutDashboard },
   { label: t('nav.dashboard'), to: '/', match: ['Dashboard', 'RoleWorkbench', 'WorkbenchAccessDenied'], icon: LayoutDashboard },
-  { label: t('nav.workflows'), to: '/workflows', match: ['Workflows', 'NewWorkflow'], icon: Workflow },
+  { label: t('nav.workflows'), to: '/workflows/new', match: ['Workflows', 'NewWorkflow', 'ReviseWorkflow', 'WorkflowSourcing'], icon: Workflow },
   { label: t('nav.leads'), to: '/leads', match: ['Leads', 'LeadDetail'], icon: Users },
   { label: t('nav.opportunities'), to: '/opportunities', match: ['Opportunities', 'NewOpportunity', 'OpportunityDetail'], icon: GitBranch },
   { label: t('nav.outreach'), to: '/outreach', match: ['Outreach'], icon: MessageSquareText },

@@ -28,3 +28,14 @@ describe('analytics default calendar month',()=>{
   expect(analyticsDateRange('2027-01-02','last6months')).toEqual({from:'2026-08-01',to:'2027-01-02'})
  })
 })
+
+it.each([
+ ['2026-12-05','2026-12-05','2026-11-28','2026-12-04'],
+ ['2026-12-06','2026-12-05','2026-11-28','2026-12-04'],
+ ['2026-12-11','2026-12-05','2026-11-28','2026-12-04'],
+ ['2027-01-01','2026-12-26','2026-12-19','2026-12-25'],
+ ['2028-03-01','2028-02-26','2028-02-19','2028-02-25'],
+])('uses Saturday–Friday business weeks for %s',(today,start,previousStart,previousEnd)=>{
+ expect(analyticsDateRange(today,'currentWeek')).toEqual({from:start,to:today})
+ expect(analyticsDateRange(today,'previousWeek')).toEqual({from:previousStart,to:previousEnd})
+})

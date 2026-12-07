@@ -41,7 +41,7 @@ describe('isolated dashboard freight mock', () => {
     expect(next.periods.map(p=>p.id)).toEqual(['2026','2027'])
   })
   it('handles a week crossing the year and rejects invalid dates', () => {
-    expect(mock({ grain: 'week', weekOf: '2026-01-01' }).periods.at(-1)).toMatchObject({ from: '2026-01-01', to: '2026-01-04' })
+    expect(mock({ grain: 'week', weekOf: '2026-01-01' }).periods.at(-1)).toMatchObject({ from: '2026-01-01', to: '2026-01-02' })
     expect(() => mock({ grain: 'week', weekOf: '2026-02-30' })).toThrow()
     expect(() => mock({ grain: 'week', weekOf: '2026-12-31' })).toThrow()
   })

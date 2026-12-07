@@ -52,7 +52,7 @@ describe('actual confirmed carrier freight', () => {
   it('clips first-year weeks and annual buckets at 2026', () => {
     const weeks = aggregateFreight([], { grain: 'week', year: 2026, weekOf: '2026-01-02', warehouse: 'ALL' }, now)
     expect(weeks.periods).toHaveLength(1)
-    expect(weeks.periods[0]).toMatchObject({ id: '2026-01-01', from: '2026-01-01', to: '2026-01-04', previousFrom: '2025-12-22', previousTo: '2025-12-28' })
+    expect(weeks.periods[0]).toMatchObject({ id: '2026-01-01', from: '2026-01-01', to: '2026-01-02', previousFrom: '2025-12-20', previousTo: '2025-12-26' })
     const years = aggregateFreight([], { ...query, grain: 'year' }, now)
     expect(years.periods.map(p => p.id)).toEqual(['2026'])
     expect(years.periods[0].previousFrom).toBe('2025-01-01')

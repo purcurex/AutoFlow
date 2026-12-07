@@ -7,6 +7,8 @@ export interface LocalAnalyticsQuery {chartId:LocalChartId;from:string;to:string
 export interface AnalyticsRow {layoutPlaceholder?:boolean;fulfillmentAmount?:string|null;fullStockAmount?:string|null;dimension:string;id:string;label:string;currency:string|null;orderCount:number;amount:string|null;quantity:string|null;registrationCount?:number;customerOwnerName?:string|null;customerDepartmentName?:string|null;departmentId?:string|null;departmentName?:string|null;englishName?:string|null}
 export interface ChartLayout {departments:{id:string;name:string}[];people:{id:string;name?:string;englishName?:string|null;departmentId:string}[]}
 export interface LocalAnalyticsResult {
+ customerMonthlyTop?:{customerId:string;customerName:string|null;orderCount:number;months:{id:string;orderCount:number}[]}[]
+ departmentMonthly?:{id:string;departmentId:string|null;departmentName?:string|null;amount:string|null;fulfillmentAmount?:string|null;fullStockAmount?:string|null;orderCount:number}[]
  chartLayout?:ChartLayout
  fulfillmentOrderCount?:number
  fullStockAmount?:string|null
@@ -36,10 +38,10 @@ export async function getLocalDashboardAnalytics(query:LocalAnalyticsQuery, opti
 }
 
 export interface TrendTarget {dimension:'department'|'person'|'customer'|'country'|'warehouse';id:string;name:string}
-export interface DashboardTrendQuery extends Omit<LocalAnalyticsQuery,'comparison'> {dimension:TrendTarget['dimension'];id:string;grain:'day'|'month'}
+export interface DashboardTrendQuery extends Omit<LocalAnalyticsQuery,'comparison'> {dimension:TrendTarget['dimension'];id:string;grain:'day'|'week'|'month'}
 export interface TrendPoint {fulfillmentAmount?:string|null;fullStockAmount?:string|null;period:string;orderCount:number;registrationCount?:number;quantity:string|null;amount:string|null}
 export interface DashboardTrendResult {
- source:'local';chartId:LocalChartId;dimension:TrendTarget['dimension'];id:string;grain:'day'|'month';from:string;to:string;asOf:string;summaryOnly:boolean;timeBasis:string
+ source:'local';chartId:LocalChartId;dimension:TrendTarget['dimension'];id:string;grain:'day'|'week'|'month';from:string;to:string;asOf:string;summaryOnly:boolean;timeBasis:string
  orderCount:number;registrationCount?:number;totalQuantity:string|null;amount:string|null;currency:string|null;missingAmountCount:number;missingPaidAtCount:number;points:TrendPoint[]
 }
 export async function getLocalDashboardTrend(query:DashboardTrendQuery,options?:AnalyticsQueryOptions):Promise<DashboardTrendResult>{

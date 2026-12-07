@@ -8,6 +8,7 @@ import { analyticsIsStale } from '@/utils/analytics-cache'
 import { comparisonAxis } from '@/utils/chart-axis'
 import { isWorkbenchScopeError } from '@/api/workbench-dashboard'
 import { useChartQuerySchedule } from '@/composables/useChartQuerySchedule'
+import { useChartPreferences, preferenceChoice, preferenceDate, preferenceId } from '@/composables/useChartPreferences'
 import { freightBarLayout } from '@/utils/freight-chart-layout'
 import { freightCountryOrder, freightCountrySeries } from '@/utils/freight-country-ranking'
 import { warehouseName } from '@/utils/warehouse'
@@ -32,6 +33,18 @@ const businessToday=()=>new Date(Date.now()+8*3600000).toISOString().slice(0,10)
 const today=ref(businessToday()),currentYear=computed(()=>Number(today.value.slice(0,4)))
 const year=ref(currentYear.value),grain=ref<LocalFreightQuery['grain']>('month'),weekOf=ref(today.value),warehouse=ref(''),dimension=ref<FreightDimension>('carrier'),compare=ref(false)
 const shortcut=ref<''|'current'|'previous'|'last6months'>('last6months')
+useChartPreferences('dashboard:freight',{year,grain,weekOf,warehouse,dimension,compare,shortcut},
+ {year:value=>Number.isInteger(value)&&Number(value)>=2026&&Number(value)<=currentYear.value,grain:preferenceChoice('week','month','year'),weekOf:preferenceDate,warehouse:preferenceId,dimension:preferenceChoice('carrier','channel','owner','department','country','warehouse','customer'),compare:value=>typeof value==='boolean',shortcut:preferenceChoice('','current','previous','last6months')},
+ (values,phase)=>{
+  if(phase==='restore'){
+   if(values.shortcut){
+    const [y,m]=today.value.split('-').map(Number)
+    values.year=new Date(Date.UTC(y!,m!-1-(values.shortcut==='previous'?1:0),1)).getUTCFullYear();values.grain='month'
+   }
+   if(values.weekOf<'2026-01-01'||values.weekOf>today.value||Number(values.weekOf.slice(0,4))!==values.year)values.weekOf=values.year===currentYear.value?today.value:`${values.year}-12-31`
+  }
+  return values
+ })
 const selectedMonth=computed(()=>{
  const [y,m]=today.value.split('-').map(Number)
  return new Date(Date.UTC(y!,m!-1-(shortcut.value==='previous'?1:0),1)).toISOString().slice(0,7)
@@ -61,6 +74,7 @@ const averageUsd=computed(()=>{
 const number=(n:string|number|null)=>n===null?'—':Number(n).toLocaleString(String(locale.value),{maximumFractionDigits:3})
 const percent=(n:number|null)=>n===null?'—':`${n>0?'+':''}${n.toFixed(2)}%`
 const warehouseOptions=ref<{id:string;name:string}[]>([])
+const warehouseChoices=computed(()=>warehouse.value&&!warehouseOptions.value.some(w=>w.id===warehouse.value)?[...warehouseOptions.value,{id:warehouse.value,name:warehouseName(warehouse.value)}]:warehouseOptions.value)
 let request=0,updatingClock=false
 function updateClock(){
  const oldToday=today.value,oldYear=currentYear.value,next=businessToday()
@@ -99,7 +113,7 @@ const ownerChart=computed(()=>{
   measures.set(`${s.dimension}:${s.id}`,s.totals)
   return {dimension:s.dimension,id:s.id,label:s.label,englishName:s.englishName,departmentId:s.departmentId,departmentName:s.departmentName,currency:d.currency,amount:compare.value?s.totals.delta:s.totals.amount,orderCount:s.billCount,quantity:null}
  })
- const grouped=salespersonGroupedChart(rows,'amount',{amount:compare.value?t('运费变化','Freight change'):t('实际运费','Actual freight'),count:t('订单量','Orders'),...(compare.value?{extraTooltip:(row:AnalyticsRow)=>`${comparisonText(measures.get(`${row.dimension}:${row.id}`),'\n')}\n${countText(measures.get(`${row.dimension}:${row.id}`),true)}`}:{})})
+ const grouped=salespersonGroupedChart(rows,'amount',{amount:compare.value?t('运费变化','Freight change'):t('实际运费','Actual freight'),count:t('订单量','Orders'),...(compare.value?{extraTooltip:(row:AnalyticsRow)=>`${comparisonText(measures.get(`${row.dimension}:${row.id}`),'\n',false,false)}\n${countText(measures.get(`${row.dimension}:${row.id}`),true)}`}:{})})
  return {...grouped,option:{...grouped.option,series:(grouped.option.series as any[]).map(s=>({...s,...freightBarLayout}))}}
 })
 function countText(value:FreightMeasure|undefined,previousOnly=false){
@@ -107,9 +121,9 @@ function countText(value:FreightMeasure|undefined,previousOnly=false){
  const previous=`${t('上期订单量','Previous orders')}：${number(value?.previousBillCount??null)}`
  return previousOnly?previous:compare.value?`${current} · ${previous}`:current
 }
-function comparisonText(value:FreightMeasure|undefined,separator='<br>'){
+function comparisonText(value:FreightMeasure|undefined,separator='<br>',includeCounts=false,includeDelta=true){
  if(!value)return '—'
- return [`${t('当期','Current')}：${money(value.amount)}`,`${t('上期','Previous')}：${money(value.previousAmount)}`,`${t('差额','Change')}：${money(value.delta)}`,`${t('环比','Period comparison')}：${percent(value.percent)}`].join(separator)
+ return [`${t('当期','Current')}：${money(value.amount)}`,...(includeCounts?[`${t('订单量','Orders')}：${number(value.billCount??null)}`]:[]),`${t('上期','Previous')}：${money(value.previousAmount)}`,...(includeCounts?[`${t('上期订单量','Previous orders')}：${number(value.previousBillCount??null)}`]:[]),...(includeDelta?[`${t('差额','Change')}：${money(value.delta)}`]:[]),`${t('环比','Period comparison')}：${percent(value.percent)}`].join(separator)
 }
 function freightTooltip(items:any[],rows:LocalFreightResult['series']){
  const order=data.value?.query.dimension==='country'?freightCountryOrder(rows,items[0]?.dataIndex??0):undefined
@@ -122,8 +136,8 @@ function freightTooltip(items:any[],rows:LocalFreightResult['series']){
   const count=`<span style="text-align:right;font-variant-numeric:tabular-nums;min-width:0">${escape(number(value?.billCount??null))}</span>`
   const divider='<span aria-hidden="true" style="width:1px;height:11px;background:var(--color-text-secondary);opacity:.35;align-self:center"></span>'
   const amount=`<span style="text-align:left;font-variant-numeric:tabular-nums;white-space:nowrap">${escape(money(value?.amount??null))}</span>`
-  const comparison=compare.value?`<div style="grid-column:1 / -1;font-size:11px;color:var(--color-text-secondary);padding-bottom:6px">${comparisonText(value)}<br>${countText(value)}</div>`:''
-  return name+count+divider+amount+comparison
+  const comparison=compare.value?`<div style="grid-column:1 / -1;font-size:11px;color:var(--color-text-secondary);padding-bottom:6px">${comparisonText(value,'<br>',true)}</div>`:''
+  return compare.value?`<div style="grid-column:1 / -1">${name}</div>`+comparison:name+count+divider+amount
  }).join('')
  return `<div style="display:grid;grid-template-columns:max-content 5ch 1px max-content;column-gap:8px;row-gap:8px;align-items:center;font-size:12px;line-height:18px;color:var(--color-text)">${cells}</div>`
 }
@@ -159,7 +173,7 @@ const displayPeriods=computed(()=>data.value?.periods.map((p,index)=>({...p,inde
   <header><h2>{{t('物流运费分析','Logistics freight analysis')}}</h2><small v-if="data">{{t('最近同步','Last synced')}} {{new Date(data.asOf).toLocaleString(String(locale),{timeZone:'Asia/Shanghai'})}} · UTC+8</small></header>
   <div class="filters">
    <label>{{t('年份','Year')}}<select v-model="year" @change="shortcut=''" :aria-label='uiText("运费年份")'><option v-for="y in businessYears(currentYear)" :key="y" :value="y">{{y}}</option></select></label>
-   <label>{{t('仓库','Warehouse')}}<select v-model="warehouse" :aria-label='uiText("运费仓库")'><option value="">{{t('全部仓库','All warehouses')}}</option><option v-for="w in warehouseOptions" :key="w.id" :value="w.id">{{warehouseName(w.name || w.id)}}</option></select></label>
+   <label>{{t('仓库','Warehouse')}}<select v-model="warehouse" :aria-label='uiText("运费仓库")'><option value="">{{t('全部仓库','All warehouses')}}</option><option v-for="w in warehouseChoices" :key="w.id" :value="w.id">{{warehouseName(w.name || w.id)}}</option></select></label>
    <label>{{t('统计维度','Group by')}}<select v-model="dimension" :aria-label='uiText("运费统计维度")'><option v-for="d in dimensions" :key="d.id" :value="d.id">{{ uiText(d.name) }}</option></select></label>
    <button class="query" :disabled="busy" @click="load(true)">{{t('查询','Query')}}</button>
   </div>

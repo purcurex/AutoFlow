@@ -256,3 +256,12 @@ it('preserves a manually selected freight month when refreshing past the default
  expect(w.findAll('.month-shortcuts [aria-pressed="true"]').map(b=>b.text())).toEqual(['上月'])
  w.unmount()
 })
+
+it('does not repeat current freight amounts in comparison tooltips',async()=>{
+ const w=mountView();await flushPromises();await w.get('input[type=checkbox]').setValue(true)
+ const chart=w.findComponent(EChartStub).props('option') as any
+ const tip=chart.tooltip.formatter([{seriesName:'实际渠道中文名称',seriesIndex:0,dataIndex:0,value:2.34}])
+ expect(tip.match(/12\.34/g)).toHaveLength(1)
+ expect(tip.indexOf('当期')).toBeLessThan(tip.indexOf('上期'))
+ w.unmount()
+})

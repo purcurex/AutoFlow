@@ -1,3 +1,4 @@
+import { trendPeriodSql } from './trend-period-sql'
 import { analyticsAxisSql, type AxisPeriod } from './analytics-axis-reference'
 import { sampleOrderSql, zeroAmountSampleOrderSql } from '../fop-data/order-document-type'
 import type { DashboardTrendFocus, CustomerContributionFocus } from './collected-analytics.dto'
@@ -35,7 +36,7 @@ export function dashboardAnalyticsQuery(o:DashboardAnalyticsOptions){
  const focus=o.contribution??o.trend
  const trendColumn=focus?({department:customerOwners?'customer_owner_department_id':'department_id',person:customerOwners?'customer_owner_id':'owner_employee_id',customer:'customer_id',country:'country_code',warehouse:'warehouse_code'}[focus.dimension]):undefined
  const trendParam=o.customerOwnershipScope&&customerOwners?11:10
- if(o.trend){const format=o.trend.grain==='day'?'YYYY-MM-DD':'YYYY-MM';dimensions.splice(0,dimensions.length,`('${o.trend.grain}',to_char(paid_at AT TIME ZONE 'Asia/Shanghai','${format}'),to_char(paid_at AT TIME ZONE 'Asia/Shanghai','${format}'))`)}
+ if(o.trend){const period=trendPeriodSql('paid_at',o.trend.grain);dimensions.splice(0,dimensions.length,`('${o.trend.grain}',${period},${period})`)}
  if(o.contribution)dimensions.splice(0,dimensions.length,"('customer',customer_id,customer_name)")
  // Contribution details have no independent date/warehouse selectors: narrow the source before JSON decoding.
  // Keep the customer lookup hashed; a direct join can repeatedly decode every order for every customer.
@@ -120,6 +121,25 @@ export function dashboardAnalyticsQuery(o:DashboardAnalyticsOptions){
  GROUP BY d.dimension,d.id${o.contribution?'':',d.label'}${money?',currency':''}
  )${axis?.ctes??''} SELECT jsonb_build_object(
  ${axis?.json??''}
+ ${o.chartId==='customer_orders'&&!o.summaryOnly&&!focus?`'customerMonthlyTop',coalesce((
+ WITH ranked AS (
+ SELECT customer_id,max(customer_name) customer_name,count(*)::int total
+ FROM filtered WHERE NULLIF(BTRIM(customer_id),'') IS NOT NULL
+ GROUP BY customer_id ORDER BY total DESC,customer_id LIMIT 5
+ ), monthly AS (
+ SELECT f.customer_id,to_char(f.paid_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM') id,count(*)::int "orderCount"
+ FROM filtered f JOIN ranked r ON r.customer_id=f.customer_id
+ GROUP BY f.customer_id,to_char(f.paid_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM')
+ ) SELECT jsonb_agg(jsonb_build_object('customerId',r.customer_id,'customerName',r.customer_name,'orderCount',r.total,
+ 'months',(SELECT jsonb_agg(jsonb_build_object('id',m.id,'orderCount',m."orderCount") ORDER BY m.id) FROM monthly m WHERE m.customer_id=r.customer_id)) ORDER BY r.total DESC,r.customer_id)
+ FROM ranked r),'[]'::jsonb),`:''}
+ ${o.chartId==='department_receipts'&&!focus?`'departmentMonthly',coalesce((SELECT jsonb_agg(t ORDER BY t.id,t."departmentId") FROM (
+ SELECT to_char(paid_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM') id,department_id "departmentId",department_name "departmentName",count(*)::int "orderCount",
+ CASE WHEN count(order_amount)=count(*) THEN sum(order_amount)::text END amount,
+ CASE WHEN count(order_amount) FILTER(WHERE entity_type='fulfillment')=count(*) FILTER(WHERE entity_type='fulfillment') THEN coalesce(sum(order_amount) FILTER(WHERE entity_type='fulfillment'),0)::text END "fulfillmentAmount",
+ CASE WHEN count(order_amount) FILTER(WHERE entity_type='stock')=count(*) FILTER(WHERE entity_type='stock') THEN coalesce(sum(order_amount) FILTER(WHERE entity_type='stock'),0)::text END "fullStockAmount"
+ FROM filtered GROUP BY department_id,department_name,to_char(paid_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM')
+ ) t),'[]'::jsonb),`:''}
  'rows',${o.contribution?`coalesce((SELECT jsonb_agg(to_jsonb(g) ORDER BY g.amount::numeric DESC,g.id) FROM (SELECT * FROM grouped WHERE amount IS NOT NULL ORDER BY amount::numeric DESC,id LIMIT ${o.contribution.dimension==='department'?10:5}) g),'[]'::jsonb)`:`coalesce((SELECT jsonb_agg(to_jsonb(g) ORDER BY dimension,id,currency) FROM grouped g),'[]'::jsonb)`},
  ${o.contribution?"'customerCount',(SELECT count(*)::int FROM grouped),":''}
  'orderCount',(SELECT count(*)::int FROM filtered),

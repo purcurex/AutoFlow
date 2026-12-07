@@ -74,7 +74,7 @@ export function performancePeriods(query: PerformanceQuery, now = new Date()): P
   const periods: Period[] = []
   let start = time(query.from)
   if (query.grain === 'month') start = time(query.from.slice(0, 7) + '-01')
-  if (query.grain === 'week') start -= (new Date(start).getUTCDay() + 6) % 7 * DAY_MS
+  if (query.grain === 'week') start -= (new Date(start).getUTCDay() + 1) % 7 * DAY_MS
   while (start <= time(query.to)) {
     const anchor = iso(start)
     const next = query.grain === 'month' ? time(lastOfMonth(anchor.slice(0, 7))) + DAY_MS : start + (query.grain === 'week' ? 7 : 1) * DAY_MS

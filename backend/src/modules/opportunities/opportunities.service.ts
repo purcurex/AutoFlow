@@ -1,15 +1,25 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common'
+import { ConflictException, BadRequestException, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common'
 import { DataSource, EntityManager } from 'typeorm'
 import { randomUUID } from 'crypto'
 import { User } from '../users/user.entity'
 import { readBusinessOwners } from '../users/business-data-access'
 import { normalizeShippingCountry } from '../fop-data/shipping-country'
+import {customerCountry,customerCountrySql} from './customer-country'
 import { opportunityOrderBy, applyFollowUp, assertVersion, canWrite, exportWorkbook, FIELD_COLUMNS, opportunityOptions, validateFields, validateFollowUp, validateQuery } from './opportunity-rules'
 
-type Scope={actor:User;ids:string[];signature:string}
+type Scope={actor:User;ids:string[];workspaces:string[];signature:string}
 type Store=DataSource|EntityManager
-const projection=`o.*,o.registered_on::text AS registered_on,o.last_followed_on::text AS last_followed_on, COALESCE((SELECT NULLIF(e.name,'') FROM organization_employees e WHERE e.account_id=u.id ORDER BY e.archived_at NULLS FIRST,e.created_at DESC,e.id LIMIT 1),u.username) AS owner_name, l.brand_name AS source_lead_name`
-const joins=`FROM local_opportunities o JOIN users u ON u.id=o.owner_user_id LEFT JOIN leads l ON l.id=o.source_lead_id`
+const effectiveOwner=`CASE WHEN o.customer_id IS NULL THEN o.owner_user_id ELSE customer.owner_user_id END`
+const effectiveCountry=`CASE WHEN o.customer_id IS NULL THEN o.country ELSE ${customerCountrySql} END`
+const visible=`(${effectiveOwner}=ANY($1::uuid[]) AND (o.customer_id IS NULL OR cr.workspace_owner_id=ANY($2::uuid[])))`
+const projection=`o.*,${effectiveOwner} AS owner_user_id,COALESCE(customer.name,o.customer_name) AS customer_name,${effectiveCountry} AS country,
+ o.registered_on::text AS registered_on,o.last_followed_on::text AS last_followed_on,
+ COALESCE(customer.owner_name,(SELECT NULLIF(e.name,'') FROM organization_employees e WHERE e.account_id=u.id ORDER BY e.archived_at NULLS FIRST,e.created_at DESC,e.id LIMIT 1),u.username) AS owner_name,
+ CASE WHEN l.owner_user_id=ANY($1::uuid[]) THEN l.brand_name ELSE NULL END AS source_lead_name,CASE WHEN l.owner_user_id=ANY($1::uuid[]) THEN o.source_lead_id ELSE NULL END AS source_lead_id,customer.number AS customer_number,customer.source_id AS fop_customer_id,
+ customer.captured_at AS customer_synced_at,customer.stores AS customer_stores,customer.source_owner_name AS customer_source_owner,
+ CASE WHEN o.customer_id IS NULL THEN 'unbound' WHEN customer.owner_user_id IS NULL THEN 'unavailable' ELSE 'bound' END AS customer_binding_status`
+const joins=`FROM local_opportunities o LEFT JOIN crm_customer_directory customer ON customer.id=o.customer_id
+ LEFT JOIN crm_customer_refs cr ON cr.id=o.customer_id JOIN users u ON u.id=o.owner_user_id LEFT JOIN leads l ON l.id=o.source_lead_id`
 function camelRow(row:Record<string,any>):Record<string,any> {
   return Object.fromEntries(Object.entries(row).map(([key,value])=>[key.replace(/_([a-z])/g,(_,c:string)=>c.toUpperCase()),value]))
 }
@@ -21,7 +31,10 @@ export class OpportunitiesService {
     const actor=await store.getRepository(User).findOne({where:{id:actorId}})
     if(!actor || actor.accountDisabled) throw new UnauthorizedException('账号已停用或不存在')
     const {ids}=await readBusinessOwners(store as DataSource,actorId)
-    return {actor,ids,signature:JSON.stringify([actor.sessionVersion,actor.role,actor.businessRole,actor.businessDepartmentId,actor.fopTenantId,actor.fopBindingDetails?.organizationId,ids.slice().sort()])}
+    const assigned=await store.query('SELECT DISTINCT owner_user_id FROM organization_employees WHERE account_id=$1 AND archived_at IS NULL',[actorId])
+    const workspaces=assigned.map((r:any)=>r.owner_user_id)
+    if(actor.role==='admin' && !workspaces.length)workspaces.push(actor.organizationWorkspaceOwnerId||actor.id)
+    return {actor,ids,workspaces,signature:JSON.stringify([actor.sessionVersion,actor.role,actor.businessRole,actor.businessDepartmentId,actor.fopTenantId,actor.fopBindingDetails?.organizationId,ids.slice().sort(),workspaces.slice().sort()])}
   }
   private async recheck(actorId:string, previous:Scope, store:Store=this.dataSource) {
     const next=await this.scope(actorId,store)
@@ -42,14 +55,14 @@ export class OpportunitiesService {
     await this.recheck(actorId,scope);return result
   }
   private conditions(scope:Scope,query:Record<string,any>) {
-    const args:any[]=[scope.ids],terms=['o.deleted_at IS NULL','o.owner_user_id = ANY($1::uuid[])']
+    const args:any[]=[scope.ids,scope.workspaces],terms=['o.deleted_at IS NULL',visible]
     const add=(sql:string,value:any)=>{args.push(value);terms.push(sql.replace('?',`$${args.length}`))}
-    if(query.ownerId) {if(!scope.ids.includes(query.ownerId)) throw new ForbiddenException('业务员不在当前可见范围');add('o.owner_user_id = ?::uuid',query.ownerId)}
-    if(query.search) add("(o.customer_name ILIKE ? ESCAPE '\\' OR o.number ILIKE ? ESCAPE '\\')",`%${query.search.replace(/[\\%_]/g,'\\$&')}%`)
+    if(query.ownerId) {if(!scope.ids.includes(query.ownerId)) throw new ForbiddenException('业务员不在当前可见范围');add(`${effectiveOwner} = ?::uuid`,query.ownerId)}
+    if(query.search) add("(COALESCE(customer.name,o.customer_name) ILIKE ? ESCAPE '\\' OR o.number ILIKE ? ESCAPE '\\')",`%${query.search.replace(/[\\%_]/g,'\\$&')}%`)
     // Search uses one bound value for both fields.
     if(query.search) terms[terms.length-1]=terms[terms.length-1].replace('?',`$${args.length}`)
     if(query.stage) add('o.stage = ?',query.stage)
-    if(query.country) add('o.country = ?',query.country)
+    if(query.country) add(`${effectiveCountry} = ?`,query.country)
     if(query.from) add('o.registered_on >= ?::date',query.from)
     if(query.to) add('o.registered_on <= ?::date',query.to)
     return {where:terms.join(' AND '),args}
@@ -68,10 +81,12 @@ export class OpportunitiesService {
     await this.recheck(actorId,scope);return result
   }
   private async readDetail(store:Store,scope:Scope,id:string) {
-    const rows=await store.query(`SELECT ${projection} ${joins} WHERE o.id=$1 AND o.deleted_at IS NULL AND o.owner_user_id=ANY($2::uuid[])`,[id,scope.ids])
+    const rows=await store.query(`SELECT ${projection} ${joins} WHERE o.id=$3 AND o.deleted_at IS NULL AND ${visible}`,[scope.ids,scope.workspaces,id])
     if(!rows.length) throw new NotFoundException('商机不存在')
     const history=await store.query(`SELECT f.*,f.followed_on::text AS followed_on,u.username AS created_by_name FROM local_opportunity_follow_ups f JOIN users u ON u.id=f.created_by WHERE f.opportunity_id=$1 ORDER BY f.followed_on DESC,f.created_at DESC,f.id DESC`,[id])
-    return {...this.dto(rows[0],scope),followUps:history.map(camelRow)}
+    const bindings=await store.query('SELECT a.created_at,a.reason,coalesce(old.number,old_ref.source_id) AS old_number,coalesce(current.number,new_ref.source_id) AS new_number,u.username AS actor_name FROM crm_customer_binding_audit a LEFT JOIN crm_customer_refs old_ref ON old_ref.id=a.old_customer_id LEFT JOIN crm_customer_refs new_ref ON new_ref.id=a.new_customer_id LEFT JOIN crm_customer_directory old ON old.id=a.old_customer_id LEFT JOIN crm_customer_directory current ON current.id=a.new_customer_id JOIN users u ON u.id=a.actor_id WHERE a.opportunity_id=$1 ORDER BY a.created_at DESC',[id])
+    const sources=await store.query(`SELECT DISTINCT l.id,l.brand_name AS name FROM leads l LEFT JOIN crm_opportunity_leads ol ON ol.lead_id=l.id WHERE (ol.opportunity_id=$1 OR l.id=$2) AND l.owner_user_id=ANY($3::uuid[]) ORDER BY l.id`,[id,rows[0].source_lead_id,scope.ids])
+    return {...this.dto(rows[0],scope),followUps:history.map(camelRow),bindingHistory:bindings.map(camelRow),sourceLeads:sources}
   }
   private async write<T>(actorId:string, work:(manager:EntityManager,scope:Scope)=>Promise<T>):Promise<T> {
     return this.dataSource.transaction(async manager=>{
@@ -101,14 +116,30 @@ export class OpportunitiesService {
       return this.readDetail(manager,scope,id)
     })
   }
-  async fromLead(actorId:string,leadId:string) {
+  async fromLead(actorId:string,leadId:string,input:Record<string,unknown>={}) {
     return this.write(actorId,async(manager,scope)=>{
       // The source row lock serializes generation, including a retry after deletion.
       const leads=await manager.query('SELECT * FROM leads WHERE id=$1 AND owner_user_id=ANY($2::uuid[]) FOR UPDATE',[leadId,scope.ids])
       if(!leads.length) throw new NotFoundException('线索不存在')
       const lead=leads[0];this.writable(scope,lead.owner_user_id)
-      const existing=await manager.query('SELECT id FROM local_opportunities WHERE source_lead_id=$1 AND deleted_at IS NULL',[leadId])
-      if(existing.length) return this.readDetail(manager,scope,existing[0].id)
+      const existing=await manager.query('SELECT o.id,o.customer_id FROM local_opportunities o LEFT JOIN crm_opportunity_leads ol ON ol.opportunity_id=o.id WHERE (o.source_lead_id=$1 OR ol.lead_id=$1) AND o.deleted_at IS NULL',[leadId])
+      if(existing.length) {
+        if((input.customerId&&input.customerId!==existing[0].customer_id)||(input.opportunityId&&input.opportunityId!==existing[0].id))throw new ConflictException('该线索已生成商机，请打开原商机变更客户关联')
+        return this.readDetail(manager,scope,existing[0].id)
+      }
+      if(Object.keys(input).some(key=>!['customerId','opportunityId'].includes(key)))throw new BadRequestException('关联参数不正确')
+      if(input.customerId) {
+        const customer=await this.customerForWrite(manager,scope,String(input.customerId))
+        if(customer.owner_user_id!==lead.owner_user_id)throw new ForbiddenException('线索与客户业务员不同，请先核实归属')
+        let id:string
+        if(input.opportunityId) {
+          const target=await manager.query('SELECT id FROM local_opportunities WHERE id=$1 AND customer_id=$2 AND deleted_at IS NULL FOR UPDATE',[this.uuid(input.opportunityId),customer.id])
+          if(!target.length)throw new NotFoundException('所选客户商机不存在');id=target[0].id
+        } else id=await this.customerOpportunity(manager,scope,customer)
+        await manager.query('INSERT INTO crm_opportunity_leads(lead_id,opportunity_id,created_by) VALUES($1,$2,$3) ON CONFLICT(lead_id) DO UPDATE SET opportunity_id=excluded.opportunity_id,created_by=excluded.created_by,created_at=now()',[leadId,id,actorId])
+        return this.readDetail(manager,scope,id)
+      }
+      if(input.opportunityId)throw new BadRequestException('请先选择客户')
       const options=opportunityOptions(),countryText=(lead.country??'').trim(),english=new Intl.DisplayNames(['en'],{type:'region'})
       const country=normalizeShippingCountry(countryText)??options.countries.find(c=>c.label===countryText || english.of(c.value)?.toLowerCase()===countryText.toLowerCase())?.value??''
       const contacts=await manager.query("SELECT value FROM lead_contacts WHERE lead_id=$1 AND type='whatsapp' ORDER BY is_primary DESC,created_at ASC LIMIT 1",[leadId])
@@ -119,7 +150,9 @@ export class OpportunitiesService {
     })
   }
   private async locked(manager:EntityManager,scope:Scope,id:string,version:unknown) {
-    const rows=await manager.query('SELECT *,last_followed_on::text AS last_followed_on FROM local_opportunities WHERE id=$1 AND deleted_at IS NULL AND owner_user_id=ANY($2::uuid[]) FOR UPDATE',[id,scope.ids])
+    const reference=await manager.query('SELECT customer_id FROM local_opportunities WHERE id=$1',[id])
+    if(reference[0]?.customer_id)await manager.query('SELECT id FROM crm_customer_refs WHERE id=$1 FOR UPDATE',[reference[0].customer_id])
+    const rows=await manager.query(`SELECT o.*,${effectiveOwner} AS owner_user_id,o.last_followed_on::text AS last_followed_on ${joins} WHERE o.id=$3 AND o.deleted_at IS NULL AND ${visible} FOR UPDATE OF o`,[scope.ids,scope.workspaces,id])
     if(!rows.length) throw new NotFoundException('商机不存在')
     this.writable(scope,rows[0].owner_user_id);assertVersion(rows[0].version,version)
     return rows[0]
@@ -133,7 +166,8 @@ export class OpportunitiesService {
     if(!input||typeof input!=='object'||Array.isArray(input))throw new BadRequestException('资料格式不正确')
     const {version,...body}=input,fields=validateFields(body)
     return this.write(actorId,async(manager,scope)=>{
-      await this.locked(manager,scope,id,version)
+      const row=await this.locked(manager,scope,id,version)
+      if(row.customer_id){delete fields.customerName;delete fields.country}
       await this.updateFields(manager,id,actorId,fields)
       return this.readDetail(manager,scope,id)
     })
@@ -153,6 +187,64 @@ export class OpportunitiesService {
       await this.locked(manager,scope,id,version)
       await manager.query('UPDATE local_opportunities SET deleted_at=now(),deleted_by=$2,updated_by=$2,updated_at=now(),version=version+1 WHERE id=$1',[id,actorId])
       return {deleted:true}
+    })
+  }
+  private uuid(value:unknown) {
+    if(typeof value!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value))throw new BadRequestException('客户或商机编号格式不正确')
+    return value
+  }
+  async customers(actorId:string,input:Record<string,unknown>={}) {
+    const scope=await this.scope(actorId),search=String(input.search??'').trim().slice(0,160)
+    const page=Math.max(1,Math.min(100000,Number(input.page)||1)),args:any[]=[scope.ids,scope.workspaces,scope.actor.role==='admin',`%${search.replace(/[\\%_]/g,'\\$&')}%`]
+    const where=`c.workspace_owner_id=ANY($2::uuid[]) AND (c.owner_user_id=ANY($1::uuid[]) OR $3::boolean) AND (coalesce(c.name,'') ILIKE $4 OR coalesce(c.number,'') ILIKE $4 OR c.source_id=$5)`
+    args.push(search)
+    const items=await this.dataSource.query(`SELECT c.*,(SELECT count(*)::int FROM local_opportunities o WHERE o.customer_id=c.id AND o.deleted_at IS NULL) AS opportunity_count,(SELECT coalesce(jsonb_agg(jsonb_build_object('id',o.id,'number',o.number,'stage',o.stage) ORDER BY o.created_at DESC),'[]'::jsonb) FROM local_opportunities o WHERE o.customer_id=c.id AND o.deleted_at IS NULL) AS opportunities FROM crm_customer_directory c WHERE ${where} ORDER BY c.name,c.id LIMIT 30 OFFSET $6`,[...args,(Math.floor(page)-1)*30])
+    const [total]=await this.dataSource.query(`SELECT count(*)::int AS total FROM crm_customer_directory c WHERE ${where}`,args)
+    await this.recheck(actorId,scope)
+    return {items:items.map((r:any)=>({...camelRow(r),canBind:!!r.owner_user_id&&canWrite(scope.actor,r.owner_user_id,scope.ids)})),total:total.total,page:Math.floor(page),pageSize:30}
+  }
+  private async customerForWrite(manager:EntityManager,scope:Scope,id:string) {
+    this.uuid(id)
+    await manager.query('SELECT id FROM crm_customer_refs WHERE id=$1 FOR UPDATE',[id])
+    const [customer]=await manager.query('SELECT * FROM crm_customer_directory WHERE id=$1 AND workspace_owner_id=ANY($2::uuid[]) AND owner_user_id=ANY($3::uuid[])',[id,scope.workspaces,scope.ids])
+    if(!customer)throw new NotFoundException('客户不存在或业务员归属未绑定')
+    this.writable(scope,customer.owner_user_id)
+    if(['0','false'].includes(customer.enabled))throw new BadRequestException('客户已停用，请先在 FOP 核实')
+    return customer
+  }
+  private async customerOpportunity(manager:EntityManager,scope:Scope,customer:Record<string,any>) {
+    const existing=await manager.query('SELECT id FROM local_opportunities WHERE customer_id=$1 AND deleted_at IS NULL ORDER BY created_at,id LIMIT 1',[customer.id])
+    if(existing.length)return existing[0].id as string
+    const id=await this.insert(manager,scope.actor.id,customer.owner_user_id,validateFields({customerName:customer.name,country:customerCountry(customer.country_code,customer.country_name)},true))
+    await manager.query('UPDATE local_opportunities SET customer_id=$2 WHERE id=$1',[id,customer.id])
+    await manager.query("INSERT INTO crm_customer_binding_audit(opportunity_id,new_customer_id,actor_id,reason) VALUES($1,$2,$3,'由客户档案创建商机')",[id,customer.id,scope.actor.id])
+    return id
+  }
+  async fromCustomer(actorId:string,customerId:string) {
+    return this.write(actorId,async(manager,scope)=>{
+      const customer=await this.customerForWrite(manager,scope,customerId)
+      return this.readDetail(manager,scope,await this.customerOpportunity(manager,scope,customer))
+    })
+  }
+  async bindCustomer(actorId:string,id:string,input:Record<string,unknown>) {
+    if(!input||Object.keys(input).some(k=>!['customerId','version','reason','storeId'].includes(k)))throw new BadRequestException('绑定参数不正确')
+    const customerId=this.uuid(input.customerId),reason=String(input.reason??'').trim()
+    if(!reason||reason.length>500)throw new BadRequestException('请填写绑定或改绑原因（500字内）')
+    return this.write(actorId,async(manager,scope)=>{
+      // Customer rebinding is infrequent; serialize swaps before taking customer row locks.
+      await manager.query("SELECT pg_advisory_xact_lock(hashtextextended('crm-customer-binding',0))")
+      // Stable customer lock also serializes customer initialization.
+      const [original]=await manager.query('SELECT customer_id FROM local_opportunities WHERE id=$1',[id])
+      const references=[...new Set([customerId,original?.customer_id].filter(Boolean))].sort()
+      await manager.query('SELECT id FROM crm_customer_refs WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE',[references])
+      const customer=await this.customerForWrite(manager,scope,customerId)
+      const row=await this.locked(manager,scope,id,input.version)
+      if(row.owner_user_id!==customer.owner_user_id)throw new ForbiddenException('商机与客户业务员不同，请先核实归属')
+      const storeId=input.storeId==null||input.storeId===''?null:String(input.storeId)
+      if(storeId&&!customer.stores.some((s:any)=>String(s.hzkj_shop_id)===storeId))throw new BadRequestException('店铺不属于所选客户')
+      await manager.query('UPDATE local_opportunities SET customer_id=$2,customer_store_id=$3,version=version+1,updated_by=$4,updated_at=now() WHERE id=$1',[id,customer.id,storeId,actorId])
+      await manager.query('INSERT INTO crm_customer_binding_audit(opportunity_id,old_customer_id,new_customer_id,actor_id,reason) VALUES($1,$2,$3,$4,$5)',[id,row.customer_id,customer.id,actorId,reason])
+      return this.readDetail(manager,scope,id)
     })
   }
   async export(actorId:string,input:Record<string,unknown>={}) {

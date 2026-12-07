@@ -2,8 +2,8 @@ import { describe,it,expect } from 'vitest'
 import { comparisonChart,comparisonDates,periodDates,signedComparisonPercent } from '@/utils/analytics-comparison'
 import type { LocalAnalyticsResult } from '@/api/local-dashboard-analytics'
 describe('comparison calendar controls',()=>{
- it('uses Monday weeks and historical complete months',()=>{
-  expect(periodDates('week','2026-11-18','2026-11-19')).toEqual({from:'2026-11-16',to:'2026-11-19'})
+ it('uses Saturday weeks and historical complete months',()=>{
+  expect(periodDates('week','2026-11-18','2026-11-19')).toEqual({from:'2026-11-14',to:'2026-11-19'})
   expect(periodDates('month','2028-02-04','2028-03-01')).toEqual({from:'2028-02-01',to:'2028-02-29'})
  })
 })
@@ -41,8 +41,8 @@ it('does not draw missing monetary facts as zero comparison bars',()=>{
 })
 
 it('shows both complete historical weeks and current incomplete week with full previous week',()=>{
- expect(comparisonDates('week','2026-11-03','2026-11-17')).toEqual({from:'2026-10-26',to:'2026-11-08',current:{from:'2026-11-02',to:'2026-11-08'},previous:{from:'2026-10-26',to:'2026-11-01'}})
- expect(comparisonDates('week','2026-11-16','2026-11-17')).toEqual({from:'2026-11-09',to:'2026-11-17',current:{from:'2026-11-16',to:'2026-11-17'},previous:{from:'2026-11-09',to:'2026-11-15'}})
+ expect(comparisonDates('week','2026-11-03','2026-11-17')).toEqual({from:'2026-10-24',to:'2026-11-06',current:{from:'2026-10-31',to:'2026-11-06'},previous:{from:'2026-10-24',to:'2026-10-30'}})
+ expect(comparisonDates('week','2026-11-16','2026-11-17')).toEqual({from:'2026-11-07',to:'2026-11-17',current:{from:'2026-11-14',to:'2026-11-17'},previous:{from:'2026-11-07',to:'2026-11-13'}})
 })
 
 it('orders previous before current while preserving their colors and legend',()=>{
@@ -58,21 +58,21 @@ it.each(['week','month'] as const)('keeps customer axis labels but shows their o
  d.comparison!.previousData!.rows=[{...row('c1',4),dimension:'customer',label:'Same Customer',customerOwnerName:'叶力铭（Jenny）'},{...row('c2',3),dimension:'customer',label:'Same Customer',customerOwnerName:'陈宣竹（Joy）'}]
  const chart=comparisonChart(d,'customer','orders',false)!
  expect(chart.xAxis.data).toEqual(['Same Customer','Same Customer'])
- expect(chart.tooltip.formatter([{dataIndex:0,seriesIndex:0,value:4,seriesName:'上期'},{dataIndex:0,seriesIndex:1,value:2,seriesName:'本期'}])).toBe('业务员：叶力铭（Jenny）\n上期订单数：4\n本期订单数：2\n订单数环比：-50.00%')
- expect(chart.tooltip.formatter([{dataIndex:1,seriesIndex:0,value:3,seriesName:'上期'},{dataIndex:1,seriesIndex:1,value:0,seriesName:'本期'}])).toBe('业务员：陈宣竹（Joy）\n上期订单数：3\n本期订单数：0\n订单数环比：-100.00%')
+ expect(chart.tooltip.formatter([{dataIndex:0,seriesIndex:0,value:4,seriesName:'上期'},{dataIndex:0,seriesIndex:1,value:2,seriesName:'本期'}])).toBe('业务员：叶力铭（Jenny）\n本期订单数：2\n上期订单数：4\n订单数环比：-50.00%')
+ expect(chart.tooltip.formatter([{dataIndex:1,seriesIndex:0,value:3,seriesName:'上期'},{dataIndex:1,seriesIndex:1,value:0,seriesName:'本期'}])).toBe('业务员：陈宣竹（Joy）\n本期订单数：0\n上期订单数：3\n订单数环比：-100.00%')
 })
 it('does not borrow an earlier owner for a current unresolved customer and keeps quantity gaps explicit',()=>{
  const d=data();d.chartId='customer_orders'
  d.rows=[{...row('c1',2),dimension:'customer',label:'Customer',quantity:null,customerOwnerName:null}]
  d.comparison!.previousData!.rows=[{...row('c1',4),dimension:'customer',label:'Customer',quantity:'8',customerOwnerName:'Old owner'}]
  const chart=comparisonChart(d,'customer','quantity',false)!
- expect(chart.tooltip.formatter([{dataIndex:0,seriesIndex:0,value:8,seriesName:'上期'},{dataIndex:0,seriesIndex:1,value:null,seriesName:'本期'}])).toBe('业务员：未绑定业务员\n上期订单数：4\n上期商品件数：8\n本期订单数：2\n本期商品件数：—\n订单数环比：-50.00%\n商品件数环比：—')
+ expect(chart.tooltip.formatter([{dataIndex:0,seriesIndex:0,value:8,seriesName:'上期'},{dataIndex:0,seriesIndex:1,value:null,seriesName:'本期'}])).toBe('业务员：未绑定业务员\n本期订单数：2\n本期商品件数：—\n上期订单数：4\n上期商品件数：8\n订单数环比：-50.00%\n商品件数环比：—')
 })
 it('shows the complete salesperson name in customer-order comparison tooltips',()=>{
  const d=data();d.chartId='customer_orders'
  d.rows=[{...row('p1',2),dimension:'person',label:'叶力铭（Jenny）',englishName:'Jenny',departmentName:'业务一部'}]
  const chart=comparisonChart(d,'person','orders',false)!
- expect(chart.tooltip.formatter([{dataIndex:0,seriesIndex:1,value:2,seriesName:'本期'}])).toBe('业务员：叶力铭（Jenny）\n本期订单数：2\n订单数环比：—')
+ expect(chart.tooltip.formatter([{dataIndex:0,seriesIndex:1,value:2,seriesName:'本期'}])).toBe('业务员：叶力铭（Jenny）\n本期订单数：2\n上期订单数：0\n订单数环比：—')
 })
 
 it.each(['registrations','order_volume'] as const)('groups %s comparisons by department, including prior-only people and departments',chartId=>{
@@ -101,7 +101,7 @@ it('groups customer order comparisons using owner-department subtotals and keeps
  expect(tooltip).toContain('业务二部')
  expect(tooltip).not.toContain('业务员：业务二部')
  expect(tooltip).toContain('本期订单数：2')
- expect(tooltip).toContain('本期商品件数：—\n订单数环比：—\n商品件数环比：—')
+ expect(tooltip).toContain('订单数环比：—\n商品件数环比：—')
 })
 
 it.each([[125,100,'+25.00%'],[75,100,'-25.00%'],[100,100,'0.00%'],[-75,-100,'+25.00%'],[2,0,'—'],[null,1,'—']])('formats signed comparison %s versus %s',(current,previous,expected)=>{expect(signedComparisonPercent(current as number|null,previous as number)).toBe(expected)})
@@ -112,4 +112,29 @@ it.each(['week','month'] as const)('keeps fixed department order and signed amou
  const chart=comparisonChart(d,'department','orders',true)!
  expect(chart.xAxis.data).toEqual(['业务一部','业务二部','业务三部','业务四部'])
  expect(chart.tooltip.formatter([{dataIndex:0,seriesIndex:1,value:700,seriesName:'本期'}])).toContain('金额环比：+40.00%')
+})
+
+it('uses real calendar keys for complete receipt tooltip details and keeps uncovered current nodes unknown',()=>{
+ const d=data();d.chartId='department_receipts'
+ d.comparison!.current={from:'2026-12-05',to:'2026-12-07',start:'',end:''}
+ d.comparison!.previous={from:'2026-11-28',to:'2026-12-04',start:'',end:''}
+ d.rows=[{...row('2026-12-05',3),dimension:'day',currency:'USD',amount:'120',fulfillmentAmount:'100',fullStockAmount:'20'}]
+ d.comparison!.previousData!.rows=[{...row('2026-11-28',4),dimension:'day',currency:'USD',amount:'80',fulfillmentAmount:'50',fullStockAmount:'30'},{...row('2026-12-01',2),dimension:'day',currency:'USD',amount:'10',fulfillmentAmount:'7',fullStockAmount:'3'}]
+ const c=comparisonChart(d,'month','amount',true)!
+ expect(c.series[1].data).toEqual([120,0,0,null,null,null,null])
+ expect(c.series[0].data).toEqual([80,0,0,10,0,0,0])
+ const tip=c.tooltip.formatter([{dataIndex:0,seriesIndex:0,value:80,seriesName:'上期'}])
+ for(const text of ['2026-12-05','2026-11-28','$120.00','$100.00','$20.00','$50.00','$30.00','本期订单量：3'])expect(tip).toContain(text)
+ expect(tip).not.toContain('第1天');expect(tip.match(/\$120\.00/g)).toHaveLength(1)
+ expect(tip.indexOf('本期')).toBeLessThan(tip.indexOf('上期'))
+ const missing=c.tooltip.formatter([{dataIndex:3,seriesIndex:0,value:10,seriesName:'上期'}])
+ expect(missing).toContain('2026-12-01');expect(missing).toContain('本期：—');expect(missing).toContain('本期订单量：—');expect(missing).toContain('$3.00')
+})
+it('renders covered empty monetary periods as zero points instead of omitting the trend',()=>{
+ const d=data();d.chartId='department_receipts';d.rows=[];d.comparison!.previousData!.rows=[]
+ expect(comparisonChart(d,'month','amount',true)!.series.map(s=>s.data)).toEqual([[0,0,0],[0,0,0]])
+})
+
+it.each(['2026-12-26','2026-12-27','2026-12-28','2026-12-29','2026-12-30','2026-12-31','2027-01-01'])('shows one complete Saturday–Friday cross-year period for %s',(date)=>{
+ expect(comparisonDates('week',date,'2027-01-05')).toMatchObject({current:{from:'2026-12-26',to:'2027-01-01'},previous:{from:'2026-12-19',to:'2026-12-25'}})
 })

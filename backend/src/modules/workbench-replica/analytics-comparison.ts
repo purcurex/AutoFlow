@@ -11,9 +11,9 @@ export function comparisonWindows(mode:ComparisonMode, to:string, capturedAt:str
  const anchor=new Date(`${endDate}T00:00:00Z`)
  if(!Number.isFinite(anchor.getTime()))throw new BadRequestException('Invalid comparison date')
  const fullMonth=new Date(Date.UTC(anchor.getUTCFullYear(),anchor.getUTCMonth()+1,0)).getUTCDate()===anchor.getUTCDate()&&to<limit
- const from=mode==='week'?date(anchor.getTime()-((anchor.getUTCDay()+6)%7)*day):`${endDate.slice(0,7)}-01`
+ const from=mode==='week'?date(anchor.getTime()-((anchor.getUTCDay()+1)%7)*day):`${endDate.slice(0,7)}-01`
  const requested=new Date(`${to}T00:00:00Z`)
- const requestedStart=mode==='week'?date(+requested-((requested.getUTCDay()+6)%7)*day):`${to.slice(0,7)}-01`
+ const requestedStart=mode==='week'?date(+requested-((requested.getUTCDay()+1)%7)*day):`${to.slice(0,7)}-01`
  if(endDate<requestedStart)throw new ServiceUnavailableException({code:'comparison_window_not_captured',message:'Data has not reached the selected comparison period'})
  const current=analyticsWindow({from:from<'2026-01-01'?'2026-01-01':from,to:endDate})
  if(endDate===limit)current.end=new Date(Math.min(Date.parse(current.end),cutoff)).toISOString()

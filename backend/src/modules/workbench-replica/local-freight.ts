@@ -51,7 +51,7 @@ export function localFreightPeriods(query: LocalFreightQueryDto, now = new Date(
   const start=query.year===2026?FREIGHT_START_DATE:`${query.year}-01-01`
   periods=[]
   for(let cursor=Date.parse(start);isoDay(cursor)<=end;){
-   const from=isoDay(cursor),weekday=(new Date(cursor).getUTCDay()+6)%7
+   const from=isoDay(cursor),weekday=(new Date(cursor).getUTCDay()+1)%7
    const naturalEnd=isoDay(cursor+(6-weekday)*DAY_MS),to=naturalEnd>end?end:naturalEnd
    periods.push({id:from,label:`${from.slice(5)} — ${to.slice(5)}`,from,to,previousFrom:isoDay(cursor-7*DAY_MS),previousTo:isoDay(Date.parse(to)-7*DAY_MS),partial:weekday!==0||to!==naturalEnd||base[base.length-1].partial&&to===end})
    cursor=Date.parse(naturalEnd)+DAY_MS

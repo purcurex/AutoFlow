@@ -10,7 +10,7 @@ export function signedComparisonPercent(current:number|null|undefined,previous:n
 export type ComparisonMode='week'|'month'
 export function periodDates(mode:ComparisonMode,anchor:string,max:string){
  const d=new Date(`${anchor}T00:00:00Z`),day=86400000,iso=(n:number)=>new Date(n).toISOString().slice(0,10)
- const from=mode==='week'?iso(+d-((d.getUTCDay()+6)%7)*day):`${anchor.slice(0,7)}-01`
+ const from=mode==='week'?iso(+d-((d.getUTCDay()+1)%7)*day):`${anchor.slice(0,7)}-01`
  const end=mode==='week'?iso(Date.parse(from)+6*day):iso(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0))
  return {from,to:end<max?end:max}
 }
@@ -47,6 +47,7 @@ export function comparisonChart(result:LocalAnalyticsResult,dimension:string,met
  }
  const ids=time||dimension==='person'?keys:keys.slice(0,20)
  const codes=monetary?[...new Set([...a,...b].map(r=>r.currency).filter((x):x is string=>!!x))]:['count']
+ if(monetary&&!codes.length)codes.push('USD')
  const label=(id:string)=>{if(id.startsWith('gap:'))return '';const r=[...a,...b].find(r=>r.id===id);if(grouped)return r?.dimension==='department'?uiText(r.label):r?.englishName||(r?.id==='unknown'?uiText('未绑定业务员'):'—');return dimension==='person'&&r?.departmentName?`${uiText(r.departmentName)}\n${r.englishName||r.label}`:r?.dimension==='department'?uiText(r.label):r?.label??id}
  const series=codes.flatMap(code=>[true,false].map(prior=>{
   const period=prior?comparison.previous:comparison.current,data=prior?b:a
@@ -55,26 +56,28 @@ export function comparisonChart(result:LocalAnalyticsResult,dimension:string,met
  }))
  const trendTargets:(TrendTarget|null)[]=ids.map(id=>{const row=[...a,...b].find(r=>r.id===id);if(time||!row||row.layoutPlaceholder||id==='unknown'||id.startsWith('gap:'))return null;return {dimension:row.dimension as TrendTarget['dimension'],id:grouped&&row.dimension==='department'?id.slice(5):id,name:label(id)}})
  return {trendTargets,legend:{show:true,top:0,data:series.map(s=>s.name)},tooltip:{trigger:'axis' as const,renderMode:'richText' as const,formatter:(raw:unknown)=>{
-  const points=(Array.isArray(raw)?raw:[raw]) as {dataIndex:number;seriesIndex:number;value:number|null;seriesName:string}[]
-  const index=points[0]?.dataIndex??0
+  const hovered=(Array.isArray(raw)?raw:[raw]) as {dataIndex:number}[]
+  const index=hovered[0]?.dataIndex??0
+  if(!time&&![...a,...b].some(row=>row.id===ids[index]&&!row.layoutPlaceholder))return ''
+  const points=series.map((s,seriesIndex)=>({dataIndex:index,seriesIndex,seriesName:s.name,value:s.data[index]??null})).sort((a,b)=>(b.seriesIndex%2)-(a.seriesIndex%2)||a.seriesIndex-b.seriesIndex)
   if(result.chartId==='customer_orders'&&['customer','person'].includes(dimension)||result.chartId==='order_volume'&&dimension==='customer'){
    const id=ids[index],currentRow=a.find(r=>r.id===id),previousRow=b.find(r=>r.id===id)
    const owner=currentRow??previousRow
    if(!owner)return ''
    const name=(dimension==='customer'?owner.customerOwnerName:owner.label)?.trim()||uiText('未绑定业务员')
-   return [...(result.chartId==='order_volume'&&dimension==='customer'?[`${uiText("客户：")}${owner.label}`,`${uiText("业务部门：")}${uiText(owner.customerDepartmentName?.trim()||'—')}`]:[]),...(monetary?[`${dimension==='customer'?owner.label:owner.englishName||owner.label}：${formatKnownCurrency(currentRow?.amount==null?null:Number(currentRow.amount),currentRow?.currency??owner.currency)}${uiText("（本期）")}`,...(dimension==='customer'?[`${uiText("业务员：")}${name}`]:[])]:owner.dimension==='department'?[owner.label,uiText('部门汇总')]:[`${uiText("业务员：")}${name}`]),...points.flatMap(p=>{
+   return [...(result.chartId==='order_volume'&&dimension==='customer'?[`${uiText("客户：")}${owner.label}`,`${uiText("业务部门：")}${uiText(owner.customerDepartmentName?.trim()||'—')}`]:[]),...(monetary?[dimension==='customer'?owner.label:owner.englishName||owner.label,...(dimension==='customer'?[`${uiText("业务员：")}${name}`]:[])]:owner.dimension==='department'?[owner.label,uiText('部门汇总')]:[`${uiText("业务员：")}${name}`]),...points.flatMap(p=>{
     const row=p.seriesIndex%2?currentRow:previousRow
     const orders=`${p.seriesName}${uiText("订单数：")}${(row?.orderCount??0).toLocaleString('zh-CN')}`
-    return monetary?[`${p.seriesName}${uiText("订单金额：")}${formatKnownCurrency(row?.fulfillmentAmount===undefined?p.value:row.fulfillmentAmount===null?null:Number(row.fulfillmentAmount),codes[Math.floor(p.seriesIndex/2)])}`,`${p.seriesName}${uiText("备货金额：")}${formatKnownCurrency(row?.fullStockAmount==null?null:Number(row.fullStockAmount),codes[Math.floor(p.seriesIndex/2)])}`,orders]:metric==='quantity'?[orders,`${p.seriesName}${uiText("商品件数：")}${p.value==null?'—':p.value.toLocaleString('zh-CN')}`]:[orders]
+    return monetary?[`${p.seriesName}：${formatKnownCurrency(p.value,codes[Math.floor(p.seriesIndex/2)])}`,`${p.seriesName}${uiText("订单金额：")}${formatKnownCurrency(row?.fulfillmentAmount===undefined?p.value:row.fulfillmentAmount===null?null:Number(row.fulfillmentAmount),codes[Math.floor(p.seriesIndex/2)])}`,`${p.seriesName}${uiText("备货金额：")}${formatKnownCurrency(row?.fullStockAmount==null?null:Number(row.fullStockAmount),codes[Math.floor(p.seriesIndex/2)])}`,orders]:metric==='quantity'?[orders,`${p.seriesName}${uiText("商品件数：")}${p.value==null?'—':p.value.toLocaleString('zh-CN')}`]:[orders]
    }),...(monetary?[`${uiText("金额环比：")}${signedComparisonPercent(value(currentRow),value(previousRow))}`]:[]),`${uiText("订单数环比：")}${signedComparisonPercent(currentRow?.orderCount??0,previousRow?.orderCount??0)}`,...(!monetary&&metric==='quantity'?[`${uiText("商品件数环比：")}${signedComparisonPercent(value(currentRow),value(previousRow))}`]:[])].join('\n')
   }
-  const currentRow=a.find(r=>r.id===ids[index]),heading=label(ids[index]??'')
-  return [monetary?`${heading}：${formatKnownCurrency(currentRow?.amount==null?null:Number(currentRow.amount),currentRow?.currency??codes[0])}${uiText("（本期）")}`:time?uiText('同期进度'):`${[...a,...b].find(r=>r.id===ids[index])?.departmentName??''} ${heading}`.trim(),...points.map(p=>{
+  // Dates and period totals below identify time nodes; keep only the entity name for category nodes.
+  return [...(time?[]:[label(ids[index]??'')]),...points.map(p=>{
    const period=p.seriesIndex%2?comparison.current:comparison.previous
    const actual=time&&Number(ids[index])<days(period)?dateAt(period.from,Number(ids[index])):''
-   const row=(p.seriesIndex%2?a:b).find(r=>r.id===ids[p.dataIndex]&&r.currency===codes[Math.floor(p.seriesIndex/2)])
-   const count=result.chartId==='salesperson_receipts'&&['person','department'].includes(dimension)?`
-${p.seriesName}${uiText("订单量：")}${(row?.orderCount??0).toLocaleString('zh-CN')}${uiText(" 笔")}`:''
+   const row=(p.seriesIndex%2?a:b).find(r=>r.id===(time?actual:ids[p.dataIndex])&&(!monetary||r.currency===codes[Math.floor(p.seriesIndex/2)]))
+   const count=monetary&&(time||result.chartId==='salesperson_receipts'&&['person','department'].includes(dimension))?`
+${p.seriesName}${uiText("订单量：")}${time&&!actual?'—':(row?.orderCount??0).toLocaleString('zh-CN')}${uiText(" 笔")}`:''
    return `${p.seriesName}${actual?` ${actual}`:''}：${p.value==null?'—':monetary?formatKnownCurrency(p.value,codes[Math.floor(p.seriesIndex/2)]):p.value.toLocaleString('zh-CN')}${monetary&&row?`${uiText("\n订单金额：")}${formatKnownCurrency(row.fulfillmentAmount===undefined?p.value:row.fulfillmentAmount===null?null:Number(row.fulfillmentAmount),row.currency)}${uiText("\n备货金额：")}${formatKnownCurrency(row.fullStockAmount==null?null:Number(row.fullStockAmount),row.currency)}`:''}${count}`
   }),...codes.map((code,i)=>`${monetary?uiText('金额'):registration?uiText('注册客户数'):metric==='quantity'?uiText('商品件数'):uiText('订单数')}${uiText("环比")}${codes.length>1?`（${code}）`:''}：${signedComparisonPercent(series[i*2+1]?.data[index],series[i*2]?.data[index])}`)].join('\n')
  }},grid:{left:80,right:24,bottom:60,top:45,containLabel:false},xAxis:{type:'category' as const,data:ids.map(id=>time?`${uiText("第")}${Number(id)+1}${uiText("天")}`:label(id)),axisLabel:{rotate:grouped?0:ids.length>8?25:0,...(grouped?{interval:0}:{})}},yAxis:{type:'value' as const,minInterval:monetary?undefined:1,...(monetary&&codes.length===1&&codes[0]==='USD'?{axisLabel:{formatter:(v:number)=>formatKnownCurrency(v,'USD')}}:{})},series}

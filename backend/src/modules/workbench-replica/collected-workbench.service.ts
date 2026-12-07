@@ -334,7 +334,7 @@ export class CollectedWorkbenchService {
 
   const c=await this.context(userId)
   const authorizationVersion=createHash('sha256').update(JSON.stringify([c.user.id,c.user.sessionVersion,c.user.role,c.user.dataDisplayScope,effectiveWorkbenchRoles(c.user),businessScope(c.user),c.org.version,c.org.employeeIds,c.user.chartPermissions,c.batch.id,c.batch.tenant_id,c.batch.company_id,c.batch.workspace_owner_id])).digest('hex')
-  const version=createHash('sha256').update(JSON.stringify(['chart-grants-v13-sales-summary-self-freight','paid-zero-date-warning-v1','stock-volume-refund-exclusion-v1','stock-revenue-empty-refund-v1',authorizationVersion,localReadVersion(c.batch)])).digest('hex')
+  const version=createHash('sha256').update(JSON.stringify(['chart-grants-v13-sales-summary-self-freight','customer-monthly-top-v1','paid-zero-date-warning-v1','stock-volume-refund-exclusion-v1','stock-revenue-empty-refund-v1',authorizationVersion,localReadVersion(c.batch)])).digest('hex')
   return {cacheable:true,version,authorizationVersion}
  }
  async freightAnalytics(userId:string,query:LocalFreightQueryDto):Promise<Row>{
@@ -469,7 +469,7 @@ export class CollectedWorkbenchService {
   }
   if(trend){
    const supported:Record<string,string[]>={registrations:['department','person'],department_receipts:['department'],salesperson_receipts:['department','person'],order_volume:['department','person','customer','country','warehouse'],customer_orders:['department','person','customer']}
-   if(!supported[query.chartId]?.includes(trend.dimension)||!['day','month'].includes(trend.grain)||!trend.id||trend.id.length>128)throw new BadRequestException('Unsupported trend dimension')
+   if(!supported[query.chartId]?.includes(trend.dimension)||!['day','week','month'].includes(trend.grain)||!trend.id||trend.id.length>128)throw new BadRequestException('Unsupported trend dimension')
    if(scope.summaryOnly&&!['department','country','warehouse'].includes(trend.dimension))throw new ForbiddenException('Department trend aggregates only')
    const ids=manager&&trend.dimension==='department'?manager.summaryEmployeeIds:scope.employeeIds
    const members=(manager?.directory??c.org).members.filter(m=>ids===null||ids.includes(m.employeeId))
@@ -519,8 +519,8 @@ export class CollectedWorkbenchService {
   const contributionMembers=query.chartId==='customer_orders'&&access.canViewDetails&&!scope.summaryOnly?members.filter(m=>scope.employeeIds===null||scope.employeeIds.includes(m.employeeId)):[]
   const customerContributionTargets=[...new Set(contributionMembers.map(m=>m.departmentId))].map(id=>({dimension:'department',id})).concat(contributionMembers.map(m=>({dimension:'person',id:m.employeeId})))
   const chartLayout=['department_receipts','salesperson_receipts','order_volume'].includes(query.chartId)?{
-   departments:departments.filter(d=>d.name!=='营销中心'),
-   people:c.org.members.filter(m=>optionScope.employeeIds===null||optionScope.employeeIds.includes(m.employeeId)).map(m=>({id:m.employeeId,name:m.name,englishName:m.englishName,departmentId:m.departmentId})),
+   departments:departments.filter(d=>d.name!=='营销中心'&&directory.departments.find(node=>node.id===d.id)?.pathIds.includes(selectedDepartmentId)),
+   people:scope.summaryOnly?[]:directory.members.filter(m=>scope.employeeIds===null||scope.employeeIds.includes(m.employeeId)).map(m=>({id:m.employeeId,name:m.name,englishName:m.englishName,departmentId:m.departmentId})),
   }:undefined
   return {...current,...chartLayout?{chartLayout}:{},...(query.chartId==='customer_orders'?{customerContributionTargets}:{}),...(periods?{comparison:{...periods,available:previousCovered&&!!previous,previousData:previous??null,
    metrics:previousCovered&&previous?comparisonMetrics(current,previous,query.chartId):[],

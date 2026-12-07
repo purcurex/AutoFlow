@@ -127,12 +127,12 @@ describe('authorized order volume aggregation', () => {
     expect(orderVolumeDetails(orders, { ...query, seriesId: 'other' }, now).length).toBe(other.total)
     for (const row of result.series) expect(Object.values(row.warehouses).flat().reduce<number>((s, n) => s + (n ?? 0), 0)).toBe(row.total)
   })
-  it('returns current months, cross-year Monday weeks, leap days, and null future dates', () => {
+  it('returns current months, cross-year Saturday weeks, leap days, and null future dates', () => {
     expect(orderVolumePeriods(query, now)).toHaveLength(10)
     const weeks = orderVolumePeriods({ ...query, grain: 'week', weekOf: '2026-01-01' }, now)
     expect(weeks).toHaveLength(1)
     expect(weeks[0].from).toBe('2026-01-01')
-    expect(weeks[0].to).toBe('2026-01-04')
+    expect(weeks[0].to).toBe('2026-01-02')
     expect(orderVolumePeriods({ ...query, grain: 'day', year: 2028, month: 2 }, new Date('2028-03-01T00:00:00Z'))).toHaveLength(29)
     const daily = aggregateOrderVolume([order(1)], { ...query, grain: 'day', month: 10 }, now)
     expect(daily.periods).toHaveLength(31)

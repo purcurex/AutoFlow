@@ -53,3 +53,16 @@ it('counts paid fulfillment separately from full-stock revenue in the same filte
  expect(sql).toContain("'fulfillmentOrderCount',(SELECT count(*)::int FROM filtered WHERE entity_type='fulfillment')")
  expect(sql).toContain("'fullStockAmount',(SELECT CASE WHEN count(order_amount)=count(*) THEN coalesce(sum(order_amount),0)::text END FROM filtered WHERE entity_type='stock')")
 })
+
+it('groups weekly receipts in UTC+8 Saturday periods while retaining the selected date bounds and owner',()=>{
+ const q=dashboardAnalyticsQuery({...input,chartId:'salesperson_receipts',trend:{dimension:'person',id:'70',grain:'week'}})
+ expect(q.sql).toContain("date_trunc('week', (paid_at AT TIME ZONE 'Asia/Shanghai') + interval '2 days') - interval '2 days'")
+ expect(q.params).toContain(input.start);expect(q.params).toContain(input.end);expect(q.params[q.params.length-1]).toBe('70')
+})
+it('returns department-month revenue aggregates from the same filtered source without changing the total',()=>{
+ const q=dashboardAnalyticsQuery({...input,chartId:'department_receipts',summaryOnly:true})
+ expect(q.sql).toContain("'departmentMonthly'")
+ expect(q.sql).toContain('GROUP BY department_id,department_name,to_char(paid_at')
+ expect(q.sql).toContain('FROM filtered')
+ expect(dashboardAnalyticsQuery(input).sql).not.toContain("'departmentMonthly'")
+})

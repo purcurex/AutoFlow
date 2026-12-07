@@ -56,3 +56,15 @@ describe('analytics trend dialog',()=>{
   expect(w.emitted('close')).toHaveLength(2);expect(document.querySelector('[data-chart]')).toBeNull();w.unmount()
  })
 })
+
+it('offers day/week/month for salesperson receipts and queries the same authorized target and date range',async()=>{
+ vi.useFakeTimers()
+ get.mockImplementation(async q=>({...sample,...q,points:[]}))
+ const w=mount(AnalyticsTrendDialog,{props:{...props,query:{...props.query,chartId:'salesperson_receipts'},metric:'amount'},attachTo:document.body});await flushPromises()
+ const buttons=Array.from(document.querySelectorAll<HTMLButtonElement>('.trend-grain button'))
+ expect(buttons.map(b=>b.textContent)).toEqual(['按日','按周','按月'])
+ get.mockClear();buttons[1]!.click();await flushPromises();await vi.advanceTimersByTimeAsync(400);await flushPromises()
+ expect(get).toHaveBeenCalledTimes(1)
+ expect(get.mock.calls[0]![0]).toMatchObject({chartId:'salesperson_receipts',dimension:'person',id:'p1',grain:'week',from:props.query.from,to:props.query.to,departmentId:'d1'})
+ expect(buttons[1]!.getAttribute('aria-pressed')).toBe('true');w.unmount()
+})

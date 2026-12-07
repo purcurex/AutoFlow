@@ -3,15 +3,15 @@ import { uiText } from '@/i18n/ui-text'
 import CountryPicker from '@/components/ui/CountryPicker.vue'
 import type { OpportunityFields, OpportunityOptions } from '@/api/opportunities'
 const draft = defineModel<OpportunityFields>({ required: true })
-defineProps<{ options: OpportunityOptions; disabled?: boolean }>()
+defineProps<{ options: OpportunityOptions; disabled?: boolean; masterBound?:boolean }>()
 </script>
 <template><fieldset :disabled="disabled" class="opportunity-fields">
- <label>{{ uiText("客户名称") }} <b>*</b><input v-model="draft.customerName" name="customerName" class="input" required maxlength="160" /></label>
+ <label>{{ uiText("客户名称") }} <b>*</b><input v-model="draft.customerName" name="customerName" :disabled="masterBound" class="input" required maxlength="160" /></label>
  <label>{{ uiText("商机阶段") }}<select v-model="draft.stage" name="stage" class="input"><option :value="null">{{ uiText("请选择") }}</option><option v-for="item in options.stages" :key="item.value" :value="item.value">{{uiText(item.label)}}</option></select></label>
  <label>{{ uiText("预计日均量") }}<select v-model="draft.dailyVolume" name="dailyVolume" class="input"><option :value="null">{{ uiText("请选择") }}</option><option v-for="item in options.dailyVolumes" :key="item.value" :value="item.value">{{uiText(item.label)}}</option></select></label>
  <label>{{ uiText("预计月订单额 (USD)") }}<input v-model="draft.monthlyAmount" name="monthlyAmount" class="input" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" :placeholder='uiText("请输入金额")' /></label>
  <label>{{ uiText("主卖产品") }}<input v-model="draft.mainProducts" class="input" maxlength="4000" /></label>
- <label>{{ uiText("国家") }}<CountryPicker v-model="draft.country" :disabled="disabled" /></label>
+ <label>{{ uiText("国家") }}<CountryPicker v-model="draft.country" :disabled="disabled||masterBound" /></label>
  <label>{{ uiText("城市") }}<input v-model="draft.city" class="input" maxlength="120" /></label>
  <label>{{ uiText("登记日期") }} <b>*</b><input v-model="draft.registeredOn" type="date" required class="input" /></label>
  <label>WhatsApp<input v-model="draft.whatsapp" class="input" maxlength="120" :placeholder='uiText("国家区号及号码")' /></label>

@@ -1,6 +1,6 @@
 import { BUSINESS_START_DATE } from './business-years'
 
-export type AnalyticsDateShortcut='current'|'previous'|'last6months'
+export type AnalyticsDateShortcut='current'|'previous'|'last6months'|'currentWeek'|'previousWeek'
 interface Limits {min?:string;max?:string}
 const iso=(time:number)=>new Date(time).toISOString().slice(0,10)
 
@@ -14,8 +14,14 @@ export function defaultAnalyticsMonth(today:string):'current'|'previous' {
 /** Coverage clips a calendar period; it must never redefine which month "previous" means. */
 export function analyticsDateRange(today:string,shortcut:AnalyticsDateShortcut,limits:Limits={}) {
  const [year,month]=today.split('-').map(Number)
- const start=iso(Date.UTC(year!,month!-1-(shortcut==='previous'?1:shortcut==='last6months'?5:0),1))
- const end=shortcut==='previous'?iso(Date.UTC(year!,month!-1,0)):today
+ let start=iso(Date.UTC(year!,month!-1-(shortcut==='previous'?1:shortcut==='last6months'?5:0),1))
+ let end=shortcut==='previous'?iso(Date.UTC(year!,month!-1,0)):today
+ if(shortcut==='currentWeek'||shortcut==='previousWeek'){
+  const date=new Date(`${today}T00:00:00Z`)
+  const saturday=date.getTime()-((date.getUTCDay()+1)%7)*86400_000
+  start=iso(saturday-(shortcut==='previousWeek'?7:0)*86400_000)
+  end=shortcut==='previousWeek'?iso(saturday-86400_000):today
+ }
  const min=limits.min??BUSINESS_START_DATE,max=limits.max&&limits.max<today?limits.max:today
  return {from:start<min?min:start,to:end>max?max:end}
 }

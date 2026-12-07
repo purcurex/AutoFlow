@@ -114,7 +114,7 @@ export const crmMockAutoflowApi: Pick<typeof autoflowApi, 'getLeads' | 'listRegi
 }
 function filtered(query: OpportunityQuery) { return sortCrmDates(data().opportunities.filter(o => (!query.search || `${o.number} ${o.customerName}`.toLowerCase().includes(query.search.toLowerCase())) && (!query.stage || o.stage === query.stage) && (!query.country || o.country === query.country) && (!query.ownerId || o.ownerUserId === query.ownerId) && (!query.from || (o.registeredOn || '') >= query.from) && (!query.to || (o.registeredOn || '') <= query.to)), o => query.sortBy === 'lastFollowedOn' ? o.lastFollowedOn : o.registeredOn, query.sortDirection) }
 function versioned(id: string, version: number) { const row = find(data().opportunities, id); if (row.version !== version) throw { statusCode: 409, message: '记录已更新' }; return row }
-export const crmMockOpportunitiesApi: typeof opportunitiesApi = {
+export const crmMockOpportunitiesApi: Omit<typeof opportunitiesApi,'customers'|'fromCustomer'|'bindCustomer'> = {
   async options() { return copy(options) },
   async list(query) { return { ...paginate(filtered(query), query.page, query.pageSize || 50), owners: [{ id: actor().id, name: actor().name }] } },
   async get(id) { return copy(find(data().opportunities, id)) },

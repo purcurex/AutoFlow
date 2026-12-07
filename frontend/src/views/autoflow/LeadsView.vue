@@ -13,9 +13,7 @@ import {
 } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
-import { isMobilePath } from '@/mobile/navigation'
 import { useAutoFlowStore } from '@/stores'
-import { useCrmMockStore } from '@/stores/crm-mock'
 import { AppLayout } from '@/components/layout'
 import { EmptyState, PageHeader, StatusBadge } from '@/components/ui'
 import type { DiscoverySource, StoreLead } from '@/api/autoflow'
@@ -25,7 +23,7 @@ import { groupLeadsByWorkflow } from '@/utils/leadGrouping'
 import { withReturnTo } from '@/composables/useReturnNavigation'
 
 const route = useRoute()
-const store = isMobilePath(route.path) ? useAutoFlowStore() : useCrmMockStore()
+const store = useAutoFlowStore()
 const { t, locale } = useI18n()
 const view = ref<'list' | 'workflow'>('list')
 const query = ref('')

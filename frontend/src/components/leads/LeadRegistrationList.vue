@@ -9,12 +9,11 @@ import { useI18n } from 'vue-i18n'
 import { type StoreLead, type RegisterLeadInput, type LeadImportResult } from '@/api/autoflow'
 import { isMobilePath } from '@/mobile/navigation'
 import { autoflowApi as realAutoflowApi } from '@/api/autoflow'
-import { crmMockAutoflowApi } from '@/mocks/crm'
 import GenerateOpportunityButton from '@/components/opportunities/GenerateOpportunityButton.vue'
 import { StatusBadge } from '@/components/ui'
 import { withReturnTo } from '@/composables/useReturnNavigation'
 const {t}=useI18n(),route=useRoute()
-const autoflowApi=isMobilePath(route.path)?realAutoflowApi:crmMockAutoflowApi
+const autoflowApi=realAutoflowApi
 const types={manual:'手工录入',import:'批量导入',automatic:'自动任务'}
 const rows=ref<StoreLead[]>([]),total=ref(0),page=ref(1),pageSize=ref(isMobilePath(route.path)?20:100),busy=ref(false),saving=ref(false),showForm=ref(false),error=ref(''),notice=ref(''),importResult=ref<LeadImportResult>()
 const search=ref(''),status=ref(String(route.query.status||'')),leadType=ref(''),fileInput=ref<HTMLInputElement>()

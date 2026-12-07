@@ -3,8 +3,8 @@ import { createI18n } from 'vue-i18n'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import LeadRegistrationList from '@/components/leads/LeadRegistrationList.vue'
-import { crmMockAutoflowApi as autoflowApi } from '@/mocks/crm'
-vi.mock('@/mocks/crm',()=>({isCrmMockId:()=>true,crmMockOpportunitiesApi:{fromLead:vi.fn()},crmMockAutoflowApi:{listRegisteredLeads:vi.fn(),registerLead:vi.fn(),leadImportTemplate:vi.fn(),importLeads:vi.fn()}}))
+import { autoflowApi } from '@/api/autoflow'
+vi.mock('@/api/autoflow',()=>({autoflowApi:{listRegisteredLeads:vi.fn(),registerLead:vi.fn(),leadImportTemplate:vi.fn(),importLeads:vi.fn()}}))
 async function setup(){const router=createRouter({history:createMemoryHistory(),routes:[{path:'/leads',component:{template:'<div />'}}]});await router.push('/leads');const wrapper=mount(LeadRegistrationList,{global:{plugins:[router,createI18n({legacy:false,locale:'zh-CN',messages:{}})]}});await flushPromises();return wrapper}
 beforeEach(()=>{vi.clearAllMocks();vi.mocked(autoflowApi.listRegisteredLeads).mockResolvedValue({items:[],total:0,page:1,pageSize:100})})
 describe('lead registration list',()=>{

@@ -1,9 +1,9 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { opportunityPayload } from '@/api/opportunities'
+import { opportunityPayload,opportunityError } from '@/api/opportunities'
 import { invalidateSession } from '@/utils/session'
-const api = vi.hoisted(() => ({ options: vi.fn(), list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), followUp: vi.fn(), remove: vi.fn(), export: vi.fn(), fromLead: vi.fn() }))
+const api = vi.hoisted(() => ({ options: vi.fn(), list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), followUp: vi.fn(), remove: vi.fn(), export: vi.fn(), fromLead: vi.fn(),customers:vi.fn(),bindCustomer:vi.fn(),fromCustomer:vi.fn() }))
 vi.mock('@/api/opportunities', async importOriginal => ({ ...await importOriginal<any>(), opportunitiesApi: api }))
 vi.mock('@/mocks/crm', () => ({ crmMockOpportunitiesApi: api, isCrmMockId: () => false }))
 vi.mock('@/components/layout', () => ({ AppLayout: { template: '<main><slot /></main>' } }))
@@ -16,8 +16,9 @@ async function setup(kind: 'list' | 'detail' | 'button', path = '/opportunities'
  const wrapper = mount(module.default, { props: kind === 'button' ? { leadId: 'lead1' } : {}, global: { plugins: [router] } })
  await flushPromises(); return { wrapper, router }
 }
-beforeEach(() => { vi.clearAllMocks(); api.options.mockResolvedValue(options); api.list.mockResolvedValue({ items: [row], total: 1, page: 1, pageSize: 20, owners: [{ id: 'u1', name: '业务员甲' }] }); api.get.mockResolvedValue(row) })
+beforeEach(() => { vi.clearAllMocks(); api.customers.mockResolvedValue({items:[],total:0,page:1,pageSize:30}); api.options.mockResolvedValue(options); api.list.mockResolvedValue({ items: [row], total: 1, page: 1, pageSize: 20, owners: [{ id: 'u1', name: '业务员甲' }] }); api.get.mockResolvedValue(row) })
 describe('opportunity workflows', () => {
+ it('explains an existing lead conversion without misreporting it as a stale form',()=>{expect(opportunityError({statusCode:409,message:'该线索已生成商机，请打开原商机变更客户关联'})).toBe('该线索已生成商机，请打开原商机变更客户关联')})
  it('preserves empty optional text as strings while keeping unknown amounts null', () => { expect(opportunityPayload({ customerName: ' 客户甲 ', monthlyAmount: '', mainProducts: null, city: null, businessScope: null, whatsapp: null, storeUrl: null, currentFollowUp: null, nextFollowUpPlan: null, problemFeedback: null } as any)).toEqual(expect.objectContaining({ customerName: '客户甲', monthlyAmount: null, mainProducts: '', city: '', businessScope: '', whatsapp: '', storeUrl: '', currentFollowUp: '', nextFollowUpPlan: '', problemFeedback: '' })) })
  it('automatically queries changed filters and passes the same filters to export', async () => {
   const { wrapper: w } = await setup('list'); await w.get('select[aria-label="商机阶段"]').setValue('negotiation'); await flushPromises(); expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ stage: 'negotiation', page: 1 }));
@@ -46,7 +47,7 @@ describe('opportunity workflows', () => {
  it('requires deletion confirmation and sends the current version', async () => { api.remove.mockResolvedValue(undefined); const { wrapper: w, router } = await setup('detail', '/opportunities/o1'); await w.findAll('button').find(b => b.text() === '删除商机')!.trigger('click'); expect(api.remove).not.toHaveBeenCalled(); await w.get('[role="dialog"]').findAll('button').find(b => b.text() === '确认删除')!.trigger('click'); await flushPromises(); expect(api.remove).toHaveBeenCalledWith('o1', 2); expect(router.currentRoute.value.path).toBe('/opportunities'); w.unmount() })
  it('prevents repeated saves while a create request is pending', async () => { let resolve!: (v: unknown) => void; api.create.mockReturnValue(new Promise(r => resolve = r)); const { wrapper: w } = await setup('detail', '/opportunities/new'); await w.get('[name="customerName"]').setValue('客户甲'); await w.get('form[data-test="opportunity-form"]').trigger('submit'); await w.get('form[data-test="opportunity-form"]').trigger('submit'); expect(api.create).toHaveBeenCalledTimes(1); resolve(row); await flushPromises(); w.unmount() })
  it('clears sensitive data on session reset and discards an old list response', async () => { const { wrapper: w } = await setup('list'); let resolve!: (v: unknown) => void; api.list.mockReturnValue(new Promise(r => resolve = r)); await w.get('select[aria-label="商机阶段"]').setValue('negotiation'); invalidateSession(); resolve({ items: [row], total: 1, owners: [] }); await flushPromises(); expect(w.text()).not.toContain('客户甲'); w.unmount() })
- it('generates from a lead with duplicate-click protection and opens the result', async () => { let resolve!: (v: unknown) => void; api.fromLead.mockReturnValue(new Promise(r => resolve = r)); const { wrapper: w, router } = await setup('button'); await w.get('button').trigger('click'); await w.get('button').trigger('click'); expect(api.fromLead).toHaveBeenCalledTimes(1); expect(api.fromLead).toHaveBeenCalledWith('lead1'); resolve(row); await flushPromises(); expect(router.currentRoute.value.path).toBe('/opportunities/o1'); w.unmount() })
+ it('generates from a lead with duplicate-click protection and opens the result', async () => { let resolve!: (v: unknown) => void; api.fromLead.mockReturnValue(new Promise(r => resolve = r)); const { wrapper: w, router } = await setup('button'); await w.get('button').trigger('click'); await flushPromises(); expect(api.fromLead).not.toHaveBeenCalled(); await w.findAll('button').find(b=>b.text()==='暂不绑定，生成商机')!.trigger('click'); await w.get('button').trigger('click'); expect(api.fromLead).toHaveBeenCalledTimes(1); expect(api.fromLead).toHaveBeenCalledWith('lead1',{}); resolve(row); await flushPromises(); expect(router.currentRoute.value.path).toBe('/opportunities/o1'); w.unmount() })
 })
 
 it('resets the page on date sorting and exports in the selected order',async()=>{
@@ -61,4 +62,34 @@ it('resets the page on date sorting and exports in the selected order',async()=>
  expect(api.export).toHaveBeenLastCalledWith(expect.objectContaining({sortBy:'lastFollowedOn',sortDirection:'desc'}))
  expect(api.export.mock.calls.at(-1)![0]).not.toHaveProperty('page')
  w.unmount()
+})
+
+it('requires an explicit customer selection before converting a lead, then reuses its existing opportunity',async()=>{
+ api.customers.mockResolvedValue({items:[{id:'c1',name:'客户甲',number:'KH1',canBind:true,ownerName:'业务员甲',opportunityCount:1,opportunities:[{id:'o1',number:'SJ001'}],stores:[]}],total:1,page:1,pageSize:30})
+ api.fromLead.mockResolvedValue(row)
+ const {wrapper:w}=await setup('button');await w.get('button').trigger('click');await flushPromises()
+ expect(api.fromLead).not.toHaveBeenCalled()
+ await w.get('.customer-choice').trigger('click')
+ await w.findAll('button').find(b=>b.text()==='确认关联')!.trigger('click');await flushPromises()
+ expect(api.fromLead).toHaveBeenCalledWith('lead1',{customerId:'c1',opportunityId:'o1'});w.unmount()
+})
+it('shows current customer master identity as read only but keeps follow-up editable',async()=>{
+ api.get.mockResolvedValue({...row,customerId:'c1',customerNumber:'KH1',customerBindingStatus:'bound'})
+ const {wrapper:w}=await setup('detail','/opportunities/o1')
+ expect(w.get('[name="customerName"]').attributes('disabled')).toBeDefined()
+ expect(w.get('[name="currentFollowUp"]').attributes('disabled')).toBeUndefined()
+ expect(w.text()).toContain('KH1');w.unmount()
+})
+it('cancels detail-to-detail navigation before changing the address when unsaved changes remain',async()=>{
+ const Detail=(await import('@/views/autoflow/OpportunityDetailView.vue')).default
+ const router=createRouter({history:createMemoryHistory(),routes:[{path:'/opportunities/:id',component:Detail}]})
+ await router.push('/opportunities/o1')
+ const confirm=vi.spyOn(window,'confirm').mockReturnValue(false)
+ const w=mount({template:'<RouterView />'},{global:{plugins:[router]}});await flushPromises()
+ await w.get('[name="customerName"]').setValue('Unsaved customer')
+ await router.push('/opportunities/o2');await flushPromises()
+ expect(router.currentRoute.value.path).toBe('/opportunities/o1')
+ expect((w.get('[name="customerName"]').element as HTMLInputElement).value).toBe('Unsaved customer')
+ expect(api.get).toHaveBeenCalledTimes(1)
+ w.unmount();confirm.mockRestore()
 })
