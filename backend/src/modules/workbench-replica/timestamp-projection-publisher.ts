@@ -14,7 +14,7 @@ import { assertOutboundFieldCoverage } from '../fop-data/collected-outbound-supp
 import { retainCapturedStoreName } from '../fop-data/collected-store-name'
 import { scopedPurchaseGroup } from '../fop-data/collected-native-facts'
 import { normalizeTimestampProjectionRaw, TIMESTAMP_PROJECTION_KINDS } from './timestamp-projection-normalizer'
-import { collectedChainInputs } from './collected-chain-inputs'
+import { collectChainInputs } from './collected-chain-inputs'
 import { buildCollectedBusinessChain } from './collected-business-chain'
 import type { TimestampScope } from './timestamp-sync'
 import { readStockConsumptionSnapshot } from './collected-stock-consumptions'
@@ -103,12 +103,12 @@ async function blockedOnly(q:QueryRunner,scope:TimestampScope,tasks:Row[]){
  return blocked
 }
 
-async function readProjectionRows(q:QueryRunner,batchId:string,table:'hz_fop_collected_orders'|'hz_fop_collected_entities'|'hz_fop_collected_analytics_facts',consume:(row:Row)=>void){
+export async function readProjectionRows(q:QueryRunner,batchId:string,table:'hz_fop_collected_orders'|'hz_fop_collected_entities'|'hz_fop_collected_analytics_facts',consume:(row:Row)=>unknown){
  // Use the current transaction snapshot and cap each driver result, including on legacy recovery.
- await q.query(`DECLARE hz_projection_rows NO SCROLL CURSOR FOR SELECT * FROM ${table} WHERE batch_id=$1`,[batchId])
+ await q.query(`DECLARE hz_projection_rows NO SCROLL CURSOR FOR SELECT * FROM ${table} WHERE batch_id=$1${table==='hz_fop_collected_entities'?" AND entity_type<>'api_bill_relations'":''}`, [batchId])
  for(;;){
   const page:Row[]=await q.query('FETCH FORWARD 200 FROM hz_projection_rows')
-  for(const row of page)consume(row)
+  for(const row of page)await consume(row)
   if(page.length<200)break
  }
  await q.query('CLOSE hz_projection_rows')
@@ -274,10 +274,9 @@ export async function publishTimestampProjections(q:QueryRunner,scope:TimestampS
    return {available:true,applied:0,blocked,rebuildChain:false,remaining:tasks.length,publishedEntities:[]}
   }
  }
- const orders=new Map<string,Row>(),entities=new Map<string,Row>(),analytics:Row[]=[]
+ const orders=new Map<string,Row>(),entities=new Map<string,Row>()
  await readProjectionRows(q,scope.batchId,'hz_fop_collected_orders',r=>orders.set(r.source_id,r))
  await readProjectionRows(q,scope.batchId,'hz_fop_collected_entities',r=>entities.set(key(r.entity_type,r.source_id),r))
- await readProjectionRows(q,scope.batchId,'hz_fop_collected_analytics_facts',r=>analytics.push(r))
  const touchedOrders=new Set<string>(),headerIds=new Set<string>(),touchedEntities=new Set<string>(),deletedDemand=new Set<string>(),accepted:Row[]=[],blocked:BlockedProjection[]=[]
  const changedOrderNumbers=new Set<string>(),changedDispatchNumbers=new Set<string>()
  const rememberNumber=(set:Set<string>,number:unknown)=>{const n=text(number);if(n)set.add(n)}
@@ -355,8 +354,14 @@ export async function publishTimestampProjections(q:QueryRunner,scope:TimestampS
  }
  // Build a local graph once to re-evaluate ownership of existing dependent displays and analysis rows.
  const acceptedKeys=new Set(accepted.map(t=>key(kinds[t.entity_code],t.source_id)))
- const candidateAnalytics=analytics.filter(a=>!acceptedKeys.has(key(a.entity_type,a.source_id)))
- const inputs=collectedChainInputs(batch,[...orders.values()],[...entities.values()],candidateAnalytics)
+ const collector=collectChainInputs(batch)
+ for(const order of orders.values())collector.addOrders([order])
+ for(const entity of entities.values())collector.addEntities([entity])
+ // Keep only selected source facts in the graph; do not retain a second full analytics payload set.
+ await readProjectionRows(q,scope.batchId,'hz_fop_collected_analytics_facts',row=>{
+  if(!acceptedKeys.has(key(row.entity_type,row.source_id)))collector.addAnalytics([row])
+ })
+ const inputs=collector.finish()
  const graph=buildCollectedBusinessChain({connectionId:'projection',companyId:'projection',sourceCompanyId:scope.companyId,datasetId:'projection'},inputs.ordered,inputs.receiptLinks)
  const docById=new Map(graph.documents.map(d=>[d.id,d])),roots=new Map<string,Set<string>>()
  for(const relation of graph.relations){if(docById.get(relation.rootId)?.kind!=='fulfillment')continue;const d=docById.get(relation.toId)!;const k=key(d.kind,d.sourceId);if(!roots.has(k))roots.set(k,new Set());roots.get(k)!.add(relation.rootSourceId)}
@@ -450,18 +455,33 @@ export async function publishTimestampProjections(q:QueryRunner,scope:TimestampS
   await q.query("UPDATE hz_fop_collected_batches SET metadata=jsonb_set(metadata,'{entityCaptures,rma}',metadata->'entityCaptures'->'rma'||$2::jsonb) WHERE id=$1",[scope.batchId,json({rowCount:rmas.length,exceptionCount:rmas.filter(e=>e.display?.rmaAssociation?.state!=='verified').length,quarantineCount:rmas.filter(e=>e.display?.rmaAssociation?.companyVerified!==true).length})])
  }
  // Do not replace analytics families. Only refresh changed facts and source-owner associations.
- const analysis=new Map(analytics.map(a=>[key(a.entity_type,a.source_id),a]))
- for(const task of accepted){const kind=kinds[task.entity_code];if(!['fulfillment','dispatch','purchase'].includes(kind))continue;const raw=kind==='fulfillment'?orders.get(task.source_id)!.raw:entities.get(key(kind,task.source_id))!.raw;analysis.set(key(kind,task.source_id),{batch_id:scope.batchId,...normalizeCollectedAnalyticsFact(kind as 'fulfillment'|'dispatch'|'purchase',raw,{companyId:scope.companyId,capturedAt:time(task.captured_at),scopeVerified:true})})}
  const changedFacts:Row[]=[]
- for(const[k,a]of analysis){
-  if(a.entity_type==='stock')continue
+ const flushFacts=async()=>{
+  if(!changedFacts.length)return
+  await batchUpsert(q,'hz_fop_collected_analytics_facts',['batch_id','entity_type','source_id'],changedFacts,progress)
+  changedFacts.length=0
+ }
+ const updateFact=async(a:Row)=>{
+  if(a.entity_type==='stock')return
+  const k=key(a.entity_type,a.source_id)
   const isChanged=acceptedKeys.has(k)
-  if(!isChanged&&!hasAffected(a.facts?.association?.sourceOrderIds)&&!hasAffected([...(roots.get(k)??[])]))continue
+  if(!isChanged&&!hasAffected(a.facts?.association?.sourceOrderIds)&&!hasAffected([...(roots.get(k)??[])]))return
   const ids=a.entity_type==='fulfillment'&&orders.has(a.source_id)?[a.source_id]:[...(roots.get(k)??[])],parents=ids.map(id=>orders.get(id)).filter(Boolean),owners=[...new Set(parents.map(p=>p!.owner_employee_id).filter(Boolean))],verified=(a.entity_type==='fulfillment'?canonical(a.raw)===canonical(orders.get(a.source_id)?.raw):completeOwnership(k,a.raw))&&parents.length>0&&parents.every(p=>p!.owner_employee_id)&&owners.length===1
   a.owner_employee_id=verified?owners[0]:null;a.facts={...a.facts,missingFields:verified?(a.facts.missingFields??[]).filter((f:string)=>f!=='verifiedOwnerEmployeeId'):[...new Set([...(a.facts.missingFields??[]),'verifiedOwnerEmployeeId'])],sourceOwnershipVerified:verified,effective:verified&&a.facts.businessEligible===true,association:{state:verified?'verified':'unresolved',basis:'current_local_source_document_graph',sourceOrderIds:ids,ownerEmployeeIds:owners}}
   changedFacts.push({...publishedColumns(a),batch_id:scope.batchId})
+  if(changedFacts.length>=200)await flushFacts()
  }
- await batchUpsert(q,'hz_fop_collected_analytics_facts',['batch_id','entity_type','source_id'],changedFacts,progress)
+ // Cursor retains the transaction snapshot while updates are flushed in bounded batches.
+ await readProjectionRows(q,scope.batchId,'hz_fop_collected_analytics_facts',a=>{
+  if(!acceptedKeys.has(key(a.entity_type,a.source_id)))return updateFact(a)
+ })
+ for(const task of accepted){
+  const kind=kinds[task.entity_code]
+  if(!['fulfillment','dispatch','purchase'].includes(kind))continue
+  const raw=kind==='fulfillment'?orders.get(task.source_id)!.raw:entities.get(key(kind,task.source_id))!.raw
+  await updateFact({batch_id:scope.batchId,...normalizeCollectedAnalyticsFact(kind as 'fulfillment'|'dispatch'|'purchase',raw,{companyId:scope.companyId,capturedAt:time(task.captured_at),scopeVerified:true})})
+ }
+ await flushFacts()
  if(touchedOrders.size)await refreshFulfillmentPaymentFallback(q,scope.batchId,scope.companyId)
  // Keep unresolved raw references durable. Any later commit retries them even on an empty/unchanged page.
  const applied:Record<string,string[]>={}

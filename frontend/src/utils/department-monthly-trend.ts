@@ -1,3 +1,4 @@
+import { departmentChartColor } from '@/utils/department-chart-colors'
 import type { LocalAnalyticsResult } from '@/api/local-dashboard-analytics'
 import { uiText } from '@/i18n/ui-text'
 import { formatKnownCurrency } from './currency'
@@ -16,8 +17,7 @@ export function departmentMonthlyTrend(result:LocalAnalyticsResult,range:{from:s
  const labels=months.map(start=>grain==='month'?start:`${start} ~ ${new Date(Math.min(new Date(start+'T00:00:00Z').getTime()+6*86400000,new Date(range.to+'T00:00:00Z').getTime())).toISOString().slice(0,10)}`)
  const departments=(result.chartLayout?.departments??result.departments).filter(d=>/^业务[一二三四]部$/.test(d.name)).slice().sort((a,b)=>compareBusinessDepartments(a.name,b.name))
  const groups=warehouse?warehouse.groups.map(w=>({id:w.id,name:w.name,rows:warehouse.monthly.filter(r=>r.departmentId===w.id)})):[{id:'total',name:uiText('营销中心'),rows:result.rows.filter(r=>r.dimension===grain&&r.currency==='USD')},...departments.map(d=>({id:d.id,name:uiText(d.name),rows:(grain==='week'?result.departmentWeekly:result.departmentMonthly)!.filter(r=>r.departmentId===d.id)}))]
- const colors:Record<string,string>={'营销中心':'#287bb5','业务一部':'#00b894','业务二部':'#8b6ce0','业务三部':'#ef6c35','业务四部':'#df4f9b'}
- const series=groups.map((group,index)=>({id:group.id,name:group.name,type,smooth:false,connectNulls:false,showSymbol:true,symbolSize:index===0?7:5,lineStyle:{width:index===0?3:2,color:warehouse?warehouse.groups[index]!.color:colors[index===0?'营销中心':departments[index-1]!.name]},barMaxWidth:26,barGap:'12%',barCategoryGap:'28%',itemStyle:{color:warehouse?warehouse.groups[index]!.color:colors[index===0?'营销中心':departments[index-1]!.name],borderRadius:[3,3,0,0]},emphasis:{focus:'series' as const},data:months.map(month=>{const row=group.rows.find(r=>r.id===month);return row?(row.amount===null?null:Number(row.amount)):0})}))
+ const series=groups.map((group,index)=>({id:group.id,name:group.name,type,smooth:false,connectNulls:false,showSymbol:true,symbolSize:index===0?7:5,lineStyle:{width:index===0?3:2,color:warehouse?warehouse.groups[index]!.color:departmentChartColor(index===0?'营销中心':departments[index-1]!.name)},barMaxWidth:26,barGap:'12%',barCategoryGap:'28%',itemStyle:{color:warehouse?warehouse.groups[index]!.color:departmentChartColor(index===0?'营销中心':departments[index-1]!.name),borderRadius:[3,3,0,0]},emphasis:{focus:'series' as const},data:months.map(month=>{const row=group.rows.find(r=>r.id===month);return row?(row.amount===null?null:Number(row.amount)):0})}))
  const usd=(v:number|null)=>formatKnownCurrency(v,'USD')
  return {legend:{show:true,type:'scroll' as const,top:0,data:groups.map(g=>g.name)},grid:{left:80,right:24,bottom:70,top:45,containLabel:false},
   tooltip:{trigger:type==='bar'?'item' as const:'axis' as const,confine:true,renderMode:'richText' as const,formatter:(raw:unknown)=>{

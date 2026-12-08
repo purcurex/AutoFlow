@@ -302,3 +302,9 @@ test('a projection gap requires the next capture/rebuild instead of endlessly re
  const f=fixture();const result=await runScheduledCycle({...f.options,publish:async()=>({available:true}),publishRead:async()=>{throw Error('read_publication_projection_pending')}})
  assert.equal(result.status,'failed');assert.equal(result.readPublicationReady,false)
 })
+
+test('expensive relation timeouts defer to the durable queue without immediate duplicate transport',async()=>{
+ let calls=0,sleeps=0
+ const result=await scheduledPageQuery({parameters:{operation:'bill-relations',orderNo:'TO1'},query:async()=>{calls++;return {report:{success:false,errorCategory:'timeout',httpStatus:null}}},enabled:()=>true,sleep:async()=>{sleeps++}})
+ assert.equal(calls,1);assert.equal(sleeps,0);assert.equal(result.report.errorCategory,'timeout')
+})

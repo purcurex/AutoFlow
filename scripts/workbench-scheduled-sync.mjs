@@ -95,7 +95,7 @@ export function scheduledPreflight(config) {
   report.executable = report.blockedReasons.length === 0
   return { ...report, automaticCallsEnabled: scheduledEnabled(config), schedule: 'UTC+8; 08:00-20:00 every 30 minutes, otherwise every 2 hours; 30 daily slots; manual starts at least 10 minutes apart', entities: ENTITIES }
 }
-const QUERY_ENTITIES = { 'fulfillment-ids': 'hzkj_orders', 'order-list': 'hzkj_orders', allocation: 'hzkj_alloc_bill', dispatch: 'hzkj_deliver_bill', 'delivery-notice': 'hzkj_deliver_order' }
+const QUERY_ENTITIES = { 'fulfillment-ids': 'hzkj_orders', 'order-list': 'hzkj_orders', allocation: 'hzkj_alloc_bill', dispatch: 'hzkj_deliver_bill', 'delivery-notice': 'hzkj_deliver_order', 'bill-relations': 'bill_relations', 'stock-relations': 'bill_relations' }
 const DIRECTORY_ENTITIES = { shipment:'hzkj_deliver_bill', allocation:'hzkj_alloc_bill', purchase:'hzkj_purorderbill',
  afterSale:'hzkj_after_sale_orders', stock:'hzkj_stock_order_new', purchaseApply:'hzkj_purapplybill' }
 const queryEntity = parameters => (parameters.operation==='bill-ids'
@@ -119,7 +119,8 @@ export async function scheduledPageQuery({ parameters, query, enabled, refreshCr
     const cooldown=Number.isFinite(report?.retryAfterMs)?Math.max(0,report.retryAfterMs):0
     const unauthorized=report?.success!==true&&(httpStatus===401||errorCategory==='authentication-error')
     const refresh=unauthorized&&attempt===1&&!!refreshCredentials
-    const retryScheduled = (transient||refresh) && attempt === 1 && cooldown<=60000
+    const expensiveRelationRead=['bill-relations','stock-relations'].includes(parameters.operation)
+    const retryScheduled = (transient&&!expensiveRelationRead||refresh) && attempt === 1 && cooldown<=60000
     if (report?.success !== true || attempt > 1) record({ entityCode: queryEntity(parameters),
       pageNo: Number.isSafeInteger(parameters.pageNo) ? parameters.pageNo : null, attempt, httpStatus, errorCategory, retryScheduled })
     if(httpStatus===429||httpStatus===403||unauthorized&&!refresh||httpStatus===503&&cooldown>60000){

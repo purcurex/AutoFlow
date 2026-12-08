@@ -12,7 +12,7 @@ function data():LocalAnalyticsResult{return {source:'local',asOf:'2026-11-18T00:
 it('includes prior-only categories and uses zeros only for covered empty categories',()=>{
  const option=comparisonChart(data(),'department','orders',false)!
  expect(option.xAxis.data).toEqual(['a','b'])
- expect(option.series.map(s=>s.data)).toEqual([[0,4],[2,0]])
+ expect(option.series.map(s=>s.data.map(p=>typeof p==='object'&&p!==null?p.value:p))).toEqual([[0,4],[2,0]])
  expect(comparisonChart({...data(),comparison:{...data().comparison!,available:false}},'department','orders',false)).toBeUndefined()
 })
 it('aligns daily trend progress and includes actual dates in tooltips',()=>{
@@ -32,7 +32,7 @@ it('keeps department subtotals and all salespeople together in comparison bars',
  d.rows=[department,person];d.comparison!.previousData!.rows=[{...department,amount:'5.00'},{...person,amount:'5.00'}]
  const chart=comparisonChart(d,'person','orders',true)!
  expect(chart.xAxis.data).toEqual(['业务一部','Alex'])
- expect(chart.series.map(s=>s.data)).toEqual([[5,5],[10,10]])
+ expect(chart.series.map(s=>s.data.map(p=>typeof p==='object'&&p!==null?p.value:p))).toEqual([[5,5],[10,10]])
  expect(chart.tooltip.formatter([{dataIndex:1,seriesIndex:0,value:5,seriesName:'上期'},{dataIndex:1,seriesIndex:1,value:10,seriesName:'本期'}])).toContain('本期订单量：1 笔')
 })
 it('does not draw missing monetary facts as zero comparison bars',()=>{
@@ -83,7 +83,7 @@ it.each(['registrations','order_volume'] as const)('groups %s comparisons by dep
  d.comparison!.previousData!.rows=[{...row('d2',3),label:'业务二部'},{...person,id:'p2',departmentId:'d2',englishName:'Wendy',orderCount:3}]
  const chart=comparisonChart(d,'person','orders',false)!
  expect(chart.xAxis.data).toEqual(['业务一部','Alex','','业务二部','Wendy'])
- expect(chart.series.map(s=>s.data)).toEqual([[0,0,null,3,3],[2,2,null,0,0]])
+ expect(chart.series.map(s=>s.data.map(p=>typeof p==='object'&&p!==null?p.value:p))).toEqual([[0,0,null,3,3],[2,2,null,0,0]])
  expect(chart.yAxis.minInterval).toBe(1)
 })
 
@@ -96,7 +96,7 @@ it('groups customer order comparisons using owner-department subtotals and keeps
   {...row('p2',3),dimension:'person',label:'甲（Alex）',englishName:'Alex',departmentId:'d1',departmentName:'业务一部',quantity:'6'}]
  const chart=comparisonChart(d,'person','quantity',false)!
  expect(chart.xAxis.data).toEqual(['业务一部','Alex','','业务二部','Bob'])
- expect(chart.series.map(s=>s.data)).toEqual([[6,6,null,0,0],[0,0,null,null,null]])
+ expect(chart.series.map(s=>s.data.map(p=>typeof p==='object'&&p!==null?p.value:p))).toEqual([[6,6,null,0,0],[0,0,null,null,null]])
  const tooltip=chart.tooltip.formatter([{dataIndex:3,seriesIndex:1,value:null,seriesName:'本期'}])
  expect(tooltip).toContain('业务二部')
  expect(tooltip).not.toContain('业务员：业务二部')
@@ -132,7 +132,7 @@ it('uses real calendar keys for complete receipt tooltip details and keeps uncov
 })
 it('renders covered empty monetary periods as zero points instead of omitting the trend',()=>{
  const d=data();d.chartId='department_receipts';d.rows=[];d.comparison!.previousData!.rows=[]
- expect(comparisonChart(d,'month','amount',true)!.series.map(s=>s.data)).toEqual([[0,0,0],[0,0,0]])
+ expect(comparisonChart(d,'month','amount',true)!.series.map(s=>s.data.map(p=>typeof p==='object'&&p!==null?p.value:p))).toEqual([[0,0,0],[0,0,0]])
 })
 
 it.each(['2026-12-26','2026-12-27','2026-12-28','2026-12-29','2026-12-30','2026-12-31','2027-01-01'])('shows one complete Saturday–Friday cross-year period for %s',(date)=>{

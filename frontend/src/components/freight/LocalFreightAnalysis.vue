@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import DepartmentColorLegend from '@/components/charts/DepartmentColorLegend.vue'
+import { departmentChartColor } from '@/utils/department-chart-colors'
+
 import { isMobileQueryMode } from '@/mobile/query-mode'
 const mobileReadOnly=isMobileQueryMode()
 import { logisticsProviderName } from '@/utils/business-display'
@@ -147,7 +150,7 @@ function chartOption(group?:string){
  return {tooltip:{trigger:'axis',confine:true,formatter:(items:any[])=>freightTooltip(items,rows)},
   legend:{type:'scroll',bottom:0},grid:{left:75,right:24,top:25,bottom:65},xAxis:{type:'category',data:d.periods.map(p=>p.label)},
   yAxis:{type:'value',axisLabel:{formatter:(v:number)=>v.toLocaleString(String(locale.value))}},
-  series:d.query.dimension==='country'&&!group?freightCountrySeries(rows,compare.value):rows.map(s=>({id:s.id,name:d.query.dimension==='carrier'?logisticsProviderName(s.label):s.label,type:group&&!compare.value?'line':'bar',...freightBarLayout,data:s.values.map(v=>compare.value?v.delta===null?null:Number(v.delta):Number(v.amount)),emphasis:{focus:'series'}}))}
+  series:d.query.dimension==='country'&&!group?freightCountrySeries(rows,compare.value):rows.map(s=>({id:s.id,name:d.query.dimension==='carrier'?logisticsProviderName(s.label):s.label,...(d.query.dimension==='department'?{itemStyle:{color:departmentChartColor(s.label)},lineStyle:{color:departmentChartColor(s.label)}}:{}),type:group&&!compare.value?'line':'bar',...freightBarLayout,data:s.values.map(v=>compare.value?v.delta===null?null:Number(v.delta):Number(v.amount)),emphasis:{focus:'series'}}))}
 }
 const fixedAxis=computed(()=>{
  const d=data.value;if(!d||!d.query.monthOf&&!d.query.range)return undefined
@@ -202,7 +205,7 @@ const displayPeriods=computed(()=>data.value?.periods.map((p,index)=>({...p,inde
     <span v-if="data.quality.missingCurrencyCount||data.quality.missingDateCount" class="freight-quality">{{t('未计入：','Excluded: ')}}<span v-if="data.quality.missingCurrencyCount">{{t('币种缺失','Missing currency')}} {{number(data.quality.missingCurrencyCount)}} {{t('单','bills')}}</span><template v-if="data.quality.missingCurrencyCount&&data.quality.missingDateCount"> · </template><span v-if="data.quality.missingDateCount" :title="t('当前仓库全部日期范围内缺少费用确认时间的单据','Bills missing freight confirmation date across all dates in this warehouse')">{{t('确认时间缺失','Missing confirmation date')}} {{number(data.quality.missingDateCount)}} {{t('单','bills')}}</span></span>
    </div>
    <p v-if="compare&&data.values.every(v=>v.previousAmount===null)" class="comparison-note">{{t('上期无可比数据','No comparable previous period')}}</p>
-   <div v-if="ownerChart" class="owner-legend"><span><i class="department-swatch"/>{{t('部门汇总','Department')}}</span><span><i class="person-swatch"/>{{t('业务员','Salesperson')}}</span></div>
+   <div v-if="ownerChart" class="owner-legend"><DepartmentColorLegend :names="data?.departmentSeries?.map(s=>s.label)??[]" /></div>
    <div class="freight-chart" :class="{'owner-groups':ownerChart}"><EChart :country-colors="data?.query.dimension === 'country'" :logistics-colors="['channel', 'carrier'].includes(data?.query.dimension ?? '')" :option="option" @select="selectChart" :style="ownerChart?{minWidth:`${ownerChart.minWidth}px`}:undefined" :label="t('实际物流运费统计','Actual freight statistics')" /></div>
    <div v-if="data.canViewDetails" class="freight-trend-actions"><button class="ov-link" :disabled="busy" @click="openDetails()">{{mobileReadOnly?t('全部发运单','All dispatches'):t('查看发运单明细 / 导出','Dispatch details / Export')}}</button><button v-for="s in data.series" :key="s.id" class="ov-link" :disabled="busy" @click="openDetails(s.id)">{{s.label}}<template v-if="!mobileReadOnly"> · {{t('明细','Details')}}</template></button></div>
    <div class="freight-trend-actions"><span>{{t('分组趋势','Group trends')}}</span><button v-for="s in data.series" :key="s.id" class="ov-link" @click="selected=s.id">{{s.label}} ↗</button></div>
@@ -221,7 +224,7 @@ const displayPeriods=computed(()=>data.value?.periods.map((p,index)=>({...p,inde
 .month-shortcuts button:disabled{opacity:.5;cursor:default}
 
 .local-freight{container-type:inline-size;margin-top:22px;padding:24px;border:1px solid var(--color-border);border-radius:12px;background:var(--color-surface);color:var(--color-text)}
-.comparison-note{font-size:12px;color:var(--color-text-secondary);margin:12px 0}.owner-groups{overflow-x:auto;overflow-y:hidden;padding-bottom:12px}.owner-legend{display:flex;gap:18px;margin:12px 0;color:var(--color-text-secondary);font-size:12px}.owner-legend span{display:flex;align-items:center;gap:6px}.owner-legend i{width:10px;height:10px;border-radius:2px}.department-swatch{background:var(--color-primary)}.person-swatch{background:var(--color-chart-detail)}
+.comparison-note{font-size:12px;color:var(--color-text-secondary);margin:12px 0}.owner-groups{overflow-x:auto;overflow-y:hidden;padding-bottom:12px}.owner-legend{display:flex;flex-wrap:wrap;gap:8px 18px;margin:12px 0;color:var(--color-text-secondary);font-size:12px}.owner-legend span{display:flex;align-items:center;gap:6px}.owner-legend i{width:10px;height:10px;border-radius:2px}
 header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:20px}h2{font-size:16px;font-weight:600}header small{color:var(--color-text-secondary);font-size:12px}.filters{display:flex;align-items:center;flex-wrap:wrap;gap:12px}.secondary{margin-top:18px}label{display:inline-flex;align-items:center;gap:8px;font-size:12px}select,input[type=date],button.query{height:34px;padding:7px 9px;border:1px solid var(--color-border);border-radius:6px;background:var(--color-surface);color:inherit;font-size:12px}.query{background:var(--color-primary)!important;color:white!important}.ov-table th,.ov-table td{white-space:nowrap}.ov-table small{display:block}summary{cursor:pointer;padding:12px 0}:global(.dark .local-freight){color-scheme:dark}
 /* Keep labels, values and secondary counts aligned independently of text length. */
 .freight-metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1px;margin:24px 0 12px;border:1px solid var(--color-border);border-radius:10px;background:var(--color-border);overflow:hidden}

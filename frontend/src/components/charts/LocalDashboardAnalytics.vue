@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import DepartmentColorLegend from '@/components/charts/DepartmentColorLegend.vue'
+import { departmentChartColor } from '@/utils/department-chart-colors'
+
 import { customerRevenueTrend } from '@/utils/customer-revenue-trend'
 import { orderVolumeDailyTrend } from '@/utils/order-volume-daily-trend'
 import { orderVolumeTrend } from '@/utils/order-volume-trend'
@@ -216,7 +219,7 @@ const baseOption=computed(()=>{
  xAxis:{type:'category' as const,data:labels,axisLabel:{formatter:(label:string)=>(registration.value&&dimension.value==='day'||dimension.value==='month'&&trendGrain.value==='week')&&/^\d{4}-\d{2}-\d{2}$/.test(label)?label.slice(5).replace('-','/'):label,rotate:labels.length>8?25:0,width:100,overflow:'truncate' as const}},
  yAxis:{type:'value' as const,minInterval:monetary.value?undefined:1,...(usdOnly?{axisLabel:{formatter:usd}}:{})},
  series:currencies.map(code=>({name:monetary.value?(currencies.length===1?uiText('收款业绩'):`${uiText("收款业绩（")}${code}）`):code,type:['day','month'].includes(dimension.value)?'line' as const:'bar' as const,smooth:true,barWidth:24,barMaxWidth:24,...(monetary.value&&code==='USD'?{tooltip:{valueFormatter:usd}}:{}),
- data:ids.map(id=>{const r=rows.value.find(r=>r.id===id&&(!monetary.value||r.currency===code));const value=r&&!r.layoutPlaceholder?(monetary.value?r.amount:registration.value?r.registrationCount??r.orderCount:metric.value==='quantity'?r.quantity:r.orderCount):null;return value===null?null:Number(value)})}))}
+ data:ids.map(id=>{const r=rows.value.find(r=>r.id===id&&(!monetary.value||r.currency===code));const value=r&&!r.layoutPlaceholder?(monetary.value?r.amount:registration.value?r.registrationCount??r.orderCount:metric.value==='quantity'?r.quantity:r.orderCount):null;return value===null?null:r?.dimension==='department'?{value:Number(value),itemStyle:{color:departmentChartColor(r.label)}}:Number(value)})}))}
 })
 const option=computed(()=>{
  const chart=baseOption.value
@@ -377,8 +380,8 @@ watch(department,value=>{if(result.value?.personalDepartmentId&&value!==result.v
  <div v-if="monetary&&incomeTotals.length" class="income-total"><span>{{ uiText("收款合计") }}</span><strong v-for="total in incomeTotals" :key="total.currency">{{ total.currency==='USD'?usd(Number(total.amount)):`${total.currency} ${Number(total.amount).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})}` }}</strong></div>
  <ComparisonSummary v-if="displayedComparison" :comparison="displayedComparison" :metric="monetary?'amount':registration?'count':metric==='quantity'?'quantity':'count'"/>
  <p v-if="error" role="alert">{{ error }}</p>
- <div v-if="groupedSalespeople&&hasData" class="revenue-legend"><span><i class="department-swatch"/>{{ uiText("部门汇总") }}</span><span><i class="person-swatch"/>{{ uiText("业务员") }}</span></div>
- <div class="chart" :class="{'grouped-revenue':groupedSalespeople||comparisonPeople}" :aria-busy="busy"><EChart v-if="hasData" :option="option" :fit-width="true" :all-category-labels="dimension==='customer'" :label="title" :can-export="false" @select="selectChart"/><p v-else class="empty">{{ busy?uiText('正在查询…'):monetary&&result?.missingCurrencyCount?uiText('订单结算币种待补齐，暂不汇总业绩金额'):error?uiText('暂不可用'):uiText('所选范围暂无可展示数据') }}</p></div>
+ <div v-if="groupedSalespeople&&hasData" class="revenue-legend"><DepartmentColorLegend :names="displayRows.filter(r=>r.dimension==='department'||r.dimension==='person_department').map(r=>r.label)" /></div>
+ <div class="chart" :class="{'grouped-revenue':groupedSalespeople||comparisonPeople}" :aria-busy="busy"><EChart v-if="hasData" :option="option" :fit-width="true" :all-category-labels="dimension==='customer'||dimension==='person'" :label="title" :can-export="false" @select="selectChart"/><p v-else class="empty">{{ busy?uiText('正在查询…'):monetary&&result?.missingCurrencyCount?uiText('订单结算币种待补齐，暂不汇总业绩金额'):error?uiText('暂不可用'):uiText('所选范围暂无可展示数据') }}</p></div>
  <section v-if="customerOrderTrend" class="customer-order-trend" :aria-label="uiText('前5名客户订单量趋势')">
   <h3>{{ uiText('前5名客户订单量趋势') }}</h3>
   <p class="note">{{ uiText('按所选期间订单总量排名 · 与本图收款日期及筛选范围一致') }}</p>
@@ -402,7 +405,7 @@ watch(department,value=>{if(result.value?.personalDepartmentId&&value!==result.v
 
 .analysis-controls .trend-open{margin-left:auto;background:transparent;color:var(--color-chart-link,var(--color-link));border-color:var(--color-border,var(--color-border))}.trend-open:disabled{opacity:.5;cursor:default}
 .grouped-revenue{min-width:0;max-width:100%}
-.revenue-legend{display:flex;gap:18px;margin:12px 0;color:var(--color-text-secondary);font-size:12px}.revenue-legend span{display:flex;align-items:center;gap:6px}.revenue-legend i{width:10px;height:10px;border-radius:2px}.department-swatch{background:var(--color-primary)}.person-swatch{background:var(--color-chart-detail)}
+.revenue-legend{display:flex;flex-wrap:wrap;gap:8px 18px;margin:12px 0;color:var(--color-text-secondary);font-size:12px}.revenue-legend span{display:flex;align-items:center;gap:6px}.revenue-legend i{width:10px;height:10px;border-radius:2px}
 .available-range{margin:-8px 0 16px;color:var(--color-text-secondary);font-size:12px}
 .payment-date-warning{color:#a66313}:global(.dark .payment-date-warning){color:#efb65b}
 .income-total{display:flex;gap:16px;align-items:center;margin:12px 0;font-size:13px}.income-total strong{font-size:20px;font-variant-numeric:tabular-nums}

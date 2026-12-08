@@ -19,6 +19,11 @@ it('schedule receipts do not invalidate facts while actual capture changes still
  expect(batch.metadata).not.toHaveProperty('timestampSchedule')
 })
 
+it('relation endpoint cooldown is operational state, not a changed business graph',()=>{
+ const b={id:'b',source_as_of:'2026-12-08T00:00:00Z',metadata:{}};
+ expect(chainSourceSignature({...b,metadata:{relationRefreshCircuit:{error:'api-not-subscribed',nextAttemptAt:'2026-12-09T00:00:00Z'}}})).toBe(chainSourceSignature(b))
+})
+
 const database=process.env.CHAIN_STORAGE_TEST_DB
 const integration=database&&/^hz_ddl_validation_[a-z0-9_]+$/.test(database)?describe:describe.skip
 integration('business chain selective PostgreSQL writes',()=>{

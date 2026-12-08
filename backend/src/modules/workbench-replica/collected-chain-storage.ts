@@ -14,7 +14,7 @@ export const chainSourceSignature=(batch:Row)=>{
  // Scheduler receipts describe execution, not source facts. Updating the next
  // attempt must not invalidate an otherwise unchanged local business graph.
  const metadata=batch.metadata?{...batch.metadata}:batch.metadata
- if(metadata){delete metadata.readPublication;delete metadata.timestampSchedule;delete metadata.catalogSchedule;delete metadata.catalogFingerprints;delete metadata.timestampDeferredPurchaseIds}
+ if(metadata){delete metadata.relationRefreshCircuit;delete metadata.readPublication;delete metadata.timestampSchedule;delete metadata.catalogSchedule;delete metadata.catalogFingerprints;delete metadata.timestampDeferredPurchaseIds}
  return createHash('sha256').update(JSON.stringify([batch.id,batch.source_as_of,metadata])).digest('hex')
 }
 const MAPPING_VERSION=4
@@ -36,7 +36,7 @@ async function readChainInputs(q:EntityManager,batch:Row){
   let cursor:[string,string]|null=null
   for(;;){
    const page:Row[]=await q.query(`SELECT entity_type,source_id,${columns} FROM ${table}
-    WHERE batch_id=$1 AND ($2::text IS NULL OR (entity_type,source_id)>($2::text,$3::text))
+    WHERE batch_id=$1${table==='hz_fop_collected_entities'?" AND entity_type<>'api_bill_relations'":''} AND ($2::text IS NULL OR (entity_type,source_id)>($2::text,$3::text))
     ORDER BY entity_type,source_id LIMIT ${CHAIN_PAGE_SIZE}`,[batch.id,cursor?.[0]??null,cursor?.[1]??null])
    add(page)
    if(page.length<CHAIN_PAGE_SIZE)break

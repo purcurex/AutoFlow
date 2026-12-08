@@ -6,6 +6,20 @@ import {createHash} from 'node:crypto'
 import {createRequire} from 'node:module'
 import {readSyncConfig,syncDatabaseOptions,syncRuntimeRequire,syncScope} from './workbench-sync-runtime.mjs'
 import {catalogOperations,catalogueBillTypes,incrementalCatalogueBillTypes,validateCatalogPage,validateCatalogueDirectory,validateCatalogueIdBatch} from './workbench-authorized-catalog-capture.mjs'
+/** Read only dependencies consumed by this import; unrelated families can dwarf the changed page. */
+export async function readCatalogueDependencies(db,batchId,operation,rows,pageOnly){
+ if(operation==='receipt-notice'&&!pageOnly)return db.query(
+  "SELECT * FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type=ANY($2::text[])",
+  [batchId,['purchase','receipt_notice','stock_orders']])
+ if(operation==='stock')return db.query(
+  "SELECT * FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type='stock_orders' AND source_id=ANY($2::text[])",
+  [batchId,rows.map(row=>row.id)])
+ if(operation==='receipt-notice'){
+  const ids=[...new Set(rows.flatMap(row=>(row.entryentity??[]).flatMap(line=>(line.entryentity_lk??[]).map(ref=>String(ref.entryentity_lk_sbillid)))))]
+  if(ids.length)return db.query("SELECT * FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type='purchase' AND source_id=ANY($2::text[])",[batchId,ids])
+ }
+ return []
+}
 export function loadCatalog(directory,scope){const m=JSON.parse(readFileSync(resolve(directory,'manifest.json')));if(!m.complete||m.tenantId!==scope.tenantId||m.companyId!==scope.companyId||m.orgNumber!==scope.orgNumber||!catalogOperations.includes(m.operation)&&!(m.creationWindow&&['allocation','dispatch'].includes(m.operation)))throw Error('catalog_scope_mismatch');const rows=[],seen=new Set();let total
  if(m.captureMode==='bill_ids')return loadIdCatalogue(directory,scope,m)
  for(let i=0;i<m.pages.length;i++){const p=m.pages[i];if(p.file!==`page-${String(i+1).padStart(4,'0')}.json`)throw Error('catalog_page_path');const raw=readFileSync(resolve(directory,p.file),'utf8');if(createHash('sha256').update(raw).digest('hex')!==p.sha256)throw Error('catalog_hash_mismatch');const body=JSON.parse(raw);total=validateCatalogPage(body,{pageNo:i+1,pageSize:m.pageSize??100,total,seen,...scope});if(body.data.lastPage!==(i===m.pages.length-1))throw Error('catalog_incomplete');rows.push(...body.data.rows)}
@@ -66,17 +80,13 @@ export async function importCatalogues({config:c,db,directory,only=catalogOperat
   const result=await db.transaction(async q=>{
    const bs=await q.query("SELECT * FROM hz_fop_collected_batches WHERE state='active' AND tenant_id=$1 AND company_id=$2 FOR UPDATE",[scope.tenantId,scope.companyId]);if(bs.length!==1)throw Error('active_batch_scope_changed');const b=bs[0],{m,rows}=capture
    const orderSql='SELECT source_id,order_number,owner_employee_id,customer_id,display,raw FROM hz_fop_collected_orders WHERE batch_id=$1'
-   const purchaseIds=page&&op==='receipt-notice'?rows.flatMap(row=>(row.entryentity??[]).flatMap(line=>(line.entryentity_lk??[]).map(ref=>String(ref.entryentity_lk_sbillid)))):[]
-   const entities=!page&&['stock','receipt','receipt-notice'].includes(op)
-    ?await q.query('SELECT * FROM hz_fop_collected_entities WHERE batch_id=$1',[b.id])
-    :op==='stock'?await q.query("SELECT * FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type='stock_orders' AND source_id=ANY($2::text[])",[b.id,rows.map(row=>row.id)])
-    :purchaseIds.length?await q.query("SELECT * FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type='purchase' AND source_id=ANY($2::text[])",[b.id,purchaseIds]):[]
+   const entities=await readCatalogueDependencies(q,b.id,op,rows,!!page)
    const purchases=new Map(entities.filter(e=>e.entity_type==='purchase').map(e=>[e.source_id,e.raw]))
    const orderNumbers=op==='rma'?rows.map(row=>row.hzkj_srcnumber):
     op==='receipt'?rows.flatMap(row=>[row.hzkj_src_bill,...(row.entryentity??[]).map(line=>line.hzkj_src_order)]):
     op==='receipt-notice'&&page?[...purchases.values()].flatMap(raw=>(raw.hzkj_billentry??[]).map(line=>line.hzkj_salbillnumber)):[]
    const numbers=[...new Set(orderNumbers.filter(Boolean))]
-   const orders=!page&&['receipt-notice','rma'].includes(op)?await q.query(orderSql,[b.id]):
+   const orders=!page&&op==='receipt-notice'?await q.query(orderSql,[b.id]):
     numbers.length?await q.query(orderSql+' AND order_number=ANY($2::text[])',[b.id,numbers]):[]
    const byNo=new Map(),byId=new Map(orders.map(o=>[o.source_id,o]))
    for(const o of orders)byNo.set(o.order_number,byNo.has(o.order_number)?null:o)

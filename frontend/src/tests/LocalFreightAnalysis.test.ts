@@ -265,3 +265,21 @@ it('does not repeat current freight amounts in comparison tooltips',async()=>{
  expect(tip.indexOf('当期')).toBeLessThan(tip.indexOf('上期'))
  w.unmount()
 })
+
+it('keeps freight department colors stable across dimension, comparison and subset changes',async()=>{
+ const departments=['业务四部','业务二部'].map((label,i)=>({...sample.series[0],id:`d${i}`,label}))
+ vi.mocked(getLocalFreight).mockResolvedValue({...sample,series:departments} as any)
+ const w=mountView();await flushPromises()
+ await w.get('[aria-label="运费统计维度"]').setValue('department');await flushPromises()
+ const chart=()=>w.findComponent(EChartStub).props('option') as any
+ expect(chart().series.map((s:any)=>s.itemStyle.color)).toEqual(['#df4f9b','#8b6ce0'])
+ expect(chart().series.map((s:any)=>s.data)).toEqual([[12.34],[12.34]])
+ await w.get('input[type=checkbox]').setValue(true)
+ expect(chart().series.map((s:any)=>s.itemStyle.color)).toEqual(['#df4f9b','#8b6ce0'])
+ expect(chart().series.map((s:any)=>s.data)).toEqual([[2.34],[2.34]])
+ vi.mocked(getLocalFreight).mockResolvedValue({...sample,series:[departments[1]]} as any)
+ await w.get('[aria-label="运费统计维度"]').setValue('carrier');await flushPromises()
+ await w.get('[aria-label="运费统计维度"]').setValue('department');await flushPromises()
+ expect(chart().series[0].itemStyle.color).toBe('#8b6ce0')
+ w.unmount()
+})

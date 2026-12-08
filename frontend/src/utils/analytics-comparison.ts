@@ -1,3 +1,4 @@
+import { departmentChartColor } from '@/utils/department-chart-colors'
 const chartPointValue=(point:number|{value:number}|null|undefined):number|null=>point==null?null:typeof point==='number'?point:point.value
 import { employeeColor } from './employee-chart-colors'
 import { uiText } from '@/i18n/ui-text'
@@ -62,6 +63,7 @@ export function comparisonChart(result:LocalAnalyticsResult,dimension:string,met
    data:ids.map(id=>{
     if(id.startsWith('gap:')||time&&Number(id)>=days(period))return null
     const row=data.find(r=>r.id===(time?dateAt(period.from,Number(id)):id)&&(!monetary||r.currency===code)),amount=value(row)
+    if(!time&&row?.dimension==='department'&&amount!==null)return {value:amount,itemStyle:{color:departmentChartColor(row.label),opacity:prior?0.45:1}}
     const colorIndex=row?.trendColorIndex??result.chartLayout?.people.find(p=>p.id===row?.id)?.trendColorIndex
     return !time&&row?.dimension==='person'&&colorIndex!==undefined&&amount!==null?{value:amount,itemStyle:{color:employeeColor(colorIndex),opacity:prior?0.45:1}}:amount
    })}

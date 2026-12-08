@@ -1,3 +1,4 @@
+import { departmentChartColor } from '@/utils/department-chart-colors'
 import { employeeColor } from './employee-chart-colors'
 import { uiText } from '@/i18n/ui-text'
 import type { EChartsCoreOption } from 'echarts/core'
@@ -77,11 +78,11 @@ ${count}` : count
       data: columns.map(column => {
         const row = column?.rows.find(row => !monetary || row.currency === code)
         const value = valueOf(row)
-        return !column || value == null ? null : { value: Number(value), itemStyle: { color: column.kind === 'department' ? '#5368be' : employeeColor(row?.trendColorIndex??[...new Set(people.filter(p=>p.departmentId===row?.departmentId).map(p=>p.id))].sort((a,b)=>a.localeCompare(b,'en')).indexOf(row!.id)), borderRadius: [4, 4, 0, 0] } }
+        return !column || value == null ? null : { value: Number(value), itemStyle: { color: column.kind === 'department' ? departmentChartColor(column.departmentName) : employeeColor(row?.trendColorIndex??[...new Set(people.filter(p=>p.departmentId===row?.departmentId).map(p=>p.id))].sort((a,b)=>a.localeCompare(b,'en')).indexOf(row!.id)), borderRadius: [4, 4, 0, 0] } }
       }),
     })),
   }
-  // Preserve readable English labels and all members; narrow views scroll rather than drop people.
+  // Preserve all authorized members; the responsive renderer fits labels without horizontal scrolling.
   return { option, targets:columns.map(c=>c&&c.rows[0]&&!c.rows[0].layoutPlaceholder&&c.rows[0].id!=='unknown'?{dimension:c.kind,id:c.rows[0].id,name:c.label}:null), minWidth: Math.max(600, (columns.length - Math.max(0, departmentIds.length - 1) * (groupGap - 1)) * 85) }
 }
 
