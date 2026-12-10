@@ -14,14 +14,14 @@ describe('mobile business route guards',()=>{
  it('preserves unauthenticated deep-link filters through mobile login',async()=>{
   await router.push('/m/workbench/sales?queue=review&search=TO123')
   expect(router.currentRoute.value.path).toBe('/m/login')
-  expect(router.currentRoute.value.query.redirect).toBe('/m/workbench/sales?queue=review&search=TO123&pageSize=20')
+  expect(router.currentRoute.value.query.redirect).toBe('/m/workbench/sales?queue=review&search=TO123&pageSize=100')
  })
  it('keeps shared named navigation in mobile and retains role denial',async()=>{
   localStorage.setItem('user',JSON.stringify({id:'mobile-sales'}))
   vi.mocked(getWorkbenchAccess).mockResolvedValue({roles:['sales'],isAdmin:false,businessRole:'salesperson'})
   await router.push('/m/workbench/sales?queue=review')
   expect(router.currentRoute.value.path).toBe('/m/workbench/sales')
-  expect(router.currentRoute.value.query.pageSize).toBe('20')
+  expect(router.currentRoute.value.query.pageSize).toBe('100')
   await router.push({name:'RoleWorkbench',params:{role:'warehouse'},query:{queue:'shipping'}})
   expect(router.currentRoute.value.name).toBe('WorkbenchAccessDenied')
   expect(router.currentRoute.value.path.startsWith('/m/')).toBe(true)
@@ -56,4 +56,17 @@ it('keeps explicit local permission rejection distinct from a retryable service 
  await router.push('/workbench/sales?desktop=1&queue=stock')
  expect(router.currentRoute.value.name).toBe('WorkbenchAccessDenied')
  expect(router.currentRoute.value.query.reason).toBeUndefined()
+})
+
+it.each(['admin','department_manager','salesperson'] as const)('defaults every workbench queue to 100 for %s on both route families',async businessRole=>{
+ localStorage.setItem('user',JSON.stringify({id:`pagination-${businessRole}`}))
+ vi.mocked(getWorkbenchAccess).mockResolvedValue({roles:['sales','dispatch','procurement','allocation','warehouse'],isAdmin:businessRole==='admin',businessRole} as any)
+ const {workbenchPageSize}=await import('@/utils/workbench-pagination')
+ for(const prefix of ['', '/m'])for(const [role,queues] of Object.entries({sales:['unpaid','review','completed','stock','rma','exceptions'],dispatch:['dispatch','completed'],procurement:['procurement','procurement_shipping','stock_procurement','purchase_returns','completed'],allocation:['allocation','allocation_review','completed'],warehouse:['shipping','receipt_notices','purchase_returns','completed']}))for(const queue of queues){
+  await router.push(`${prefix}/workbench/${role}?queue=${queue}${prefix?'':'&desktop=1'}`)
+  expect(router.currentRoute.value.path).toBe(`${prefix}/workbench/${role}`)
+  expect(workbenchPageSize(router.currentRoute.value.query.pageSize)).toBe(100)
+ }
+ await router.push('/m/workbench/sales?queue=review&pageSize=50')
+ expect(workbenchPageSize(router.currentRoute.value.query.pageSize)).toBe(50)
 })

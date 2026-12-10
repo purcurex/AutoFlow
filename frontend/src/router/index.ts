@@ -1,3 +1,4 @@
+import { DEFAULT_WORKBENCH_PAGE_SIZE } from '@/utils/workbench-pagination'
 import { setMobileQueryMode } from '@/mobile/query-mode'
 import { isMobilePath, mobilePath, mobileLoginLocation, mobilePageAllowed } from '@/mobile/navigation'
 import { approvalNavigationBlocked } from '@/utils/approvalNavigation'
@@ -180,7 +181,7 @@ router.beforeEach(async (to, _from, next) => {
     return next({path:mobilePath(to.path),query:to.query,hash:to.hash,replace:true})
   }
   setMobileQueryMode(mobile)
-  if (mobile && to.path.startsWith('/m/workbench/') && !to.query.pageSize) return next({path:to.path,query:{...to.query,pageSize:'20'},hash:to.hash,replace:true})
+  if (mobile && to.path.startsWith('/m/workbench/') && !to.query.pageSize) return next({path:to.path,query:{...to.query,pageSize:String(DEFAULT_WORKBENCH_PAGE_SIZE)},hash:to.hash,replace:true})
   const hasSession = Boolean(localStorage.getItem('user'))
   if (to.meta.requiresAuth && !hasSession) return next(mobile ? mobileLoginLocation(to.fullPath) : { name: 'Login', query: { redirect: to.fullPath } })
   if (to.meta.guest && hasSession) return next(mobile ? '/m' : { name: 'FopDashboard' })

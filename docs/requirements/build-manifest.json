@@ -25,7 +25,7 @@
     "RECONCILE"
   ],
   "upstreamCalled": false,
-  "sha256": "2bf86dda5e7c1c7abd3711c311a0d8999aac8bca4c9b171ff2cba22eb43a6dfc",
+  "sha256": "cd1703fe62a0571d5e14fc2edd076f57c1ad5c2b16091dba3d73400d967daf98",
   "inputHashes": {
     "docs/requirements/HyperZone23清单字段对照表.html": "7177420f699d7b6b6926deea7fc503585e658a1f0c5ef7ff320f8eac835a9dd3",
     "docs/requirements/field-matrix-manifest.json": "febbb1f0c1c31ed62cb2c89cf50ef49cb79827c35ab39c4e1f3c621255a9bfcb",
@@ -37,7 +37,7 @@
     "docs/openapi/fop-query-timestamp-capabilities.json": "54b69dba66087f11bcd9bca02605f270166ae09ace0b5ec19f6043081c224670",
     "docs/openapi/fop-timestamp-paged-profile.example.json": "a02f8f18bfb3c17e37f529f02a8c5e1a96696705790e924be623dabeccad332e",
     "docs/requirements/employee-directory-verification.json": "4185a5f0f631305367a020580ad7a6dcd370f0bf7c777f5c1083625cfdd533dc",
-    "docs/requirements/source/fop-sync-requirements.html": "0ad3f596449a82cfd3e7c9e49cda09d78eeccde48d2194ce95aa6a6370815050",
+    "docs/requirements/source/fop-sync-requirements.html": "7d2c9c1a91290df05559a268fb4474bf1cd74a50ec2b0b18a3075e00e595ef63",
     "docs/openapi/fop-replica-service-contract.json": "dea91ec0ad74f1052ae5df3ebbd98421234bd3b4da938e84e2650eca237055ca",
     "docs/openapi/fop-replica-domain.schema.json": "4fdb70bbeef469384d0392adca51da6a16a3083de448a1e29a46512ecce31afb",
     "docs/openapi/fop-timestamp-sync-contract.json": "9f987775d482e4523f0b63a626f4916882c45f6871d714090f3539fe69927915",
@@ -215,7 +215,7 @@
     "backend/src/modules/workbench-replica/manager-dashboard-scope.spec.ts": "56c09845b9b3c810fac52d7aa2b761b3669dcc98bc05d579556e8f13dd43be23",
     "backend/src/modules/workbench-replica/customer-order-owner.database.spec.ts": "4dfa8203be9c307f00ed659258025c0fae4f6ab2958f6cc403e3d1ec4e504be5",
     "frontend/src/components/layout/DataDisplayScopeSwitch.vue": "ed416778e346452bae919ab23ece6694bfede91e7105f31e7cc2145b1f9144d9",
-    "frontend/src/router/index.ts": "0013f1a4ce7a9dff0dee0f53b5a2e6d431b445c4e3098f2aad2d46429cf5a89d",
+    "frontend/src/router/index.ts": "883de6d74948dda94918097a46cbd966e9e03f5735126ab67c5de25123b68ec8",
     "frontend/src/components/charts/WorkbenchAnalytics.vue": "51345bb3333138a705e9a9443ee8aafb05dee286a20b73b1a37d41ec57b196b8",
     "frontend/src/components/WorkbenchFilterSummary.vue": "4ac389b89a8b11a81b43b8755ef8ef05fa60af7e512f6fc640b52b0e29716a68",
     "frontend/src/components/layout/Header.vue": "3985877a88cff2f7ce25d7647452b1a9a638080a0223637b6a724832797ff825",
