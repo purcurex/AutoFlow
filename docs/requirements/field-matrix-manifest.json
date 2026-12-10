@@ -193,7 +193,7 @@
     },
     {
       "path": "scripts/workbench-scheduled-sync.mjs",
-      "sha256": "85e59553f33378b665a0bf1dbb51938c983c83cc07880d6fbb931e3069a9bf0c"
+      "sha256": "6ceacaa295a4b2fc60f6608f3e18efcc90268dd3b17d30e79ecf5c3d8940b1e6"
     }
   ]
 }
