@@ -209,3 +209,12 @@ it('keeps cached data after a failed forced refresh for later same-version reads
  expect((await getStockOrders(query)).total).toBe(1)
  expect(calls).toBe(2)
 })
+
+it('reuses both 100-row pages after leaving for dashboard, while explicit refresh reads again',async()=>{
+ const first={page:1,pageSize:100},second={page:2,pageSize:100}
+ await getStockOrders(first);await getStockOrders(second)
+ expect(calls).toBe(2)
+ await getStockOrders(second);await getStockOrders(first)
+ expect(calls).toBe(2)
+ await getStockOrders({...first,refresh:true});expect(calls).toBe(3)
+})

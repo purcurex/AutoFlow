@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { uiText } from '@/i18n/ui-text'
-import { onBeforeUnmount, onMounted, ref, useId } from 'vue'
+import { onBeforeUnmount, onDeactivated, onMounted, ref, useId } from 'vue'
 import { installSelectDropdowns } from '@/utils/selectDropdowns'
 import { onSessionReset } from '@/utils/session'
 defineProps<{ title: string; busy?: boolean; size?: 'compact' }>()
@@ -9,6 +9,7 @@ const dialog = ref<HTMLDialogElement>(), content = ref<HTMLElement>(), titleId =
 let cleanup: (() => void) | undefined, opener: HTMLElement | undefined
 onMounted(() => { opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined; dialog.value?.showModal?.(); if (!dialog.value?.open) dialog.value?.setAttribute('open', ''); if (content.value) cleanup = installSelectDropdowns(content.value) })
 const off = onSessionReset(() => emit('close'))
+onDeactivated(() => { dialog.value?.close?.(); emit('close') })
 onBeforeUnmount(() => { cleanup?.(); off(); dialog.value?.close?.(); if (opener?.isConnected) opener.focus({ preventScroll: true }) })
 </script>
 <template><Teleport to="body"><dialog ref="dialog" class="org-modal" :class="{ 'org-modal-compact': size === 'compact' }" :aria-labelledby="titleId" aria-modal="true" @cancel.prevent="!busy && emit('close')"><header><h2 :id="titleId">{{ title }}</h2><button class="btn btn-secondary" type="button" :aria-label='uiText("关闭 / Close")' :disabled="busy" @click="emit('close')">×</button></header><div ref="content" class="org-modal-content"><slot /></div><footer><slot name="footer" /></footer></dialog></Teleport></template>

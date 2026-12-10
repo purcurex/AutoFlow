@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { uiText } from '@/i18n/ui-text'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onDeactivated, onMounted, ref, useId } from 'vue'
 import { COMMON_COUNTRY_CODES, findCountry, searchCountries, countryLabel } from '@/utils/countries'
 const props=withDefaults(defineProps<{modelValue?:string|null;selected?:string[];multiple?:boolean;disabled?:boolean;placeholder?:string;label?:string;clearable?:boolean}>(),{selected:()=>[],placeholder:'请选择国家',label:'国家',clearable:true})
 const emit=defineEmits<{'update:modelValue':[value:string];'update:selected':[value:string[]]}>()
@@ -16,6 +16,7 @@ function outside(event:PointerEvent){if(!root.value?.contains(event.target as No
 function onScroll(event:Event){if(open.value&&!panel.value?.contains(event.target as Node))close()}
 function key(event:KeyboardEvent){if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close(true)}else if(event.target!==searchInput.value){return}else if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();active.value=Math.max(0,Math.min(matches.value.length-1,active.value+(event.key==='ArrowDown'?1:-1)));void nextTick(()=>panel.value?.querySelector(`[data-index="${active.value}"]`)?.scrollIntoView?.({block:'nearest'}))}else if(event.key==='Enter'){event.preventDefault();const item=matches.value[active.value];if(item)choose(item.code)}}
 onMounted(()=>{document.addEventListener('pointerdown',outside);window.addEventListener('scroll',onScroll,true);window.addEventListener('resize',onScroll)})
+onDeactivated(() => close())
 onBeforeUnmount(()=>{document.removeEventListener('pointerdown',outside);window.removeEventListener('scroll',onScroll,true);window.removeEventListener('resize',onScroll)})
 </script>
 <template>

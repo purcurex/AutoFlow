@@ -1,9 +1,10 @@
+import { invalidateSession } from '@/utils/session'
 import {afterEach,describe,it,expect,vi} from 'vitest'
 import {getWorkbenchAccess} from '@/api/workbench-access'
 import {clearWorkbenchAccess} from '@/composables/useWorkbenchAccess'
 import router from '@/router'
 vi.mock('@/api/workbench-access',()=>({getWorkbenchAccess:vi.fn()}))
-afterEach(()=>{localStorage.clear();clearWorkbenchAccess();vi.clearAllMocks()})
+afterEach(()=>{invalidateSession();localStorage.clear();clearWorkbenchAccess();vi.clearAllMocks()})
 describe('mobile business route guards',()=>{
  it('routes legacy account settings directly to Me',async()=>{
   localStorage.setItem('user',JSON.stringify({id:'mobile-sales'}))
@@ -69,4 +70,18 @@ it.each(['admin','department_manager','salesperson'] as const)('defaults every w
  }
  await router.push('/m/workbench/sales?queue=review&pageSize=50')
  expect(workbenchPageSize(router.currentRoute.value.query.pageSize)).toBe(50)
+})
+
+it.each(['','/m'])('restores the prior list page when returning from dashboard (%s)',async prefix=>{
+ localStorage.setItem('user',JSON.stringify({id:'return-sales'}))
+ vi.mocked(getWorkbenchAccess).mockResolvedValue({roles:['sales'],isAdmin:false,businessRole:'salesperson'})
+ const desktop=prefix?'':'&desktop=1'
+ await router.push(`${prefix}/workbench/sales?queue=unpaid&page=3&pageSize=100&warehouseCode=HZ${desktop}`)
+ await router.push(prefix?'/m/analysis':'/dashboard?desktop=1')
+ await router.push(prefix?'/m/workbench/sales?queue=unpaid':'/?desktop=1')
+ expect(router.currentRoute.value.path).toBe(`${prefix}/workbench/sales`)
+ expect(router.currentRoute.value.query).toMatchObject({queue:'unpaid',page:'3',pageSize:'100',warehouseCode:'HZ'})
+ await router.push(prefix?'/m/analysis':'/dashboard?desktop=1')
+ await router.push(`${prefix}/workbench/sales?queue=unpaid&page=1${desktop}`)
+ expect(router.currentRoute.value.query.page).toBe('1')
 })

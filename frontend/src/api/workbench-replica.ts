@@ -1,3 +1,4 @@
+import { observeWorkbenchAuthorization } from '@/utils/retained-workbench'
 import api from './index'
 import {assertCurrentSession,captureSession,onSessionReset} from '@/utils/session'
 
@@ -75,7 +76,7 @@ export function getWorkbenchQueryVersion(signal?:AbortSignal):Promise<WorkbenchQ
   const controller=new AbortController(),session=captureSession()
   const request={controller,promise:undefined as unknown as Promise<WorkbenchQueryVersion>}
   request.promise=api.get<WorkbenchQueryVersion,WorkbenchQueryVersion>(`${base}/local-version`,{signal:controller.signal})
-   .then(value=>{assertCurrentSession(session);return value})
+   .then(value=>{assertCurrentSession(session);observeWorkbenchAuthorization(value);return value})
    .finally(()=>{if(versionRequest===request)versionRequest=undefined})
   versionRequest=request
  }

@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { useRetainedWorkbenchRoute } from '@/composables/useRetainedWorkbenchRoute'
 import { useWorkbenchRefresh } from '@/composables/useWorkbenchRefresh'
 import WorkbenchAnalytics from '@/components/charts/WorkbenchAnalytics.vue'
 import { completedNames } from '@/utils/completed-orders'
 import { computed, provide, ref, watch } from 'vue'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { BriefcaseBusiness, Boxes, PackageCheck, Send, Warehouse } from 'lucide-vue-next'
 import { AppLayout } from '@/components/layout'
@@ -22,7 +23,7 @@ import { sessionEpoch } from '@/utils/session'
 import { defaultWorkbenchQueue, isWorkbenchRole, queueNames, workbenchNames, workbenchQueues, type WorkbenchRole } from '@/utils/workbench'
 
 const replicaControls = provideWorkbenchReplica()
-const route = useRoute()
+const route = useRetainedWorkbenchRoute()
 const router = useRouter()
 const { locale } = useI18n()
 const zh = computed(() => String(locale.value).startsWith('zh'))

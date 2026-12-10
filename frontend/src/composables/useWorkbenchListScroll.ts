@@ -1,8 +1,9 @@
-import { onMounted, onBeforeUnmount, ref, type Ref, type InjectionKey } from 'vue'
+import { onMounted, onBeforeUnmount, onActivated, onDeactivated, ref, type Ref, type InjectionKey } from 'vue'
 export const workbenchListScrollKey: InjectionKey<{ available: Ref<boolean>; atTop: Ref<boolean>; atBottom: Ref<boolean>; jump: (end: boolean) => void }> = Symbol('workbenchListScroll')
 /** One scroll viewport per active list; nested detail tables stay inside that viewport. */
 export function useWorkbenchListScroll(root: Ref<HTMLElement | null>) {
  const available=ref(false),atTop=ref(true),atBottom=ref(true)
+ let inactive=false
  let target:HTMLElement|null=null,frame=0,observer:MutationObserver|undefined,resize:ResizeObserver|undefined
  const update=()=>{if(!target)return;atTop.value=target.scrollTop<=1;atBottom.value=target.scrollTop+target.clientHeight>=target.scrollHeight-2}
  const measure=()=>{
@@ -20,9 +21,11 @@ export function useWorkbenchListScroll(root: Ref<HTMLElement | null>) {
    const height=Math.max(80,bottom-bounds.top-(footerBottom-bounds.bottom)-padding-1)
    const value=`${Math.floor(height)}px`;if(target.style.getPropertyValue('--list-viewport-height')!==value)target.style.setProperty('--list-viewport-height',value);update()}
  }
- const schedule=()=>{if(!frame)frame=requestAnimationFrame(measure)}
+ const schedule=()=>{if(!inactive&&!frame)frame=requestAnimationFrame(measure)}
  const jump=(end:boolean)=>{target?.scrollTo({top:end?target.scrollHeight:0,behavior:'instant'})}
  onMounted(()=>{observer=new MutationObserver(schedule);if(root.value){observer.observe(root.value,{childList:true,subtree:true});resize=new ResizeObserver(schedule);resize.observe(root.value)}window.addEventListener('resize',schedule);schedule()})
+ onActivated(()=>{inactive=false;schedule()})
+ onDeactivated(()=>{inactive=true;cancelAnimationFrame(frame);frame=0})
  onBeforeUnmount(()=>{observer?.disconnect();resize?.disconnect();window.removeEventListener('resize',schedule);target?.removeEventListener('scroll',update);cancelAnimationFrame(frame)})
  return {available,atTop,atBottom,jump}
 }

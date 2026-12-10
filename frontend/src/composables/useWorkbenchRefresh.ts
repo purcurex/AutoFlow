@@ -1,6 +1,6 @@
 import { isMobileQueryMode } from '@/mobile/query-mode'
 import { createRequestId } from '@/utils/request-id'
-import { computed, onBeforeUnmount, onMounted, provide, ref, watch, type ComputedRef, type InjectionKey } from 'vue'
+import { computed, onActivated, onDeactivated, onBeforeUnmount, onMounted, provide, ref, watch, type ComputedRef, type InjectionKey } from 'vue'
 import { getWorkbenchQueryVersion, getCollectedSyncStatus, requestCollectedSync, getCollectedSyncJob, type CollectedSyncJob, type WorkbenchReplicaSnapshot } from '@/api/workbench-replica'
 import { captureSession, isCurrentSession, onSessionReset } from '@/utils/session'
 import { clearWorkbenchAccess } from '@/composables/useWorkbenchAccess'
@@ -11,14 +11,14 @@ type List={replica:ComputedRef<WorkbenchReplicaSnapshot|undefined>;disabled:Comp
 export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false){
  const job=ref<CollectedSyncJob>(),submitting=ref(false),notice=ref(''),error=ref(false),automatic=ref(false)
  const active=computed(()=>job.value?.state==='pending'||job.value?.state==='running'||job.value?.state==='cancelled'&&job.value.sharedState==='running')
- let jobChecking=false
+ let jobChecking=false,inactive=false
  let lastJobRead=0,disposed=false,checking=false,timer:ReturnType<typeof setTimeout>|undefined,failures=0,version:string|undefined,pending:string|undefined,attempted:string|undefined,publishing=false,requestKey:string|undefined
  const controller=new AbortController(),session=captureSession()
  const minPollMs=isMobileQueryMode()?90000:60000
  let pollMs=minPollMs
  let reloadRevision:string|undefined,awaitingReload=false,recoveryAttempts=0,retryNotBefore=0
  watch(()=>list.retryAfterMs?.value,delay=>{if(delay)retryNotBefore=Date.now()+delay;else recoveryAttempts=0},{immediate:true})
- const valid=()=>!disposed&&!controller.signal.aborted&&isCurrentSession(session)
+ const valid=()=>!disposed&&!inactive&&!controller.signal.aborted&&isCurrentSession(session)
  const visible=()=>document.visibilityState!=='hidden'&&navigator.onLine!==false
  function flush(){
   const recovering=!!list.retryAfterMs?.value
@@ -92,7 +92,7 @@ export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false)
    requestKey??=createRequestId();const next=await requestCollectedSync(requestKey,controller.signal);if(!valid())return;accept(next);requestKey=undefined
    flush();schedule()
   }catch{if(valid()){error.value=true;notice.value='submit_failed'}}
-  finally{if(valid())submitting.value=false}
+  finally{if(!disposed&&isCurrentSession(session))submitting.value=false}
  }
  function wake(){clearTimeout(timer);if(visible())void check()}
  const off=onSessionReset(()=>{controller.abort();clearTimeout(timer);job.value=undefined;pending=undefined;notice.value='';automatic.value=false;submitting.value=false})
@@ -105,6 +105,8 @@ export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false)
   }
   flush()
  })
+ onActivated(()=>{inactive=false;void check()})
+ onDeactivated(()=>{inactive=true;clearTimeout(timer)})
  onMounted(()=>{
   document.addEventListener('visibilitychange',wake);window.addEventListener('online',wake);window.addEventListener('offline',wake)
   void check()

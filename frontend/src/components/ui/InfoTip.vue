@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
+import { nextTick, onBeforeUnmount, onDeactivated, onMounted, ref, useId } from 'vue'
 import { CircleHelp } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 
@@ -54,6 +54,7 @@ onMounted(() => {
   window.addEventListener('resize', close)
   window.addEventListener('scroll', scroll, true)
 })
+onDeactivated(() => { hovered = false; focused = false; close() })
 onBeforeUnmount(() => {
   close()
   document.removeEventListener('keydown', escape, true)

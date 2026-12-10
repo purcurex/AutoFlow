@@ -1,3 +1,4 @@
+import { invalidateSession } from '@/utils/session'
 vi.mock('@/api/workbench-replica', () => ({ getWorkbenchQueryVersion: vi.fn().mockResolvedValue({available:false,pollAfterMs:5000}), getWorkbenchReplicaStatus: vi.fn().mockResolvedValue({ readMode: 'live' }), requestWorkbenchReplicaSync: vi.fn(), getWorkbenchReplicaJob: vi.fn() }))
 import { previewOrderApproval, submitOrderApproval } from '@/api/fop-approvals'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
@@ -20,7 +21,7 @@ let wrapper: VueWrapper | undefined
 let removeGuard: (() => void) | undefined
 let removeTestRoute: (() => void) | undefined
 
-afterEach(() => { removeGuard?.(); removeGuard = undefined; wrapper?.unmount(); removeTestRoute?.(); removeTestRoute = undefined; clearWorkbenchAccess(); localStorage.clear(); vi.restoreAllMocks(); vi.clearAllMocks() })
+afterEach(() => { removeGuard?.(); removeGuard = undefined; wrapper?.unmount(); removeTestRoute?.(); removeTestRoute = undefined; invalidateSession(); clearWorkbenchAccess(); localStorage.clear(); vi.restoreAllMocks(); vi.clearAllMocks() })
 
 it.each([
   { delayed: false, cancelOnce: false },

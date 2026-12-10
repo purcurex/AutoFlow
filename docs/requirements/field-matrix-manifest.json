@@ -153,7 +153,7 @@
     },
     {
       "path": "frontend/src/views/autoflow/WorkbenchView.vue",
-      "sha256": "74b25f0badf8f6295f572f2e50f059ffd96088bb3896f64c293ed556e9edb671"
+      "sha256": "0b77a9149135d88964186e4fdbc88d86f9afe5dc9d75616bd96ddc367241476e"
     },
     {
       "path": "scripts/build-standalone-field-matrix.py",

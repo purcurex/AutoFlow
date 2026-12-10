@@ -1,3 +1,6 @@
+import { getWorkbenchQueryVersion } from '@/api/workbench-replica'
+import { hasRetainedWorkbench, discardRetainedWorkbench } from '@/utils/retained-workbench'
+import { rememberWorkbenchLocation, restoreWorkbenchLocation } from '@/utils/workbench-return-state'
 import { DEFAULT_WORKBENCH_PAGE_SIZE } from '@/utils/workbench-pagination'
 import { setMobileQueryMode } from '@/mobile/query-mode'
 import { isMobilePath, mobilePath, mobileLoginLocation, mobilePageAllowed } from '@/mobile/navigation'
@@ -181,8 +184,10 @@ router.beforeEach(async (to, _from, next) => {
     return next({path:mobilePath(to.path),query:to.query,hash:to.hash,replace:true})
   }
   setMobileQueryMode(mobile)
-  if (mobile && to.path.startsWith('/m/workbench/') && !to.query.pageSize) return next({path:to.path,query:{...to.query,pageSize:String(DEFAULT_WORKBENCH_PAGE_SIZE)},hash:to.hash,replace:true})
   const hasSession = Boolean(localStorage.getItem('user'))
+  const defaultMobilePage = mobile && to.path.startsWith('/m/workbench/') && !to.query.pageSize
+  const defaultPageLocation = {path:to.path,query:{...to.query,pageSize:String(DEFAULT_WORKBENCH_PAGE_SIZE)},hash:to.hash,replace:true}
+  if (defaultMobilePage && !hasSession) return next(defaultPageLocation)
   if (to.meta.requiresAuth && !hasSession) return next(mobile ? mobileLoginLocation(to.fullPath) : { name: 'Login', query: { redirect: to.fullPath } })
   if (to.meta.guest && hasSession) return next(mobile ? '/m' : { name: 'FopDashboard' })
   // The former sales overview now lives in the customer follow-up module.
@@ -198,11 +203,19 @@ router.beforeEach(async (to, _from, next) => {
     if (access.businessRole === 'none' && !managementPage) {
       return next({ name: access.isAdmin && !mobile ? 'WorkbenchRoleAdmin' : 'WorkbenchAccessDenied' })
     }
+    const resume = restoreWorkbenchLocation(to, _from, access.roles)
+    if (resume) return next(resume)
     if (['Dashboard', 'RoleWorkbench', 'RoleWorkbenchReceipts'].includes(String(to.name))) {
       if (!access.isAdmin && (to.name === 'RoleWorkbenchReceipts' || ['performance','overview','receipts'].includes(String(to.query.queue)))) return next({ name: 'WorkbenchAccessDenied' })
       const requested = to.name === 'Dashboard' ? (access.roles.includes('sales') ? 'sales' : access.roles[0]) : to.params.role
       if (!isWorkbenchRole(requested) || !access.roles.includes(requested)) return next({ name: 'WorkbenchAccessDenied' })
       if (to.name === 'Dashboard' && requested !== 'sales') return next({ name: 'RoleWorkbench', params: { role: requested } })
+    }
+    if (defaultMobilePage) return next(defaultPageLocation)
+    if (hasRetainedWorkbench() && ['Dashboard','RoleWorkbench','RoleWorkbenchReceipts'].includes(String(to.name))
+      && !['Dashboard','RoleWorkbench','RoleWorkbenchReceipts'].includes(String(_from.name))) {
+      try { const version=await getWorkbenchQueryVersion(); if(!version.available)discardRetainedWorkbench() }
+      catch { discardRetainedWorkbench() } // Fresh view still reports local failures; never expose unchecked retained rows.
     }
     next()
   } catch (cause) {
@@ -214,6 +227,8 @@ router.beforeEach(async (to, _from, next) => {
     next({ name: 'WorkbenchAccessDenied', query: { reason: 'unavailable', redirect: to.fullPath, retry: String(localQueryRetryDelay(cause) ?? 0) } })
   }
 })
+
+router.afterEach((to, _from, failure) => { if (!failure) rememberWorkbenchLocation(to) })
 
 // Approval may open while an earlier navigation is awaiting access checks or a lazy route.
 // Recheck after those async steps, immediately before Vue commits the destination.

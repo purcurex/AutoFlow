@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { computed, onBeforeUnmount, onDeactivated, onMounted, ref, useId, watch } from 'vue'
 import { PackageSearch } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 
@@ -41,6 +41,7 @@ onMounted(() => {
   window.addEventListener('keydown', keydown)
   document.addEventListener('pointerdown', outside)
 })
+onDeactivated(close)
 onBeforeUnmount(() => {
   window.removeEventListener('hyperzone:product-preview', anotherPreview)
   window.removeEventListener('scroll', close, true)
