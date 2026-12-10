@@ -4,17 +4,9 @@ const OFFSET = 8 * 3600_000
 const MINUTE = 60_000
 const slots = [0, 240, ...Array.from({ length: 720 / REPLICA_BUSINESS_INTERVAL_MINUTES }, (_, i) => 480 + i * REPLICA_BUSINESS_INTERVAL_MINUTES), 1200]
 
-/** Fixed at submission: subsequent clicks join the job without sliding its deadline. */
-export function manualReplicaSyncAt(previous: Record<string, any>, now: Date): Date {
-  const automatic = nextReplicaSync(now).getTime()
-  const lastStart = Date.parse(previous.lastAttemptAt)
-  let due = Math.max(now.getTime() + 3000, Number.isFinite(lastStart) ? lastStart + 10 * MINUTE : 0)
-  if (automatic - now.getTime() <= 10 * MINUTE) due = Math.max(due, automatic)
-  if (previous.lastStatus === 'failed') {
-    const retry = Date.parse(previous.nextAttemptAt)
-    if (Number.isFinite(retry)) due = Math.max(due, retry)
-  }
-  return new Date(due)
+/** Manual triggers are eligible immediately; a live cycle is joined by the caller. */
+export function manualReplicaSyncAt(_previous: Record<string, any>, now: Date): Date {
+  return new Date(now.getTime())
 }
 
 function candidates(now: Date): Date[] {

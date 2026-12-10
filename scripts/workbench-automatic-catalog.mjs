@@ -9,7 +9,7 @@ import {repairReferencedCustomers} from './workbench-customer-reference-repair.m
 import {compensateDispatches} from './workbench-dispatch-compensation.mjs'
 /** Shared scheduler lock spans working-table capture, projection and relation work.
  * These writes are not visible until the scheduler publishes hz_workbench_read. */
-export async function runAutomaticCatalogues({config,db,batchId,prepared,enabled,operations=catalogOperations,getSourceBlock=()=>null,now=()=>new Date()}){
+export async function runAutomaticCatalogues({config,db,batchId,prepared,enabled,operations=catalogOperations,manual=false,getSourceBlock=()=>null,now=()=>new Date()}){
  const rt=syncRuntimeRequire(config),scope={...syncScope(config),userId:config.FOP_KINGDEE_USER_ID,orgName:config.FOP_REPLICA_ORG_NAME||((config.FOP_REPLICA_TENANT_ID==='hyperzone.test')?'杭州华智云服科技有限公司':undefined)}
  const [b]=await db.query('SELECT metadata FROM hz_fop_collected_batches WHERE id=$1 AND state=\'active\'',[batchId]);if(!b)throw Error('timestamp_batch_scope_changed')
  const state={...b.metadata?.catalogSchedule},reports=[];let changed=false
@@ -17,7 +17,7 @@ export async function runAutomaticCatalogues({config,db,batchId,prepared,enabled
  const wall=ms=>new Date(ms+8*3600000).toISOString().slice(0,19).replace('T',' ')
  const saveState=()=>db.query("UPDATE hz_fop_collected_batches SET metadata=jsonb_set(metadata,'{catalogSchedule}',$2::jsonb) WHERE id=$1 AND state='active'",[batchId,JSON.stringify(state)])
  for(const operation of operations){if(!enabled()||getSourceBlock())break
- const prior=state[operation];if(Date.parse(prior?.nextAttemptAt)>now().getTime()){reports.push({operation,status:'backoff'});continue}
+ const prior=state[operation];if(!manual&&Date.parse(prior?.nextAttemptAt)>now().getTime()){reports.push({operation,status:'backoff'});continue}
  let fatal,captureMs=0,sourceError
  const replaying=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(prior?.pendingCapture??'')
  let pendingCapture=replaying?prior.pendingCapture:undefined

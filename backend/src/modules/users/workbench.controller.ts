@@ -1,3 +1,4 @@
+import {workbenchStartup} from '../../common/workbench-startup'
 import { LocalFreightDetailsDto } from '../workbench-replica/local-freight-details'
 import type { FopSupplierContext } from '../fop-data/fop-realtime.types'
 import { RmaQueryDto, RmaExportDto } from '../fop-data/rma-orders.dto'
@@ -110,14 +111,14 @@ export class WorkbenchController {
 
   @Get('access')
   @Header('Cache-Control', 'private, no-store')
-  getAccess(@Request() req: ExpressRequest) {
-    return this.access.getAccess(req.user!.userId)
+  async getAccess(@Request() req: ExpressRequest) {
+    return {...await this.access.getAccess(req.user!.userId),...workbenchStartup}
   }
 
   @Get(':role/access')
   @Header('Cache-Control', 'private, no-store')
-  getRoleAccess(@Request() req: ExpressRequest, @Param('role') role: string) {
-    return this.access.requireRole(req.user!.userId, role)
+  async getRoleAccess(@Request() req: ExpressRequest, @Param('role') role: string) {
+    return {...await this.access.requireRole(req.user!.userId, role),...workbenchStartup}
   }
 }
 

@@ -6,7 +6,6 @@ import { peekDashboardSnapshot, saveDashboardSnapshot, clearDashboardSnapshots }
 import { isWorkbenchScopeError } from '@/api/workbench-dashboard'
 import { businessYears, BUSINESS_START_DATE } from '@/utils/business-years'
 import type { DashboardPending } from '@/api/workbench-dashboard'
-import { clearWorkbenchCounts } from '@/utils/workbench-counts'
 import DashboardExceptions from '@/components/charts/DashboardExceptions.vue'
 import type { ChartId } from '@/api/fop-chart-access'
 import { onSessionReset } from '@/utils/session'
@@ -61,12 +60,31 @@ const visible = (id: ChartId) => chart(id)?.visible === true
 const canDetails = (id: ChartId) => visible(id) && chart(id)?.canViewDetails === true && !chart(id)?.summaryOnly
 const retryAfterMs=ref<number>()
 const busy = ref(false)
-useWorkbenchRefresh({
+const syncActions = useWorkbenchRefresh({
   replica: computed(() => data.value?.replica),
   retryAfterMs:computed(()=>retryAfterMs.value),
   disabled: computed(() => busy.value),
   reload: () => { void refresh(true) },
 }, () => !!document.querySelector('[role="dialog"]'))
+const manualSyncRequested = ref(false)
+const manualSyncNotice = computed(() => {
+  if (!manualSyncRequested.value) return ''
+  const messages: Record<string, [string,string]> = {
+    starting:['同步启动中','Starting sync'], syncing:['同步中','Syncing'], not_started:['未启动','Not started'],
+    synced:['同步任务完成','Sync task completed'], sync_failed:['同步未完成，保留本地数据','Sync incomplete; local data retained'],
+    submit_failed:['同步提交失败，保留本地数据','Sync submission failed; local data retained'],
+    sync_unavailable:['同步暂不可用，保留本地数据','Sync unavailable; local data retained'],
+    connection_retry:['连接重试中，保留本地数据','Reconnecting; local data retained'],
+  }
+  const label=messages[syncActions.notice.value]
+  return label ? text(...label) : syncActions.syncing.value ? text('正在提交同步','Submitting sync') : ''
+})
+function manualRefresh() {
+  if (busy.value) return
+  manualSyncRequested.value = true
+  void refresh(true)
+  void syncActions.request()
+}
 const error = ref('')
 const appliedRange = ref('')
 const appliedYear = ref(year.value)
@@ -151,7 +169,7 @@ async function refresh(force = false) {
   dateQuery.cancel()
   if (!dateQuery.isValid()) return
   dateQuery.markApplied()
-  if (force) { clearWorkbenchCounts(); exceptionRevision.value++ }
+  if (force) exceptionRevision.value++
   busy.value = true
   error.value = ''
   const id = ++requestId
@@ -202,7 +220,7 @@ async function refreshChart(kind: IndependentChart, force = false) {
     }
   } finally { if (id === chartRequests[kind]) chartBusy.value[kind] = false }
 }
-const offSession = onSessionReset(() => { dashboardMode.value = undefined; requestId++; for (const key of Object.keys(chartRequests) as IndependentChart[]) { chartRequests[key]++; chartBusy.value[key]=false; chartErrors.value[key]='' } data.value = undefined; pendingData.value = undefined; busy.value = false; error.value = ''; appliedRange.value = ''; registrationScope.value = 'marketing'; selectedDepartmentId.value = 'sales1' })
+const offSession = onSessionReset(() => { manualSyncRequested.value=false; dashboardMode.value = undefined; requestId++; for (const key of Object.keys(chartRequests) as IndependentChart[]) { chartRequests[key]++; chartBusy.value[key]=false; chartErrors.value[key]='' } data.value = undefined; pendingData.value = undefined; busy.value = false; error.value = ''; appliedRange.value = ''; registrationScope.value = 'marketing'; selectedDepartmentId.value = 'sales1' })
 onBeforeUnmount(() => { stopPanelSnap?.(); requestId++; offSession() })
 onMounted(() => {
   if (dashboardViewport.value && dashboardCards.value) stopPanelSnap = installDashboardPanelSnap(dashboardViewport.value, dashboardCards.value)
@@ -326,10 +344,11 @@ const salespersonOption = computed(() => collectionsOption(salespersonSeries.val
         <h1>Dashboard <span class="overview-badge">{{ text('业务概览', 'BUSINESS OVERVIEW') }}</span></h1>
         <div v-if="dashboardMode !== 'remote'" class="dashboard-actions">
           <div class="dashboard-update" aria-live="polite">
-            <span>{{ text('更新', 'Updated') }} {{ updated }} · UTC+8</span>
+            <span>{{ text('数据更新', 'Data updated') }} {{ updated }} · UTC+8</span>
+          <span v-if="manualSyncNotice" role="status">{{ manualSyncNotice }}</span>
           </div>
-          <button type="button" class="btn btn-secondary workbench-refresh dashboard-refresh" :disabled="busy" :aria-busy="busy" @click="refresh(true)">
-            <RefreshCw :size="14" :class="{ spinning: busy }" aria-hidden="true" />{{ text('刷新', 'Refresh') }}
+          <button type="button" class="btn btn-secondary workbench-refresh dashboard-refresh" :disabled="busy" :aria-busy="busy || syncActions.syncing.value" :title="text('刷新本地数据并请求FOP增量同步', 'Refresh local data and request FOP incremental sync')" @click="manualRefresh">
+            <RefreshCw :size="14" :class="{ spinning: busy || syncActions.syncing.value }" aria-hidden="true" />{{ text('刷新', 'Refresh') }}
           </button>
         </div>
         <FopDataAccessNotice v-else class="dashboard-access-notice" :busy="busy" @recheck="refresh(true)" />

@@ -1,3 +1,4 @@
+import {observePaginationRestart} from '@/utils/workbench-pagination-reset'
 import { observeWorkbenchAuthorization } from '@/utils/retained-workbench'
 import api from './index'
 import {assertCurrentSession,captureSession,onSessionReset} from '@/utils/session'
@@ -65,7 +66,7 @@ export interface CollectedSyncStatus { allowed: boolean; enabled?: boolean; job?
 export const getCollectedSyncStatus = (signal?: AbortSignal): Promise<CollectedSyncStatus> => api.get(`${base}/collected-sync`, { signal })
 export const requestCollectedSync = (requestKey: string, signal?: AbortSignal): Promise<CollectedSyncJob> => api.post(`${base}/collected-sync`, { requestKey }, { signal })
 export const getCollectedSyncJob = (id: string, signal?: AbortSignal): Promise<CollectedSyncJob> => api.get(`${base}/collected-sync/${encodeURIComponent(id)}`, { signal })
-export interface WorkbenchQueryVersion { available: boolean; dataVersions?:Record<string,string>; version?: string; authorizationVersion?: string; revision?: string; publishing?: boolean; pollAfterMs: number }
+export interface WorkbenchQueryVersion { paginationResetVersion?: number; available: boolean; dataVersions?:Record<string,string>; version?: string; authorizationVersion?: string; revision?: string; publishing?: boolean; pollAfterMs: number }
 let versionRequest: {promise:Promise<WorkbenchQueryVersion>;controller:AbortController}|undefined
 onSessionReset(()=>{versionRequest?.controller.abort();versionRequest=undefined})
 /** Share only in-flight local version checks. A consumer cannot cancel other readers. */
@@ -76,7 +77,7 @@ export function getWorkbenchQueryVersion(signal?:AbortSignal):Promise<WorkbenchQ
   const controller=new AbortController(),session=captureSession()
   const request={controller,promise:undefined as unknown as Promise<WorkbenchQueryVersion>}
   request.promise=api.get<WorkbenchQueryVersion,WorkbenchQueryVersion>(`${base}/local-version`,{signal:controller.signal})
-   .then(value=>{assertCurrentSession(session);observeWorkbenchAuthorization(value);return value})
+   .then(value=>{assertCurrentSession(session);observeWorkbenchAuthorization(value);observePaginationRestart(value.paginationResetVersion);return value})
    .finally(()=>{if(versionRequest===request)versionRequest=undefined})
   versionRequest=request
  }

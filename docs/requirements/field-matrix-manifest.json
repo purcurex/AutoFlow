@@ -185,7 +185,7 @@
     },
     {
       "path": "scripts/workbench-automatic-catalog.mjs",
-      "sha256": "3deaed44bf8ec419c7bca7908ada3226236df4131d8d02c25e945e1ef126b9d4"
+      "sha256": "cbaed64a7e4aac9082411b3d1ed154387140a65d588996fd941b9a16f7ea681e"
     },
     {
       "path": "scripts/workbench-automatic-relations.mjs",
@@ -193,7 +193,7 @@
     },
     {
       "path": "scripts/workbench-scheduled-sync.mjs",
-      "sha256": "6ceacaa295a4b2fc60f6608f3e18efcc90268dd3b17d30e79ecf5c3d8940b1e6"
+      "sha256": "8f2c5fd79b93e0af9a445983042d324269f8c43b10561b3e445aefe42ecdf050"
     }
   ]
 }

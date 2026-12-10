@@ -17,7 +17,7 @@ const zh = computed(() => String(locale.value).startsWith('zh'))
 const text = (cn: string, en: string) => zh.value ? cn : en
 const syncNotice=computed(()=>{
  const code=actions?.notice.value??''
- const labels:Record<string,[string,string]>={waiting_shared:['等待自动同步','Awaiting automatic sync'],synced:['采集完成','Collection complete'],queued:['已排队','Queued'],syncing:['同步进行中','Sync in progress'],sync_failed:['采集未完成','Collection incomplete'],connection_retry:['连接重试中','Reconnecting'],submit_failed:['提交失败','Submission failed'],sync_unavailable:['同步暂不可用','Sync unavailable']}
+ const labels:Record<string,[string,string]>={not_started:['未启动','Not started'],synced:['采集完成','Collection complete'],starting:['启动中','Starting'],syncing:['同步进行中','Sync in progress'],sync_failed:['采集未完成','Collection incomplete'],connection_retry:['连接重试中','Reconnecting'],submit_failed:['提交失败','Submission failed'],sync_unavailable:['同步暂不可用','Sync unavailable']}
  return labels[code]?.[zh.value?0:1]??''
 })
 function time(value?: string | null) {

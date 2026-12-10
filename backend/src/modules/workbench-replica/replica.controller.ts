@@ -1,3 +1,4 @@
+import {workbenchStartup} from '../../common/workbench-startup'
 import { CollectedWorkbenchService } from './collected-workbench.service'
 import { CollectedManualSyncService } from './collected-manual-sync.service'
 import { Body, Controller, Get, Header, Param, ParseUUIDPipe, Post, Request, UseGuards } from '@nestjs/common'
@@ -21,7 +22,7 @@ export class ReplicaBootstrapRequestDto {
 export class ReplicaController {
   constructor(private readonly sync: ReplicaSyncService, private readonly bootstrap: ReplicaBootstrapService, private readonly manual: CollectedManualSyncService, private readonly collected: CollectedWorkbenchService) {}
   @Get('local-version') @Header('Cache-Control', 'private, no-store')
-  localVersion(@Request() req: ExpressRequest) { return this.collected.queryVersion(req.user!.userId) }
+  async localVersion(@Request() req: ExpressRequest) { return {...await this.collected.queryVersion(req.user!.userId),...workbenchStartup} }
   @Get('collected-sync') @Header('Cache-Control', 'private, no-store')
   manualStatus(@Request() req: ExpressRequest) { return this.manual.status(req.user!.userId) }
   @Post('collected-sync') @Header('Cache-Control', 'private, no-store')

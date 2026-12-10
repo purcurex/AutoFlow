@@ -10,9 +10,10 @@ type List={replica:ComputedRef<WorkbenchReplicaSnapshot|undefined>;disabled:Comp
 /** Poll only the local version; source collection is exclusively an explicit authorized user action. */
 export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false){
  const job=ref<CollectedSyncJob>(),submitting=ref(false),notice=ref(''),error=ref(false),automatic=ref(false)
- const active=computed(()=>job.value?.state==='pending'||job.value?.state==='running'||job.value?.state==='cancelled'&&job.value.sharedState==='running')
- let jobChecking=false,inactive=false
- let lastJobRead=0,disposed=false,checking=false,timer:ReturnType<typeof setTimeout>|undefined,failures=0,version:string|undefined,pending:string|undefined,attempted:string|undefined,publishing=false,requestKey:string|undefined
+ const active=computed(()=>job.value?.state==='pending'||job.value?.state==='running')
+ let jobChecking=false,inactive=false,startupChecks=0
+ let startupTimer:ReturnType<typeof setTimeout>|undefined
+ let disposed=false,checking=false,timer:ReturnType<typeof setTimeout>|undefined,failures=0,version:string|undefined,pending:string|undefined,attempted:string|undefined,publishing=false,requestKey:string|undefined
  const controller=new AbortController(),session=captureSession()
  const minPollMs=isMobileQueryMode()?90000:60000
  let pollMs=minPollMs
@@ -28,18 +29,21 @@ export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false)
   attempted=pending;pending=undefined;reloadRevision=list.replica.value?.revision;awaitingReload=true;list.reload()
  }
  // Job success is telemetry; only a published local revision invalidates queries.
- function accept(next:CollectedSyncJob,initial=false){
+ function accept(next:CollectedSyncJob){
   job.value=next
+  clearTimeout(startupTimer)
+  if(next.state==='pending'&&startupChecks<3&&valid()&&visible()){
+   startupChecks++
+   startupTimer=setTimeout(()=>void pollJob(),2000)
+  }
   if(next.state==='cancelled'){
-   const shared=next.sharedState??'waiting';error.value=shared==='failed'||shared==='unavailable'
-   notice.value=({running:'syncing',waiting:'waiting_shared',completed:'synced',failed:'sync_failed',unavailable:'sync_unavailable'} as const)[shared]
-   if(initial)lastJobRead=Date.now()
+   error.value=false;notice.value='not_started'
    return
   }
   if(next.state==='succeeded'||next.state==='failed'){
    error.value=next.state==='failed'
    notice.value=error.value?'sync_failed':'synced'
-  }else{error.value=false;notice.value=next.state==='pending'?'queued':'syncing'}
+  }else{error.value=false;notice.value=next.state==='pending'?'starting':'syncing'}
  }
  function schedule(){clearTimeout(timer);if(valid()&&visible())timer=setTimeout(()=>void check(),Math.min(300000,pollMs*2**Math.min(failures,4)))}
  async function check(){
@@ -74,8 +78,8 @@ export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false)
  // Sync telemetry must never hold up local publication reads, even if it hangs or is denied.
  async function pollJob(){
   if(!valid()||jobChecking||!job.value)return
-  if(!(active.value||job.value.state==='cancelled'&&(!job.value.sharedState||job.value.sharedState==='waiting')&&Date.now()-lastJobRead>=30000))return
-  jobChecking=true;lastJobRead=Date.now();const polledId=job.value.id
+  if(!active.value)return
+  jobChecking=true;const polledId=job.value.id
   try{
    const next=await getCollectedSyncJob(polledId,controller.signal)
    if(valid()&&job.value?.id===polledId){accept(next);flush()}
@@ -85,7 +89,7 @@ export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false)
  }
  async function request(){
   if(!valid()||submitting.value)return
-  submitting.value=true;error.value=false
+  submitting.value=true;error.value=false;startupChecks=0
   try{
    const status=await getCollectedSyncStatus(controller.signal);if(!valid())return
    if(!status.allowed||!status.enabled){notice.value='sync_unavailable';error.value=true;return}
@@ -95,7 +99,7 @@ export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false)
   finally{if(!disposed&&isCurrentSession(session))submitting.value=false}
  }
  function wake(){clearTimeout(timer);if(visible())void check()}
- const off=onSessionReset(()=>{controller.abort();clearTimeout(timer);job.value=undefined;pending=undefined;notice.value='';automatic.value=false;submitting.value=false})
+ const off=onSessionReset(()=>{controller.abort();clearTimeout(timer);clearTimeout(startupTimer);job.value=undefined;pending=undefined;notice.value='';automatic.value=false;submitting.value=false})
  watch(list.disabled,(busy,wasBusy)=>{
   if(wasBusy&&!busy&&awaitingReload){
    // Retry on the next local check if the query failed and retained the old rows.
@@ -106,13 +110,13 @@ export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false)
   flush()
  })
  onActivated(()=>{inactive=false;void check()})
- onDeactivated(()=>{inactive=true;clearTimeout(timer)})
+ onDeactivated(()=>{inactive=true;clearTimeout(timer);clearTimeout(startupTimer)})
  onMounted(()=>{
   document.addEventListener('visibilitychange',wake);window.addEventListener('online',wake);window.addEventListener('offline',wake)
   void check()
-  void (async()=>{try{const status=await getCollectedSyncStatus(controller.signal);if(valid()&&!job.value&&!submitting.value&&status?.allowed&&status.job)accept(status.job,true)}catch{/* Local lists remain usable when sync status is unavailable. */}})()
+  void (async()=>{try{const status=await getCollectedSyncStatus(controller.signal);if(valid()&&!job.value&&!submitting.value&&status?.allowed&&status.job)accept(status.job)}catch{/* Local lists remain usable when sync status is unavailable. */}})()
  })
- onBeforeUnmount(()=>{disposed=true;controller.abort();clearTimeout(timer);off();document.removeEventListener('visibilitychange',wake);window.removeEventListener('online',wake);window.removeEventListener('offline',wake)})
+ onBeforeUnmount(()=>{disposed=true;controller.abort();clearTimeout(timer);clearTimeout(startupTimer);off();document.removeEventListener('visibilitychange',wake);window.removeEventListener('online',wake);window.removeEventListener('offline',wake)})
  const actions={request,syncing:computed(()=>active.value||submitting.value),notice:computed(()=>notice.value),error:computed(()=>error.value),automatic:computed(()=>automatic.value)}
  provide(workbenchRefreshActions,actions)
  return actions

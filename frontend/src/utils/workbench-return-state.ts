@@ -7,6 +7,12 @@ type Saved = {role:WorkbenchRole;query:LocationQueryRaw}
 const pages=new Map<string,Saved>()
 let last:Saved|undefined
 onSessionReset(()=>{pages.clear();last=undefined})
+/** Reset every remembered queue, retaining filters and the last destination. */
+export function resetSavedWorkbenchPagination(){
+ const reset=(saved:Saved)=>{saved.query={...saved.query,page:'1',pageSize:String(DEFAULT_WORKBENCH_PAGE_SIZE)}}
+ for(const saved of pages.values())reset(saved)
+ if(last)reset(last)
+}
 function roleOf(route:Location){return route.name==='Dashboard'?'sales':route.name==='RoleWorkbench'&&isWorkbenchRole(route.params.role)?route.params.role:undefined}
 function queueOf(route:Location,role:WorkbenchRole){return typeof route.query.queue==='string'?route.query.queue:defaultWorkbenchQueue(role)}
 /** Session-only navigation state, never business rows or authorization. */

@@ -38,7 +38,7 @@ export class TimestampSchedulerService implements OnModuleInit, OnModuleDestroy 
       if(!Number.isInteger(heap)||heap<1024||heap>16384)throw Error('timestamp_worker_heap_invalid')
       // Full reconciliation builds the existing local graph. Isolate its bounded
       // heap from the HTTP server; the current test dataset exceeds Node's 4 GiB default.
-      const child = spawn(process.execPath, [`--max-old-space-size=${heap}`, actualScript, '--watch'], { cwd: actualRoot, stdio: ['ignore','inherit','inherit'], detached: false,
+      const child = spawn(process.execPath, [`--max-old-space-size=${heap}`, actualScript, '--watch'], { cwd: actualRoot, stdio: ['ignore','inherit','inherit','ipc'], detached: false,
         env: { ...workerEnv, WORKBENCH_SCHEDULE_PARENT_PID: String(process.pid) } })
       this.child = child
       const workerStopped = (reason: string) => {
@@ -63,6 +63,19 @@ export class TimestampSchedulerService implements OnModuleInit, OnModuleDestroy 
       if(this.config.get('NODE_ENV')==='production'||this.config.get('WORKBENCH_TIMESTAMP_ENVIRONMENT')==='production'||this.config.get('WORKBENCH_TIMESTAMP_WORKER_ENVIRONMENT')==='production')throw Error('timestamp_production_preflight_failed')
       this.logger.error('Timestamp scheduler path/configuration unavailable; no upstream calls started')
     }
+  }
+  /** Wake the owned worker; never launch one process per click or stop an active cycle. */
+  wake() {
+    if(this.stopping)return
+    if(!this.child){
+      if(this.restartTimer)clearTimeout(this.restartTimer)
+      this.restartTimer=undefined
+      this.onModuleInit()
+      return
+    }
+    if(this.child.connected)this.child.send?.({type:'sync-now'}, error=>{
+      if(error)this.logger.warn('Timestamp wake unavailable; durable start intent retained')
+    })
   }
   private scheduleRestart() {
     if (this.stopping || this.restartTimer) return

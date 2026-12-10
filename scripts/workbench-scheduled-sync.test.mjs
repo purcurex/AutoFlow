@@ -232,12 +232,12 @@ test('retries a failed publication locally before starting another source cycle'
  assert.ok(!recovery.events.includes('authenticate'))
  assert.ok(ENTITIES.every(entity=>!recovery.events.includes(entity)))
 })
-test('manual requests bypass the ordinary slot but preserve failure backoff',async()=>{
+test('manual requests bypass both ordinary slots and automatic failure backoff',async()=>{
  for(const failed of [false,true]){
   const {options,events}=fixture({state:{lastStatus:failed?'failed':'succeeded',failureCount:failed?1:0,nextAttemptAt:'2026-11-18T04:00:00Z'}})
   const make=options.db.createQueryRunner;options.db.createQueryRunner=()=>{const q=make(),query=q.query;q.query=async(sql,args)=>sql.startsWith('SELECT id,state,not_before FROM hz_fop_manual_sync_requests')?[{id:'manual',state:'pending'}]:sql.includes('hz_fop_manual_sync_requests')?[]:query(sql,args);return q}
   const result=await runScheduledCycle(options)
-  assert.equal(result.status,failed?'not_due':'succeeded');assert.equal(events.includes('authenticate'),!failed)
+  assert.equal(result.status,'succeeded');assert.equal(events.includes('authenticate'),true)
  }
 })
 test('manual receipt persists progress and ends failed when source preparation fails',async()=>{
@@ -251,23 +251,32 @@ test('manual receipt persists progress and ends failed when source preparation f
  assert.ok(updates.some(([sql,args])=>sql.includes('SET result=')&&JSON.parse(args[1]).errorCode==='timestamp_source_unauthorized'))
  assert.ok(updates.some(([sql,args])=>sql.includes('finished_at=')&&args[1]==='failed'))
 })
-test('waits for the persisted merged deadline without authenticating',async()=>{
+test('old delayed manual intents become immediately eligible',async()=>{
  const f=fixture({state:{lastStatus:'succeeded',lastAttemptAt:'2026-11-18T01:55:00Z',nextAttemptAt:'2026-11-18T02:30:00Z'}})
  const make=f.options.db.createQueryRunner;f.options.db.createQueryRunner=()=>{const q=make(),query=q.query;q.query=async(sql,args)=>sql.startsWith('SELECT id,state')?[{id:'merged',state:'pending',not_before:'2026-11-18T02:05:00Z'}]:sql.includes('hz_fop_manual_sync_requests')?[]:query(sql,args);return q}
- const result=await runScheduledCycle(f.options);assert.equal(result.status,'not_due');assert.ok(!f.events.includes('authenticate'))
+ const result=await runScheduledCycle(f.options);assert.equal(result.status,'succeeded');assert.ok(f.events.includes('authenticate'))
 })
-test('automatic work also observes ten minutes between starts',async()=>{
+test('automatic work starts when due and idle without a ten minute gap',async()=>{
  const f=fixture({state:{lastStatus:'succeeded',lastAttemptAt:'2026-11-18T01:55:00Z',nextAttemptAt:'2026-11-18T02:00:00Z'}})
- const result=await runScheduledCycle(f.options);assert.equal(result.status,'not_due');assert.ok(!f.events.includes('authenticate'))
+ const result=await runScheduledCycle(f.options);assert.equal(result.status,'succeeded');assert.ok(f.events.includes('authenticate'))
 })
 test('skips an expired automatic slot after downtime without calling FOP',async()=>{
  const f=fixture({state:{lastStatus:'succeeded',lastAttemptAt:'2026-11-18T00:00:00Z',lastFinishedAt:'2026-11-18T00:05:00Z',nextAttemptAt:'2026-11-18T00:30:00Z'}})
  const result=await runScheduledCycle(f.options);assert.equal(result.status,'not_due');assert.ok(!f.events.includes('authenticate'));assert.equal(result.nextAttemptAt,'2026-11-18T03:00:00.000Z')
 })
-test('the overrun timer counts from cycle start, including claim and setup time',async()=>{
- const f=fixture();let clockReads=0,delay
- await runScheduledCycle({...f.options,now:()=>new Date(now().getTime()+(clockReads++?120000:0)),scheduleOverrun:(_fn,ms)=>{delay=ms;return()=>{}}})
- assert.equal(delay,480000)
+test('a long live cycle has one shared ID and does not create or cancel successors',async()=>{
+ const f=fixture();let reads=0
+ const result=await runScheduledCycle({...f.options,now:()=>new Date(now().getTime()+(reads++?20*60000:0))})
+ assert.equal(result.status,'succeeded');assert.ok(result.activeJobId)
+ assert.ok(!f.events.some(sql=>sql.includes("state='cancelled'")))
+ assert.ok(f.writes.every(state=>state.activeJobId===result.activeJobId))
+})
+test('manual run spanning 16:00 consumes that automatic slot without a successor',async()=>{
+ const f=fixture();let time=new Date('2026-12-10T07:55:00Z')
+ const result=await runScheduledCycle({...f.options,now:()=>time,runEntity:async()=>{time=new Date('2026-12-10T08:08:00Z');return{state:'applied'}}})
+ assert.equal(result.nextAttemptAt,'2026-12-10T09:00:00.000Z')
+ const next=fixture({state:result});const again=await runScheduledCycle({...next.options,now:()=>time})
+ assert.equal(again.status,'not_due');assert.ok(!next.events.includes('authenticate'))
 })
 
 test('publishes frontend data only after all entities and catalogues finish', async () => {

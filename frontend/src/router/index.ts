@@ -1,3 +1,4 @@
+import {onPaginationRestart,resetPaginationLocation,acknowledgePaginationReset} from '@/utils/workbench-pagination-reset'
 import { getWorkbenchQueryVersion } from '@/api/workbench-replica'
 import { hasRetainedWorkbench, discardRetainedWorkbench } from '@/utils/retained-workbench'
 import { rememberWorkbenchLocation, restoreWorkbenchLocation } from '@/utils/workbench-return-state'
@@ -174,7 +175,16 @@ const router = createRouter({
   routes
 })
 
+let navigationPending=false
+onPaginationRestart(()=>{
+  if(navigationPending||approvalNavigationBlocked())return
+  const route=router.currentRoute.value,reset=resetPaginationLocation(route)
+  if(reset)void router.replace(reset).catch(()=>undefined)
+  else acknowledgePaginationReset(route)
+})
+
 router.beforeEach(async (to, _from, next) => {
+  navigationPending=true
   if (approvalNavigationBlocked()) { next(false); return }
   const mobile = isMobilePath(to.path)
   if (to.path === '/m/settings') return next({path:'/m/me',replace:true})
@@ -217,6 +227,8 @@ router.beforeEach(async (to, _from, next) => {
       try { const version=await getWorkbenchQueryVersion(); if(!version.available)discardRetainedWorkbench() }
       catch { discardRetainedWorkbench() } // Fresh view still reports local failures; never expose unchecked retained rows.
     }
+    const paginationReset=resetPaginationLocation(to)
+    if(paginationReset)return next(paginationReset)
     next()
   } catch (cause) {
     const error = cause as { statusCode?: number; status?: number; response?: { status?: number } }
@@ -228,7 +240,11 @@ router.beforeEach(async (to, _from, next) => {
   }
 })
 
-router.afterEach((to, _from, failure) => { if (!failure) rememberWorkbenchLocation(to) })
+router.afterEach((to, _from, failure) => {
+  navigationPending=false
+  if(!failure){acknowledgePaginationReset(to);rememberWorkbenchLocation(to)}
+})
+router.onError(()=>{navigationPending=false})
 
 // Approval may open while an earlier navigation is awaiting access checks or a lazy route.
 // Recheck after those async steps, immediately before Vue commits the destination.

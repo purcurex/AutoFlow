@@ -1,3 +1,4 @@
+import {observePaginationRestart} from '@/utils/workbench-pagination-reset'
 import { localQueryRetryDelay } from '@/api/fop-access'
 import { computed, shallowRef } from 'vue'
 import { getWorkbenchAccess, type WorkbenchAccess } from '@/api/workbench-access'
@@ -22,6 +23,7 @@ export async function refreshWorkbenchAccess() {
       assertCurrentSession(session)
       if (request !== requestId) throw new Error('Workbench access request superseded')
       const orderedAccess = { ...result, roles: workbenchRoles.filter(role => result.roles.includes(role)) }
+      observePaginationRestart(result.paginationResetVersion)
       access.value = orderedAccess
       return orderedAccess
     } catch (cause) {

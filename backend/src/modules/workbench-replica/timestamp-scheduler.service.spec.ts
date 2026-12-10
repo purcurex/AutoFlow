@@ -64,7 +64,7 @@ it('uses the configured bounded heap and leaves safe worker diagnostics visible'
  const child=Object.assign(new EventEmitter(),{kill:jest.fn()});(spawn as jest.Mock).mockReturnValue(child)
  new TimestampSchedulerService(config({...enabled,WORKBENCH_TIMESTAMP_WORKER_HEAP_MB:'4096'})).onModuleInit()
  expect((spawn as jest.Mock).mock.calls[0][1][0]).toBe('--max-old-space-size=4096')
- expect((spawn as jest.Mock).mock.calls[0][2].stdio).toEqual(['ignore','inherit','inherit'])
+ expect((spawn as jest.Mock).mock.calls[0][2].stdio).toEqual(['ignore','inherit','inherit','ipc'])
 })
 it('isolates a production collector from the local development web process',()=>{
  const child=Object.assign(new EventEmitter(),{kill:jest.fn()});(spawn as jest.Mock).mockReturnValue(child)
@@ -72,4 +72,10 @@ it('isolates a production collector from the local development web process',()=>
  new TimestampSchedulerService(config({...enabled,NODE_ENV:'development',WORKBENCH_TIMESTAMP_WORKER_ENVIRONMENT:'production'})).onModuleInit()
  expect((spawn as jest.Mock).mock.calls[0][2].env).toMatchObject({NODE_ENV:'production',WORKBENCH_TIMESTAMP_ENVIRONMENT:'production'})
  expect((execFileSync as jest.Mock).mock.calls[0][2].env).toMatchObject({NODE_ENV:'production',WORKBENCH_TIMESTAMP_ENVIRONMENT:'production'})
+})
+
+it('wakes the existing worker without spawning a successor',()=>{
+ const child=Object.assign(new EventEmitter(),{connected:true,send:jest.fn(),kill:jest.fn()});(spawn as jest.Mock).mockReturnValue(child)
+ const service=new TimestampSchedulerService(config(enabled));service.onModuleInit();service.wake();service.wake()
+ expect(spawn).toHaveBeenCalledTimes(1);expect(child.send).toHaveBeenCalledWith({type:'sync-now'},expect.any(Function))
 })

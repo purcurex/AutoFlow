@@ -90,3 +90,10 @@ it('retains authorized dashboard counts across temporary local failures but not 
  vi.mocked(getAnalyticsCacheScope).mockResolvedValue({cacheable:true,version:'data2',authorizationVersion:'auth2'})
  await expect(getWorkbenchDashboardCounts()).rejects.toMatchObject({statusCode:503})
 })
+
+it('manual force bypasses both count memo and the nested list cache',async()=>{
+ rememberWorkbenchCount({queue:'review',page:1,pageSize:100},98,captureSession())
+ const counts=await getWorkbenchDashboardCounts({force:true})
+ expect(counts.queues.review).toBe(0)
+ expect(getFopOrders).toHaveBeenCalledWith({queue:'review',page:1,pageSize:1,projection:'count',refresh:true})
+})

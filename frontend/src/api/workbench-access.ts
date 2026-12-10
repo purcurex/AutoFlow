@@ -6,7 +6,7 @@ export interface BusinessScope { role: 'none' | 'admin' | 'department_manager' |
 export const accountRoles = ['administrator', 'department_manager', 'salesperson', 'collaboration'] as const
 export type AccountRole = typeof accountRoles[number]
 export interface AccountAccessInput { accountRole: AccountRole; businessScope: BusinessScope; workbenchRoles: WorkbenchRole[] }
-export interface WorkbenchAccess { roles: WorkbenchRole[]; isAdmin: boolean; businessRole?: BusinessScope['role']; businessDepartment?: { id: string; name: string | null } | null; defaultProcurementView?: 'fulfillment' | 'purchase'; chartVisibility?: Record<ChartId, boolean> }
+export interface WorkbenchAccess { paginationResetVersion?: number; roles: WorkbenchRole[]; isAdmin: boolean; businessRole?: BusinessScope['role']; businessDepartment?: { id: string; name: string | null } | null; defaultProcurementView?: 'fulfillment' | 'purchase'; chartVisibility?: Record<ChartId, boolean> }
 export interface WorkbenchAccount {
   id: string; displayId: string; email: string; username: string
   role: 'admin' | 'user'; workbenchRoles: WorkbenchRole[]

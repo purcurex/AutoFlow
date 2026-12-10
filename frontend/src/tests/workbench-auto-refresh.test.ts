@@ -85,30 +85,33 @@ it('shows a short completion notice without error or pending record counts',asyn
  vi.mocked(getCollectedSyncStatus).mockResolvedValue({allowed:true,enabled:true,job:{id:'done',state:'succeeded',pendingProjection:761,entities:[]}})
  const {w}=setup();await flushPromises();expect(w.text()).toContain('采集完成');expect(w.text()).not.toContain('761');expect(w.find('.sync-notice').exists()).toBe(false);w.unmount()
 })
-it('keeps the queued successor when an older running job poll completes late',async()=>{
+it('keeps the newer start receipt when an older running job poll completes late',async()=>{
  vi.mocked(getCollectedSyncStatus).mockResolvedValue({allowed:true,enabled:true,job:{id:'old',state:'running',entities:[]}})
  let resolve!:(v:any)=>void;vi.mocked(getCollectedSyncJob).mockImplementationOnce(()=>new Promise(r=>resolve=r))
  const {w}=setup();await flushPromises();await vi.advanceTimersByTimeAsync(60000)
  vi.mocked(requestCollectedSync).mockResolvedValue({id:'next',state:'pending',entities:[]});await w.get('button').trigger('click');await flushPromises()
- resolve({id:'old',state:'succeeded',entities:[]});await flushPromises();expect(w.text()).toContain('已排队');expect(w.text()).not.toContain('采集完成');w.unmount()
+ resolve({id:'old',state:'succeeded',entities:[]});await flushPromises();expect(w.text()).toContain('启动中');expect(w.text()).not.toContain('采集完成');w.unmount()
 })
 it('stops polling a cancelled queue receipt without resubmitting or claiming completion',async()=>{
  vi.mocked(getCollectedSyncStatus).mockResolvedValue({allowed:true,enabled:true,job:{id:'expired',state:'cancelled' as any,sharedState:'waiting' as any,entities:[]}})
- const {w,reload}=setup();await flushPromises();expect(w.text()).toContain('等待自动同步');expect(w.text()).not.toContain('采集完成')
+ const {w,reload}=setup();await flushPromises();expect(w.text()).toContain('未启动');expect(w.text()).not.toContain('采集完成')
  await vi.advanceTimersByTimeAsync(15000);expect(getCollectedSyncJob).not.toHaveBeenCalled();expect(requestCollectedSync).not.toHaveBeenCalled();expect(reload).not.toHaveBeenCalled();w.unmount()
 })
 
-it('follows the shared collection replacing an expired receipt without resubmission',async()=>{
- vi.mocked(getCollectedSyncStatus).mockResolvedValue({allowed:true,enabled:true,job:{id:'merged',state:'cancelled',sharedState:'running',entities:[]} as any})
- vi.mocked(getCollectedSyncJob).mockResolvedValue({id:'merged',state:'cancelled',sharedState:'completed',entities:[]} as any)
- const {w}=setup();await flushPromises();expect(w.text()).toContain('同步进行中');expect(w.text()).not.toContain('取消')
- await vi.advanceTimersByTimeAsync(60000);await flushPromises();expect(w.text()).toContain('采集完成');expect(requestCollectedSync).not.toHaveBeenCalled();w.unmount()
+it('shows the current shared task as syncing when another user already started it',async()=>{
+ vi.mocked(getCollectedSyncStatus).mockResolvedValue({allowed:true,enabled:true,job:{id:'shared',state:'running',entities:[]}})
+ vi.mocked(requestCollectedSync).mockResolvedValue({id:'shared',state:'running',entities:[]})
+ const {w}=setup();await flushPromises();expect(w.text()).toContain('同步进行中')
+ await w.get('button').trigger('click');await flushPromises();expect(w.text()).toContain('同步进行中');expect(w.text()).not.toContain('排队');w.unmount()
 })
-it('checks deferred shared work on the reduced local-check cadence and follows it once running',async()=>{
- vi.mocked(getCollectedSyncStatus).mockResolvedValue({allowed:true,enabled:true,job:{id:'deferred',state:'cancelled',sharedState:'waiting',entities:[]} as any})
- vi.mocked(getCollectedSyncJob).mockResolvedValueOnce({id:'deferred',state:'cancelled',sharedState:'running',entities:[]} as any).mockResolvedValueOnce({id:'deferred',state:'cancelled',sharedState:'completed',entities:[]} as any)
- const {w}=setup();await flushPromises();await vi.advanceTimersByTimeAsync(59999);expect(getCollectedSyncJob).not.toHaveBeenCalled()
- await vi.advanceTimersByTimeAsync(1);expect(w.text()).toContain('同步进行中');await vi.advanceTimersByTimeAsync(60000);expect(w.text()).toContain('采集完成');expect(requestCollectedSync).not.toHaveBeenCalled();w.unmount()
+it('bounds quick startup confirmations and never polls an old cancelled receipt',async()=>{
+ vi.mocked(getCollectedSyncStatus).mockResolvedValue({allowed:true,enabled:true,job:{id:'start',state:'pending',entities:[]}})
+ vi.mocked(getCollectedSyncJob).mockResolvedValue({id:'start',state:'pending',entities:[]})
+ const {w}=setup();await flushPromises();await vi.advanceTimersByTimeAsync(6000);expect(getCollectedSyncJob).toHaveBeenCalledTimes(3)
+ await vi.advanceTimersByTimeAsync(53000);expect(getCollectedSyncJob).toHaveBeenCalledTimes(3)
+ vi.mocked(getCollectedSyncJob).mockResolvedValue({id:'start',state:'cancelled',entities:[]})
+ await vi.advanceTimersByTimeAsync(1000);expect(w.text()).toContain('未启动')
+ await vi.advanceTimersByTimeAsync(180000);expect(getCollectedSyncJob).toHaveBeenCalledTimes(4);expect(requestCollectedSync).not.toHaveBeenCalled();w.unmount()
 })
 
 it('recovers an initial version conflict without a replica, after publication, using only local reads',async()=>{
