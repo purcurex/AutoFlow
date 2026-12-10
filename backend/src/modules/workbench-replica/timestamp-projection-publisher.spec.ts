@@ -26,7 +26,7 @@ integration('ordinary timestamp atomic local publication',()=>{
  const order=(id:string,owner='7')=>({id,billno:'SO'+id,hzkj_operator_id:owner,hzkj_customer_id:'8',billstatus:'C',hzkj_orders_billentry:[]})
  const dispatch=(id:string,root='1')=>({id,billno:'D'+id,org_id:'100000',hzkj_order_no:'SO'+root,hzkj_customer_id:'8',billstatus:'C',hzkj_logistics_orderno:'TRACK'+id,hzkj_logisticstrackentry:[]})
  const purchase=(root='1')=>({id:'80',billno:'P80',org_id:'100000',billstatus:'C',hzkj_cancelstatus:'A',hzkj_pay_status:'0',hzkj_purchase_channel:'2',hzkj_billentry:[{id:'81',hzkj_salbillnumber:'SO'+root,hzkj_qty:'2'}]})
- async function capture(entity:string,raws:any[]){const s={...scope,entityCode:entity};const prior=await db.query('SELECT 1 FROM hz_fop_timestamp_state WHERE batch_id=$1 AND entity_code=$2',[scope.batchId,entity]);return new TimestampPagedSync(new TimestampPostgresStore(db),{assertReady:()=>{},page:async()=>({scope:s,rows:raws.map(raw=>({id:raw.id,companyId:'100000',createdAt:'2026-11-15T00:00:00Z',modifiedAt:'2026-11-15T00:01:00Z',raw})),totalCount:raws.length,lastPage:true})},()=> new Date(Date.parse('2026-11-15T00:06:00Z')+(++tick)*1000).toISOString()).run(s,prior.length?'reconcile':'initialize')}
+ async function capture(entity:string,raws:any[]){const s={...scope,entityCode:entity};const prior=await db.query('SELECT 1 FROM hz_fop_timestamp_state WHERE batch_id=$1 AND entity_code=$2',[scope.batchId,entity]);return new TimestampPagedSync(new TimestampPostgresStore(db),{assertReady:()=>{},page:async(_scope,query)=>({scope:s,rows:raws.slice((query.pageNo-1)*query.pageSize,query.pageNo*query.pageSize).map(raw=>({id:raw.id,companyId:'100000',createdAt:'2026-11-15T00:00:00Z',modifiedAt:'2026-11-15T00:01:00Z',raw})),totalCount:raws.length,lastPage:query.pageNo*query.pageSize>=raws.length})},()=> new Date(Date.parse('2026-11-15T00:06:00Z')+(++tick)*1000).toISOString()).run(s,prior.length?'reconcile':'initialize')}
  const rows=(table:string)=>db.query('SELECT * FROM '+table+' WHERE batch_id=$1',[scope.batchId])
  it('advances the read version only with committed read-model changes, not no-change captures',async()=>{
   await capture('hzkj_orders',[order('1')])
@@ -37,6 +37,23 @@ integration('ordinary timestamp atomic local publication',()=>{
   await capture('hzkj_orders',[order('1')]);expect(await version()).toBe(first);expect(await readVersion()).toBe(published)
   await capture('hzkj_orders',[{...order('1'),hzkj_orderstatus:'3'}]);expect(Number(await version())).toBeGreaterThan(Number(first))
  })
+ it('publishes across pending payload pages and preserves stored order columns while reassigning both roots',async()=>{
+  const headers=Array.from({length:201},(_,index)=>order(String(index+1)))
+  await capture('hzkj_orders',headers)
+  await db.query("UPDATE hz_fop_collected_orders SET search_text='preserve-search',total_amount=987.65,country_code='US' WHERE batch_id=$1 AND source_id IN ('1','201')",[scope.batchId])
+  const dispatches=Array.from({length:201},(_,index)=>dispatch(String(index+1),String(index+1)))
+  await capture('hzkj_deliver_bill',dispatches)
+  await capture('hzkj_deliver_bill',[dispatch('1','201')])
+  const stored=await db.query("SELECT source_id,search_text,total_amount,country_code,display FROM hz_fop_collected_orders WHERE batch_id=$1 AND source_id IN ('1','201') ORDER BY source_id",[scope.batchId])
+  expect(stored.map(({display:_display,...columns}:any)=>columns)).toEqual([
+   {source_id:'1',search_text:'preserve-search',total_amount:'987.65',country_code:'US'},
+   {source_id:'201',search_text:'preserve-search',total_amount:'987.65',country_code:'US'},
+  ])
+  expect(stored[0].display.dispatchDocuments).toEqual([])
+  expect(stored[1].display.dispatchDocuments.map((d:any)=>d.id).sort()).toEqual(['1','201'])
+  expect((await rows('hz_fop_timestamp_projection_tasks')).every((task:any)=>task.state==='applied')).toBe(true)
+  expect(await db.query('SELECT count(*)::int n FROM hz_fop_order_relation_paths p JOIN hz_fop_collected_chains c ON c.dataset_id=p.dataset_id WHERE c.batch_id=$1',[scope.batchId])).toEqual([{n:201}])
+ },30000)
  beforeAll(async()=>{
   db=await new DataSource({type:'postgres',host:'127.0.0.1',port:55432,username:'autoflow_demo',database,password:process.env.TIMESTAMP_PROJECTION_TEST_PASSWORD??readFileSync(resolve(__dirname,'../../../../.runtime/local-demo/database-password'),'utf8').trim(),synchronize:false}).initialize()
   const [{ready}]=await db.query("SELECT to_regclass('hz_fop_timestamp_state') IS NOT NULL AS ready");const [{projected}]=await db.query("SELECT to_regclass('hz_fop_exception_versions') IS NOT NULL AS projected")

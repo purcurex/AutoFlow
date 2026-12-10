@@ -290,6 +290,10 @@ export class ListLeadsQueryDto extends ListWorkflowsQueryDto {
 
 export class ListOutreachTasksQueryDto extends ListWorkflowsQueryDto {
   @IsOptional()
+  @IsIn(OUTREACH_CHANNELS)
+  channel?: OutreachChannel
+
+  @IsOptional()
   @IsIn(OUTREACH_STATUSES)
   status?: OutreachStatus
 

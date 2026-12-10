@@ -2,6 +2,7 @@ import { config } from 'dotenv'
 import { resolve } from 'path'
 import { DataSource } from 'typeorm'
 import { environmentFiles } from '../config/env-files'
+import { databaseLoggingOptions } from './slow-query-logger'
 
 for (const file of environmentFiles()) config({ path: resolve(process.cwd(), file), override: false })
 
@@ -20,7 +21,7 @@ const AppDataSource = new DataSource({
   migrationsTableName: 'typeorm_migrations',
   migrationsTransactionMode: 'each',
   synchronize: false,
-  logging: process.env.NODE_ENV === 'development',
+  ...databaseLoggingOptions(process.env.NODE_ENV, process.env.DB_SLOW_QUERY_MS),
 })
 
 export default AppDataSource

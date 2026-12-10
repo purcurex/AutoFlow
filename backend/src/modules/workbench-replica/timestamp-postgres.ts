@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
+import { canonicalPayloadDigest } from './canonical-payload-digest'
 import { DataSource, QueryRunner } from 'typeorm'
 import { publishFulfillmentPage, publishRelatedTimestampPage, publishTimestampProjections, type PublicationProgress } from './timestamp-projection-publisher'
 import { TIMESTAMP_PROJECTION_KINDS } from './timestamp-projection-normalizer'
@@ -11,12 +12,7 @@ import { sourceTime, type TimestampScope, type TimestampSession, type TimestampS
 
 type Row=Record<string,any>
 const mergeCounts=()=>({inserted:0,updated:0,unchanged:0,sameTimeChanged:0,keptNewer:0})
-function canonical(value:unknown):string {
- if(Array.isArray(value))return '['+value.map(canonical).join(',')+']'
- if(value&&typeof value==='object')return '{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonical((value as Row)[k])).join(',')+'}'
- return JSON.stringify(value)
-}
-export const timestampPayloadDigest=(v:unknown)=>createHash('sha256').update(canonical(v)).digest('hex')
+export const timestampPayloadDigest=canonicalPayloadDigest
 
 /** One session lock covers capture and merge. A crashed process loses its lock, never its W. */
 export class TimestampPostgresStore implements TimestampStore {

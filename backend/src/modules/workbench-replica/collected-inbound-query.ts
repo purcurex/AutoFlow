@@ -42,7 +42,10 @@ export function collectedInboundQuery(batchId:string,employeeIds:readonly string
  return {cte,from:`${from} WHERE n.status ${query.status?'='+bind(query.status):"IN ('pending','partial')"}`,unclassifiedFrom:`${from} WHERE n.status='unknown'`,unclassifiedParams,params}
 }
 
-/** Count, quantities and page membership share one PostgreSQL statement snapshot. */
+/** Count, quantities and page membership share one PostgreSQL statement snapshot.
+ * Materialize receipt identity pairs before the page join so sorting never carries all
+ * receipt line JSON or full documents; only current-page notices load their raw fields.
+ */
 export function collectedInboundPage(batchId:string,employeeIds:readonly string[]|null,query:Record<string,any>,page:number,pageSize:number){
  const q=collectedInboundQuery(batchId,employeeIds,query),params=[...q.params]
  const parcel=query.view==='parcel'
@@ -66,12 +69,18 @@ export function collectedInboundPage(batchId:string,employeeIds:readonly string[
   SELECT l.order_id,jsonb_agg(jsonb_build_object('id',line_id,'demandQuantity',demand_qty,'purchaseQuantity',purchase_qty,'inboundQuantity',received_qty,
    'pendingQuantity',CASE WHEN demand_qty IS NULL OR received_qty IS NULL THEN NULL ELSE greatest(demand_qty-received_qty,0) END,'rawPurchaseStatus',state) ORDER BY line_id) inbound_lines
   FROM physical_lines l JOIN page p ON p.order_id=l.order_id GROUP BY l.order_id
- ), receipt_links AS (
-  SELECT l->>'sourceOrderId' order_id,jsonb_agg(DISTINCT jsonb_build_object('id',e.source_id,'number',e.display->>'number',
-   'shippedAt',e.raw->>'hzkj_shipping_time','carrier',e.raw->>'hzkj_logistics_company','trackingNumber',e.raw->>'hzkj_waybill_number')) notices
+ ), receipt_order_links AS MATERIALIZED (
+  SELECT DISTINCT l->>'sourceOrderId' order_id,e.source_id notice_id
   FROM hz_fop_collected_entities e CROSS JOIN LATERAL jsonb_array_elements(e.display->'lines') l
   WHERE e.batch_id=$1 AND e.entity_type='receipt_notice' AND e.display->'association'->>'state'='verified'
-   AND e.display->>'rawCancelStatus'='A' AND l->>'sourceOrderId' IN (SELECT order_id FROM page) GROUP BY l->>'sourceOrderId'
+   AND e.display->>'rawCancelStatus'='A'
+ ), receipt_page_links AS MATERIALIZED (
+  SELECT l.* FROM receipt_order_links l JOIN page p ON p.order_id=l.order_id
+ ), receipt_links AS (
+  SELECT l.order_id,jsonb_agg(DISTINCT jsonb_build_object('id',e.source_id,'number',e.display->>'number',
+   'shippedAt',e.raw->>'hzkj_shipping_time','carrier',e.raw->>'hzkj_logistics_company','trackingNumber',e.raw->>'hzkj_waybill_number')) notices
+  FROM receipt_page_links l JOIN hz_fop_collected_entities e ON e.batch_id=$1 AND e.entity_type='receipt_notice' AND e.source_id=l.notice_id
+  GROUP BY l.order_id
  ) SELECT
   ${parcel?`(SELECT count(*)::int FROM parcels) parcel_total,coalesce((SELECT jsonb_agg(p ORDER BY p.shipped_at ${direction} NULLS LAST,p.parcel_key) FROM parcel_page p),'[]'::jsonb) parcels,`:''}
   (SELECT row_to_json(t) FROM (SELECT count(*)::int total,sum(quantity) quantity,sum(inbound_quantity) inbound_quantity,sum(pending_quantity) pending_quantity FROM matched) t) counts,

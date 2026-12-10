@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import DepartmentColorLegend from '@/components/charts/DepartmentColorLegend.vue'
 import { departmentChartColor } from '@/utils/department-chart-colors'
+import { employeeIdentityColor } from '@/utils/employee-chart-colors'
 
 import { isMobileQueryMode } from '@/mobile/query-mode'
 const mobileReadOnly=isMobileQueryMode()
@@ -150,7 +151,7 @@ function chartOption(group?:string){
  return {tooltip:{trigger:'axis',confine:true,formatter:(items:any[])=>freightTooltip(items,rows)},
   legend:{type:'scroll',bottom:0},grid:{left:75,right:24,top:25,bottom:65},xAxis:{type:'category',data:d.periods.map(p=>p.label)},
   yAxis:{type:'value',axisLabel:{formatter:(v:number)=>v.toLocaleString(String(locale.value))}},
-  series:d.query.dimension==='country'&&!group?freightCountrySeries(rows,compare.value):rows.map(s=>({id:s.id,name:d.query.dimension==='carrier'?logisticsProviderName(s.label):s.label,...(d.query.dimension==='department'?{itemStyle:{color:departmentChartColor(s.label)},lineStyle:{color:departmentChartColor(s.label)}}:{}),type:group&&!compare.value?'line':'bar',...freightBarLayout,data:s.values.map(v=>compare.value?v.delta===null?null:Number(v.delta):Number(v.amount)),emphasis:{focus:'series'}}))}
+  series:d.query.dimension==='country'&&!group?freightCountrySeries(rows,compare.value):rows.map(s=>({id:s.id,name:d.query.dimension==='carrier'?logisticsProviderName(s.label):s.label,...(d.query.dimension==='department'?{itemStyle:{color:departmentChartColor(s.label)},lineStyle:{color:departmentChartColor(s.label)}}:d.query.dimension==='owner'?{itemStyle:{color:employeeIdentityColor(s.id)},lineStyle:{color:employeeIdentityColor(s.id)}}:{}),type:group&&!compare.value?'line':'bar',...freightBarLayout,data:s.values.map(v=>compare.value?v.delta===null?null:Number(v.delta):Number(v.amount)),emphasis:{focus:'series'}}))}
 }
 const fixedAxis=computed(()=>{
  const d=data.value;if(!d||!d.query.monthOf&&!d.query.range)return undefined

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch, type Component } from 'vue'
+import { computed, onBeforeUnmount, ref, watch, type Component } from 'vue'
 import {
   CheckCircle2,
   ExternalLink,
@@ -15,20 +15,26 @@ import {
   RotateCcw,
   Send,
   SkipForward,
-  Store,
 } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { isMobilePath } from '@/mobile/navigation'
-import { useAutoFlowStore } from '@/stores'
-import { useCrmMockStore } from '@/stores/crm-mock'
+import { autoflowApi, type OutreachTask } from '@/api/autoflow'
+import { opportunitiesApi, opportunityError, type FopCustomer } from '@/api/opportunities'
+import CustomerDirectory from '@/components/customers/CustomerDirectory.vue'
+import FopCustomerProfile from '@/components/customers/FopCustomerProfile.vue'
+import { onSessionReset } from '@/utils/session'
+import { uiText } from '@/i18n/ui-text'
 import { AppLayout } from '@/components/layout'
 import { EmptyState, PageHeader, StatusBadge } from '@/components/ui'
 import type { OutreachChannel, OutreachStatus } from '@/api/autoflow'
 import { withReturnTo } from '@/composables/useReturnNavigation'
 
 const route = useRoute()
-const store = isMobilePath(route.path) ? useAutoFlowStore() : useCrmMockStore()
+const view=computed(()=>route.query.view==='tasks'?'tasks':'customers')
+const customerId=ref<string>(),tasks=ref<OutreachTask[]>([]),customerProfiles=ref<Record<string,FopCustomer>>({}),busy=ref(false),error=ref(''),profileError=ref(''),page=ref(1),total=ref<number|null>(null)
+let generation=0
+const stop=onSessionReset(()=>{generation++;tasks.value=[];customerProfiles.value={};customerId.value=undefined;total.value=null;busy.value=false;error.value='';profileError.value=''})
+onBeforeUnmount(()=>{generation++;stop()})
 const router = useRouter()
 const { t } = useI18n()
 const filters = ['all', 'draft', 'ready', 'sent', 'replied', 'skipped', 'failed'] as const
@@ -46,7 +52,7 @@ const channelIcons: Record<OutreachChannel, Component> = {
   other: Radio,
 }
 
-onMounted(() => store.fetchOutreachTasks())
+
 watch(
   () => [route.query.status, route.query.channel],
   ([nextStatus, nextChannel]) => {
@@ -55,10 +61,18 @@ watch(
   },
 )
 
-const tasks = computed(() => store.outreachTasks.filter((task) => (
-  (status.value === 'all' || task.status === status.value)
-  && (channel.value === 'all' || task.channel === channel.value)
-)))
+async function loadTasks(){
+ const ticket=++generation;busy.value=true;error.value='';profileError.value='';tasks.value=[];customerProfiles.value={};total.value=null
+ try{
+  const result=await autoflowApi.getOutreachTasks({page:page.value,pageSize:20,...status.value!=='all'?{status:status.value as OutreachStatus}:{},...channel.value!=='all'?{channel:channel.value as OutreachChannel}:{}})
+  if(ticket!==generation)return
+  tasks.value=result.items;total.value=result.total
+  if(result.items.length){try{const profiles=await opportunitiesApi.customersForLeads([...new Set(result.items.map(t=>t.leadId))]);if(ticket===generation)customerProfiles.value=Object.fromEntries(profiles.items.map(p=>[p.leadId,p.customer]))}catch(e){if(ticket===generation)profileError.value=opportunityError(e)}}
+ }catch(e){if(ticket===generation)error.value=opportunityError(e)}finally{if(ticket===generation)busy.value=false}
+}
+watch([view,status,channel],()=>{generation++;if(view.value==='tasks'){page.value=1;void loadTasks()}},{immediate:true})
+async function updateTask(id:string,next:OutreachStatus){if(busy.value)return;busy.value=true;error.value='';try{await autoflowApi.updateOutreachTask(id,{status:next});await loadTasks()}catch(e){error.value=opportunityError(e)}finally{busy.value=false}}
+function showCustomer(id:string){customerId.value=id;void router.replace({query:{view:'customers'}})}
 
 function filterLabel(item: string) {
   return item === 'all' ? t('outreach.allTasks') : t(`outreach.${item}`)
@@ -71,6 +85,7 @@ function channelLabel(value: string) {
 function setFilter(nextStatus: string, nextChannel = channel.value) {
   router.replace({
     query: {
+      view:'tasks',
       ...(nextStatus !== 'all' ? { status: nextStatus } : {}),
       ...(nextChannel !== 'all' ? { channel: nextChannel } : {}),
     },
@@ -94,6 +109,9 @@ function nextPrimaryAction(task: { status: string }) {
   <AppLayout>
     <div class="app-page">
       <PageHeader :eyebrow="t('outreach.eyebrow')" :title="t('outreach.title')" :description="t('outreach.description')" />
+      <nav class="segmented mb-4" :aria-label="uiText('客户沟通')"><button :class="{active:view==='customers'}" @click="router.replace({query:{view:'customers'}})">{{uiText('客户档案')}}</button><button :class="{active:view==='tasks'}" @click="router.replace({query:{view:'tasks'}})">{{uiText('沟通任务')}}</button></nav>
+      <CustomerDirectory v-if="view==='customers'" :customer-id="customerId"/>
+      <template v-else>
       <div class="notice mb-4 border-sky-500 bg-sky-50 text-sky-800 dark:bg-sky-950 dark:text-sky-200">
         <Info class="mt-0.5 h-4 w-4 shrink-0" />
         <p>{{ t('outreach.reviewHint') }}</p>
@@ -117,6 +135,9 @@ function nextPrimaryAction(task: { status: string }) {
         </label>
       </div>
 
+      <div class="flex items-center gap-2 mb-3 text-xs"><span class="mr-auto">{{total===null?'—':total}} {{uiText('条任务')}}</span><button class="btn btn-ghost" :disabled="busy||page<=1" @click="page--;loadTasks()">{{uiText('上一页')}}</button><span>{{page}}</span><button class="btn btn-ghost" :disabled="busy||total===null||page*20>=total" @click="page++;loadTasks()">{{uiText('下一页')}}</button><button class="btn btn-secondary" :disabled="busy" @click="loadTasks">{{uiText('刷新')}}</button></div>
+      <p v-if="error||profileError" role="alert" class="notice mb-3">{{error||profileError}}</p>
+      <p v-if="busy" class="mb-3 text-sm">{{uiText('正在查询…')}}</p>
       <div v-if="tasks.length" class="grid gap-4">
         <article v-for="task in tasks" :key="task.id" class="panel overflow-hidden">
           <div class="flex flex-col gap-4 border-b px-5 py-4 lg:flex-row lg:items-center lg:justify-between" style="border-color: var(--color-border)">
@@ -137,10 +158,10 @@ function nextPrimaryAction(task: { status: string }) {
               <a v-if="task.status === 'ready' && task.sendUrl" :href="task.sendUrl" target="_blank" rel="noopener noreferrer" class="btn btn-secondary">
                 <ExternalLink class="h-4 w-4" />{{ t('outreach.openChannel', { channel: channelLabel(task.channel) }) }}
               </a>
-              <button v-if="['draft','ready','failed'].includes(task.status)" class="btn btn-ghost" @click="store.updateOutreachTask(task.id, { status: 'skipped' })">
+              <button v-if="['draft','ready','failed'].includes(task.status)" class="btn btn-ghost" @click="updateTask(task.id, 'skipped')">
                 <SkipForward class="h-4 w-4" />{{ t('outreach.skip') }}
               </button>
-              <button v-if="nextPrimaryAction(task)" class="btn btn-primary" @click="store.updateOutreachTask(task.id, { status: nextPrimaryAction(task)!.status })">
+              <button v-if="nextPrimaryAction(task)" class="btn btn-primary" @click="updateTask(task.id, nextPrimaryAction(task)!.status)">
                 <component :is="nextPrimaryAction(task)!.icon" class="h-4 w-4" />{{ nextPrimaryAction(task)!.label }}
               </button>
             </div>
@@ -149,24 +170,8 @@ function nextPrimaryAction(task: { status: string }) {
           <div class="grid lg:grid-cols-[320px_minmax(0,1fr)]">
             <section class="border-b p-5 lg:border-b-0 lg:border-r" style="border-color: var(--color-border)">
               <p class="text-xs font-bold uppercase text-primary-600">{{ t('outreach.customerProfile') }}</p>
-              <RouterLink :to="withReturnTo(`/leads/${task.leadId}`, route.fullPath)" class="mt-2 block text-lg font-bold text-slate-950 hover:text-primary-600 dark:text-white dark:hover:text-primary-300">
-                {{ task.customer.name }}
-              </RouterLink>
-              <p class="mt-1 truncate text-sm text-slate-500">{{ task.customer.domain }}</p>
-              <div class="mt-4 grid grid-cols-2 gap-3 text-sm">
-                <div><p class="text-xs text-slate-500">{{ t('common.market') }}</p><p class="mt-1 font-semibold">{{ task.customer.country || t('common.unknown') }}</p></div>
-                <div><p class="text-xs text-slate-500">{{ t('common.category') }}</p><p class="mt-1 font-semibold">{{ task.customer.category || t('common.unknown') }}</p></div>
-                <div><p class="text-xs text-slate-500">{{ t('common.score') }}</p><p class="mt-1 font-bold">{{ task.customer.totalScore }}</p></div>
-                <div><p class="text-xs text-slate-500">{{ t('common.status') }}</p><StatusBadge class="mt-1" :status="task.customer.status" /></div>
-              </div>
-              <div class="mt-4 flex flex-wrap gap-2">
-                <RouterLink :to="withReturnTo(`/leads/${task.leadId}`, route.fullPath)" class="btn btn-secondary">
-                  {{ t('outreach.openCustomerProfile') }}
-                </RouterLink>
-                <a v-if="task.customer.storeUrl" :href="task.customer.storeUrl" target="_blank" rel="noopener noreferrer" class="icon-btn" :title="t('outreach.openStore')">
-                  <Store class="h-4 w-4" />
-                </a>
-              </div>
+              <template v-if="customerProfiles[task.leadId]"><FopCustomerProfile class="mt-3" :customer="customerProfiles[task.leadId]!" compact/><button class="btn btn-secondary mt-4" @click="showCustomer(customerProfiles[task.leadId]!.id)">{{t('outreach.openCustomerProfile')}}</button></template>
+              <template v-else><p class="mt-3 text-sm">{{profileError?uiText('客户档案暂不可用'):busy?uiText('正在查询…'):uiText('尚未关联可见的 FOP 客户档案')}}</p><RouterLink :to="withReturnTo(`/leads/${task.leadId}`,route.fullPath)" class="btn btn-ghost mt-3">{{uiText('查看线索')}} · {{task.leadName}}</RouterLink></template>
             </section>
 
             <section class="min-w-0 p-5">
@@ -200,7 +205,8 @@ function nextPrimaryAction(task: { status: string }) {
           </div>
         </article>
       </div>
-      <div v-else class="panel"><EmptyState :message="t('outreach.noTasks')" /></div>
+      <div v-else-if="!busy&&!error" class="panel"><EmptyState :message="t('outreach.noTasks')" /></div>
+      </template>
     </div>
   </AppLayout>
 </template>

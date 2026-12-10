@@ -164,7 +164,7 @@ export class ListFulfillmentOrdersDto extends FulfillmentOrderFiltersDto {
   @IsInt()
   @Min(1)
   @Max(2000)
-  pageSize = 1000
+  pageSize = 100
 }
 
 export class ExportFulfillmentOrdersDto extends FulfillmentOrderFiltersDto {

@@ -46,7 +46,7 @@ async function load(manual=false){
   data.value=pending;exceptionCount.value=exceptions
   revenueForceRefresh.value=manual;revenueRefreshKey.value++
   stale.value=analyticsIsStale(pending);retryAfterMs.value=stale.value?10000:undefined
-  replica.value=status.revision&&status.datasetId?{readMode:'local',datasetId:status.datasetId,revision:status.revision,sourceSyncedAt:status.sourceSyncedAt}:undefined
+  replica.value=status.revision&&status.datasetId?{readMode:'local',datasetId:status.datasetId,revision:status.revision,dataVersions:status.dataVersions,sourceSyncedAt:status.sourceSyncedAt}:undefined
  }catch(e){if(!disposed&&isCurrentSession(session)){if(isWorkbenchScopeError(e)||(e as {code?:string})?.code==='mobile_real_data_required')clearDisplay();stale.value=!!data.value;retryAfterMs.value=localQueryRetryDelay(e);error.value=(e as {code?:string})?.code==='mobile_real_data_required'?'真实业务数据尚未就绪，请联系管理员核查本地同步。':localQueryError(e,true)}}
  finally{if(!disposed&&isCurrentSession(session))busy.value=false}
 }

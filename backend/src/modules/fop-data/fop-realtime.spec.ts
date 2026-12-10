@@ -2,9 +2,10 @@ import { KingdeeFopDataProvider } from './fop-kingdee.provider'
 import { FopDataService } from './fop-data.service'
 import { FopDataProvider } from './fop-data.types'
 import { FopApprovalService } from './fop-approval.service'
+import type { ApprovalCommand } from './fop-approval.types'
 
 const identity = { tenantId: 'tenant', userId: '100' }
-const currentScope = { actorAccountId: 'account', business: { role: 'admin', departmentId: null, employeeId: null }, employeeFilter: { employeeIds: null, version: 'local-v1' } }
+const currentScope = { actorAccountId: 'account', business: { role: 'admin' as const, departmentId: null, employeeId: null }, employeeFilter: { employeeIds: null, version: 'local-v1' } }
 const config: Record<string, string> = {
   FOP_KINGDEE_QUERY_URL: 'https://offline.test/legacy', FOP_KINGDEE_SUMMARY_URL: 'https://offline.test/legacy-summary', FOP_KINGDEE_TENANT_ID: 'tenant', FOP_KINGDEE_USER_ID: '100', FOP_KINGDEE_ORGANIZATION_IDS: '10',
   FOP_KINGDEE_ACCESS_TOKEN: 'offline-token', FOP_KINGDEE_IDENTITY: 'offline-app',
@@ -310,8 +311,10 @@ it('does not launch or fall back if the proposed dedicated launch URL is missing
 describe('manual approval transport isolation', () => {
   it.each(['true', 'false'])('blocks native approval when its own switch is off, regardless of global pause %s', async paused => {
     const { provider, request } = setup({}, { FOP_KINGDEE_APPROVAL_MODE: 'native', FOP_MANUAL_APPROVAL_ENABLED: 'false', FOP_QUERIES_PAUSED: paused })
+    const command: ApprovalCommand = { tenantId: 'tenant', orderId: '1001', id: '1001', number: 'TO1', entity: 'hzkj_orders', version: 'v1', status: 'B', eligible: true, reason: null, operation: 'audit', idempotencyKey: 'a'.repeat(64), requestId: 'request', actorAccountId: 'account', currentScope }
     await expect(provider.readApprovalContext(identity, currentScope, 'review', '1001')).rejects.toMatchObject({ code: 'fop_approval_not_configured' })
-    await expect(provider.approveDocument(identity, {})).rejects.toMatchObject({ code: 'fop_approval_not_configured' })
+    await expect(provider.approveDocument(identity, command)).rejects.toMatchObject({ code: 'fop_approval_not_configured' })
+    await expect(provider.approveDocument(identity, { ...command, entity: 'hzkj_alloc_bill' })).rejects.toMatchObject({ code: 'fop_permission_denied' })
     await expect(provider.administratorIdentity(true)).rejects.toMatchObject({ code: 'fop_approval_not_configured' })
     expect(request).not.toHaveBeenCalled()
   })

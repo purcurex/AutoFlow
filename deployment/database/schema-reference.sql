@@ -1368,6 +1368,81 @@ CREATE FUNCTION public.hz_mark_relation_source() RETURNS trigger
  RETURN NULL; END $$;
 
 
+--
+-- Name: hz_query_auth_changed(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hz_query_auth_changed() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+   DECLARE changed boolean;
+   BEGIN
+    IF TG_OP='UPDATE' THEN SELECT EXISTS((SELECT to_jsonb(n) FROM new_rows n EXCEPT SELECT to_jsonb(o) FROM old_rows o) UNION (SELECT to_jsonb(o) FROM old_rows o EXCEPT SELECT to_jsonb(n) FROM new_rows n)) INTO changed;
+    ELSIF TG_OP='INSERT' THEN SELECT EXISTS(SELECT 1 FROM new_rows) INTO changed;
+    ELSIF TG_OP='DELETE' THEN SELECT EXISTS(SELECT 1 FROM old_rows) INTO changed;
+    ELSE changed:=true; END IF;
+    IF changed THEN UPDATE public.hz_local_query_revisions SET revision=revision+1 WHERE key='authorization'; END IF;
+    RETURN NULL;
+   END $$;
+
+
+--
+-- Name: hz_query_chain_changed(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hz_query_chain_changed() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+   BEGIN
+    IF TG_OP='TRUNCATE' THEN UPDATE public.hz_local_query_revisions SET revision=revision+1 WHERE key='chain-reset';
+    ELSIF TG_OP='UPDATE' THEN
+     INSERT INTO public.hz_local_query_revisions AS v(key,revision)
+     SELECT 'chain:'||r.batch_id,1 FROM (
+      (SELECT * FROM new_rows EXCEPT SELECT * FROM old_rows) UNION (SELECT * FROM old_rows EXCEPT SELECT * FROM new_rows)
+     ) r WHERE coalesce(to_jsonb(r)->>'entity_type','')<>'api_bill_relations' GROUP BY r.batch_id
+     ON CONFLICT(key) DO UPDATE SET revision=v.revision+1;
+    ELSIF TG_OP='INSERT' THEN
+     INSERT INTO public.hz_local_query_revisions AS v(key,revision) SELECT 'chain:'||r.batch_id,1 FROM new_rows r
+     WHERE coalesce(to_jsonb(r)->>'entity_type','')<>'api_bill_relations' GROUP BY r.batch_id ON CONFLICT(key) DO UPDATE SET revision=v.revision+1;
+    ELSE
+     INSERT INTO public.hz_local_query_revisions AS v(key,revision) SELECT 'chain:'||r.batch_id,1 FROM old_rows r
+     WHERE coalesce(to_jsonb(r)->>'entity_type','')<>'api_bill_relations' GROUP BY r.batch_id ON CONFLICT(key) DO UPDATE SET revision=v.revision+1;
+    END IF;
+    RETURN NULL;
+   END $$;
+
+
+--
+-- Name: hz_track_read_publication(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hz_track_read_publication() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $_$
+   DECLARE changed_sql text; scoped_sql text; key_sql text; statement_sql text;
+   BEGIN
+    IF TG_OP='TRUNCATE' THEN UPDATE public.hz_read_publication_state SET baseline_ready=false; RETURN NULL; END IF;
+    IF TG_OP='INSERT' THEN changed_sql:='SELECT to_jsonb(n) AS data FROM new_rows n';
+    ELSIF TG_OP='DELETE' THEN changed_sql:='SELECT to_jsonb(o) AS data FROM old_rows o';
+    ELSE changed_sql:='(SELECT to_jsonb(n)-''captured_at'' AS data FROM new_rows n EXCEPT SELECT to_jsonb(o)-''captured_at'' FROM old_rows o) UNION (SELECT to_jsonb(o)-''captured_at'' FROM old_rows o EXCEPT SELECT to_jsonb(n)-''captured_at'' FROM new_rows n)'; END IF;
+    SELECT 'jsonb_build_object('||string_agg(quote_literal(k)||',r.data->'||quote_literal(k),',')||')' INTO key_sql FROM jsonb_array_elements_text(TG_ARGV[0]::jsonb) k;
+    IF TG_ARGV[1]='id' OR TG_ARGV[1]='batch_id' THEN
+     scoped_sql:='SELECT (r.data->>'||quote_literal(TG_ARGV[1])||')::uuid batch_id,'||key_sql||' row_key FROM affected r';
+    ELSIF TG_ARGV[1]='dataset_id' THEN
+     scoped_sql:='SELECT substring(ds.snapshot_id from 11)::uuid batch_id,'||key_sql||' row_key FROM affected r JOIN public.hz_fop_datasets ds ON ds.id=(r.data->>''dataset_id'')::uuid WHERE ds.snapshot_id ~ ''^collected:[0-9a-f-]{36}$''';
+    ELSE
+     scoped_sql:='SELECT substring(ds.snapshot_id from 11)::uuid batch_id,'||key_sql||' row_key FROM affected r JOIN (SELECT id,dataset_id FROM public.hz_fop_source_documents UNION SELECT id,dataset_id FROM hz_workbench_read.hz_fop_source_documents) d ON d.id=(r.data->>''document_id'')::uuid JOIN public.hz_fop_datasets ds ON ds.id=d.dataset_id WHERE ds.snapshot_id ~ ''^collected:[0-9a-f-]{36}$''';
+    END IF;
+    statement_sql:='WITH affected AS ('||changed_sql||'), scoped AS ('||scoped_sql||') INSERT INTO public.hz_read_publication_dirty AS dirty(batch_id,table_name,row_key) SELECT DISTINCT batch_id,'||quote_literal(TG_TABLE_NAME)||',row_key FROM scoped WHERE batch_id IS NOT NULL ON CONFLICT(batch_id,table_name,row_key) DO UPDATE SET version=dirty.version+1';
+    EXECUTE statement_sql;
+    -- Moving a document changes the scope of otherwise unchanged child lines too.
+    IF TG_TABLE_NAME='hz_fop_source_documents' THEN
+     EXECUTE 'WITH affected AS ('||changed_sql||'), scoped AS ('||scoped_sql||') INSERT INTO public.hz_read_publication_dirty AS dirty(batch_id,table_name,row_key) SELECT DISTINCT s.batch_id,''hz_fop_source_lines'',jsonb_build_object(''id'',l.id) FROM scoped s JOIN (SELECT id,document_id FROM public.hz_fop_source_lines UNION SELECT id,document_id FROM hz_workbench_read.hz_fop_source_lines) l ON l.document_id=(s.row_key->>''id'')::uuid ON CONFLICT(batch_id,table_name,row_key) DO UPDATE SET version=dirty.version+1';
+    END IF;
+    RETURN NULL;
+   END $_$;
+
+
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
@@ -12136,6 +12211,40 @@ CREATE TABLE public.hz_fop_workbench_receipt_notices (
 
 
 --
+-- Name: hz_local_query_revisions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hz_local_query_revisions (
+    key text NOT NULL,
+    revision bigint DEFAULT 0 NOT NULL,
+    generation uuid DEFAULT gen_random_uuid() NOT NULL
+);
+
+
+--
+-- Name: hz_read_publication_dirty; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hz_read_publication_dirty (
+    batch_id uuid NOT NULL,
+    table_name text NOT NULL,
+    row_key jsonb NOT NULL,
+    version bigint DEFAULT 1 NOT NULL
+);
+
+
+--
+-- Name: hz_read_publication_state; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hz_read_publication_state (
+    batch_id uuid NOT NULL,
+    baseline_ready boolean DEFAULT false NOT NULL,
+    last_full_verified_at timestamp with time zone
+);
+
+
+--
 -- Name: lead_contacts; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -13124,6 +13233,30 @@ ALTER TABLE ONLY public.hz_fop_timestamp_state
 
 ALTER TABLE ONLY public.hz_fop_workbench_receipt_notices
     ADD CONSTRAINT hz_fop_workbench_receipt_notices_pkey PRIMARY KEY (document_id);
+
+
+--
+-- Name: hz_local_query_revisions hz_local_query_revisions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hz_local_query_revisions
+    ADD CONSTRAINT hz_local_query_revisions_pkey PRIMARY KEY (key);
+
+
+--
+-- Name: hz_read_publication_dirty hz_read_publication_dirty_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hz_read_publication_dirty
+    ADD CONSTRAINT hz_read_publication_dirty_pkey PRIMARY KEY (batch_id, table_name, row_key);
+
+
+--
+-- Name: hz_read_publication_state hz_read_publication_state_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hz_read_publication_state
+    ADD CONSTRAINT hz_read_publication_state_pkey PRIMARY KEY (batch_id);
 
 
 --
@@ -14392,6 +14525,27 @@ CREATE UNIQUE INDEX hz_fop_stock_orders_company_id_document_id_idx ON hz_workben
 
 
 --
+-- Name: ix_collected_procurement_group_pending; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX ix_collected_procurement_group_pending ON hz_workbench_read.hz_fop_collected_orders USING btree (batch_id, owner_employee_id, source_id) WHERE ((raw_bill_status = 'C'::text) AND (raw_payment_status = '1'::text) AND (raw_order_status = ANY (ARRAY['2'::text, '3'::text, '4'::text, '5'::text])) AND (((display -> 'procurementQueueFlags'::text) ->> 'pending'::text) = 'true'::text));
+
+
+--
+-- Name: ix_collected_procurement_pending_page; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX ix_collected_procurement_pending_page ON hz_workbench_read.hz_fop_collected_orders USING btree (batch_id, paid_at DESC NULLS LAST, source_id) INCLUDE (owner_employee_id, country_code, warehouse_code, total_quantity) WHERE ((raw_order_status = ANY (ARRAY['2'::text, '3'::text, '4'::text, '5'::text])) AND (raw_payment_status = '1'::text) AND (raw_bill_status = 'C'::text) AND ((display ->> 'nativeProcurementCaptured'::text) = 'true'::text) AND (((display -> 'procurementQueueFlags'::text) ->> 'pending'::text) = 'true'::text));
+
+
+--
+-- Name: ix_collected_procurement_shipping_page; Type: INDEX; Schema: hz_workbench_read; Owner: -
+--
+
+CREATE INDEX ix_collected_procurement_shipping_page ON hz_workbench_read.hz_fop_collected_orders USING btree (batch_id, paid_at DESC NULLS LAST, source_id) INCLUDE (owner_employee_id, country_code, warehouse_code, total_quantity) WHERE ((raw_order_status = ANY (ARRAY['1'::text, '2'::text, '3'::text, '4'::text, '5'::text, 'no'::text])) AND (raw_payment_status = '1'::text) AND (raw_bill_status = 'C'::text) AND ((display ->> 'nativeProcurementCaptured'::text) = 'true'::text) AND (((display -> 'procurementQueueFlags'::text) ->> 'shipping'::text) = 'true'::text));
+
+
+--
 -- Name: hz_api_relation_nodes; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -15159,6 +15313,27 @@ CREATE INDEX ix_collected_order_number ON public.hz_fop_collected_orders USING b
 --
 
 CREATE INDEX ix_collected_physical_inbound_candidates ON public.hz_fop_collected_orders USING btree (batch_id, owner_employee_id, warehouse_code, paid_at, source_id) WHERE (raw @? '$."hzkj_orders_billentry"[*]?(@."hzkj_entrypurc_status" == "3" || @."hzkj_entrypurc_status" == "4")'::jsonpath);
+
+
+--
+-- Name: ix_collected_procurement_group_pending; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_collected_procurement_group_pending ON public.hz_fop_collected_orders USING btree (batch_id, owner_employee_id, source_id) WHERE ((raw_bill_status = 'C'::text) AND (raw_payment_status = '1'::text) AND (raw_order_status = ANY (ARRAY['2'::text, '3'::text, '4'::text, '5'::text])) AND (((display -> 'procurementQueueFlags'::text) ->> 'pending'::text) = 'true'::text));
+
+
+--
+-- Name: ix_collected_procurement_pending_page; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_collected_procurement_pending_page ON public.hz_fop_collected_orders USING btree (batch_id, paid_at DESC NULLS LAST, source_id) INCLUDE (owner_employee_id, country_code, warehouse_code, total_quantity) WHERE ((raw_order_status = ANY (ARRAY['2'::text, '3'::text, '4'::text, '5'::text])) AND (raw_payment_status = '1'::text) AND (raw_bill_status = 'C'::text) AND ((display ->> 'nativeProcurementCaptured'::text) = 'true'::text) AND (((display -> 'procurementQueueFlags'::text) ->> 'pending'::text) = 'true'::text));
+
+
+--
+-- Name: ix_collected_procurement_shipping_page; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_collected_procurement_shipping_page ON public.hz_fop_collected_orders USING btree (batch_id, paid_at DESC NULLS LAST, source_id) INCLUDE (owner_employee_id, country_code, warehouse_code, total_quantity) WHERE ((raw_order_status = ANY (ARRAY['1'::text, '2'::text, '3'::text, '4'::text, '5'::text, 'no'::text])) AND (raw_payment_status = '1'::text) AND (raw_bill_status = 'C'::text) AND ((display ->> 'nativeProcurementCaptured'::text) = 'true'::text) AND (((display -> 'procurementQueueFlags'::text) ->> 'shipping'::text) = 'true'::text));
 
 
 --
@@ -16464,6 +16639,650 @@ CREATE TRIGGER hz_exception_source_create_delete AFTER INSERT OR DELETE ON publi
 --
 
 CREATE TRIGGER hz_orders_relation_dirty AFTER INSERT OR DELETE OR UPDATE ON public.hz_fop_collected_orders FOR EACH ROW EXECUTE FUNCTION public.hz_mark_relation_source();
+
+
+--
+-- Name: hz_fop_companies hz_query_auth_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_auth_delete AFTER DELETE ON public.hz_fop_companies REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_auth_changed();
+
+
+--
+-- Name: hz_fop_connections hz_query_auth_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_auth_delete AFTER DELETE ON public.hz_fop_connections REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_auth_changed();
+
+
+--
+-- Name: hz_fop_employee_bindings hz_query_auth_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_auth_delete AFTER DELETE ON public.hz_fop_employee_bindings REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_auth_changed();
+
+
+--
+-- Name: organization_employees hz_query_auth_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_auth_delete AFTER DELETE ON public.organization_employees REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_auth_changed();
+
+
+--
+-- Name: organization_nodes hz_query_auth_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_auth_delete AFTER DELETE ON public.organization_nodes REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_auth_changed();
+
+
+--
+-- Name: users hz_query_auth_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_auth_delete AFTER DELETE ON public.users REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_auth_changed();
+
+
+--
+-- Name: hz_fop_companies hz_query_auth_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_auth_insert AFTER INSERT ON public.hz_fop_companies REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_auth_changed();
+
+
+--
+-- Name: hz_fop_connections hz_query_auth_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_auth_insert AFTER INSERT ON public.hz_fop_connections REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_auth_changed();
+
+
+--
+-- Name: hz_fop_employee_bindings hz_query_auth_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_auth_insert AFTER INSERT ON public.hz_fop_employee_bindings REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_auth_changed();
+
+
+--
+-- Name: organization_employees hz_query_auth_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_auth_insert AFTER INSERT ON public.organization_employees REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_auth_changed();
+
+
+--
+-- Name: organization_nodes hz_query_auth_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_auth_insert AFTER INSERT ON public.organization_nodes REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_auth_changed();
+
+
+--
+-- Name: users hz_query_auth_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_auth_insert AFTER INSERT ON public.users REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_auth_changed();
+
+
+--
+-- Name: hz_fop_companies hz_query_auth_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_auth_truncate AFTER TRUNCATE ON public.hz_fop_companies FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_auth_changed();
+
+
+--
+-- Name: hz_fop_connections hz_query_auth_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_auth_truncate AFTER TRUNCATE ON public.hz_fop_connections FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_auth_changed();
+
+
+--
+-- Name: hz_fop_employee_bindings hz_query_auth_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_auth_truncate AFTER TRUNCATE ON public.hz_fop_employee_bindings FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_auth_changed();
+
+
+--
+-- Name: organization_employees hz_query_auth_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_auth_truncate AFTER TRUNCATE ON public.organization_employees FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_auth_changed();
+
+
+--
+-- Name: organization_nodes hz_query_auth_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_auth_truncate AFTER TRUNCATE ON public.organization_nodes FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_auth_changed();
+
+
+--
+-- Name: users hz_query_auth_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_auth_truncate AFTER TRUNCATE ON public.users FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_auth_changed();
+
+
+--
+-- Name: hz_fop_companies hz_query_auth_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_auth_update AFTER UPDATE ON public.hz_fop_companies REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_auth_changed();
+
+
+--
+-- Name: hz_fop_connections hz_query_auth_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_auth_update AFTER UPDATE ON public.hz_fop_connections REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_auth_changed();
+
+
+--
+-- Name: hz_fop_employee_bindings hz_query_auth_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_auth_update AFTER UPDATE ON public.hz_fop_employee_bindings REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_auth_changed();
+
+
+--
+-- Name: organization_employees hz_query_auth_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_auth_update AFTER UPDATE ON public.organization_employees REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_auth_changed();
+
+
+--
+-- Name: organization_nodes hz_query_auth_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_auth_update AFTER UPDATE ON public.organization_nodes REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_auth_changed();
+
+
+--
+-- Name: users hz_query_auth_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_auth_update AFTER UPDATE ON public.users REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_auth_changed();
+
+
+--
+-- Name: hz_fop_collected_analytics_facts hz_query_chain_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_chain_delete AFTER DELETE ON public.hz_fop_collected_analytics_facts REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_chain_changed();
+
+
+--
+-- Name: hz_fop_collected_entities hz_query_chain_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_chain_delete AFTER DELETE ON public.hz_fop_collected_entities REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_chain_changed();
+
+
+--
+-- Name: hz_fop_collected_orders hz_query_chain_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_chain_delete AFTER DELETE ON public.hz_fop_collected_orders REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_chain_changed();
+
+
+--
+-- Name: hz_fop_collected_analytics_facts hz_query_chain_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_chain_insert AFTER INSERT ON public.hz_fop_collected_analytics_facts REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_chain_changed();
+
+
+--
+-- Name: hz_fop_collected_entities hz_query_chain_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_chain_insert AFTER INSERT ON public.hz_fop_collected_entities REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_chain_changed();
+
+
+--
+-- Name: hz_fop_collected_orders hz_query_chain_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_chain_insert AFTER INSERT ON public.hz_fop_collected_orders REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_chain_changed();
+
+
+--
+-- Name: hz_fop_collected_analytics_facts hz_query_chain_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_chain_truncate AFTER TRUNCATE ON public.hz_fop_collected_analytics_facts FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_chain_changed();
+
+
+--
+-- Name: hz_fop_collected_entities hz_query_chain_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_chain_truncate AFTER TRUNCATE ON public.hz_fop_collected_entities FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_chain_changed();
+
+
+--
+-- Name: hz_fop_collected_orders hz_query_chain_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_chain_truncate AFTER TRUNCATE ON public.hz_fop_collected_orders FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_chain_changed();
+
+
+--
+-- Name: hz_fop_collected_analytics_facts hz_query_chain_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_chain_update AFTER UPDATE ON public.hz_fop_collected_analytics_facts REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_chain_changed();
+
+
+--
+-- Name: hz_fop_collected_entities hz_query_chain_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_chain_update AFTER UPDATE ON public.hz_fop_collected_entities REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_chain_changed();
+
+
+--
+-- Name: hz_fop_collected_orders hz_query_chain_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_query_chain_update AFTER UPDATE ON public.hz_fop_collected_orders REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_query_chain_changed();
+
+
+--
+-- Name: hz_fop_collected_analytics_facts hz_read_dirty_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_delete AFTER DELETE ON public.hz_fop_collected_analytics_facts REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id","entity_type","source_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_collected_batches hz_read_dirty_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_delete AFTER DELETE ON public.hz_fop_collected_batches REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["id"]', 'id');
+
+
+--
+-- Name: hz_fop_collected_chains hz_read_dirty_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_delete AFTER DELETE ON public.hz_fop_collected_chains REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_collected_customer_registrations hz_read_dirty_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_delete AFTER DELETE ON public.hz_fop_collected_customer_registrations REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id","source_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_collected_entities hz_read_dirty_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_delete AFTER DELETE ON public.hz_fop_collected_entities REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id","entity_type","source_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_collected_orders hz_read_dirty_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_delete AFTER DELETE ON public.hz_fop_collected_orders REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id","source_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_collected_stock_consumptions hz_read_dirty_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_delete AFTER DELETE ON public.hz_fop_collected_stock_consumptions REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id","stock_id","record_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_document_relations hz_read_dirty_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_delete AFTER DELETE ON public.hz_fop_document_relations REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["id"]', 'dataset_id');
+
+
+--
+-- Name: hz_fop_exception_versions hz_read_dirty_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_delete AFTER DELETE ON public.hz_fop_exception_versions REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_fulfillment_orders hz_read_dirty_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_delete AFTER DELETE ON public.hz_fop_fulfillment_orders REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["document_id"]', 'dataset_id');
+
+
+--
+-- Name: hz_fop_order_relation_paths hz_read_dirty_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_delete AFTER DELETE ON public.hz_fop_order_relation_paths REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["company_id","dataset_id","order_document_id","relation_id"]', 'dataset_id');
+
+
+--
+-- Name: hz_fop_source_documents hz_read_dirty_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_delete AFTER DELETE ON public.hz_fop_source_documents REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["id"]', 'dataset_id');
+
+
+--
+-- Name: hz_fop_source_lines hz_read_dirty_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_delete AFTER DELETE ON public.hz_fop_source_lines REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["id"]', 'dataset_id');
+
+
+--
+-- Name: hz_fop_stock_orders hz_read_dirty_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_delete AFTER DELETE ON public.hz_fop_stock_orders REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["document_id"]', 'dataset_id');
+
+
+--
+-- Name: hz_fop_collected_analytics_facts hz_read_dirty_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_insert AFTER INSERT ON public.hz_fop_collected_analytics_facts REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id","entity_type","source_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_collected_batches hz_read_dirty_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_insert AFTER INSERT ON public.hz_fop_collected_batches REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["id"]', 'id');
+
+
+--
+-- Name: hz_fop_collected_chains hz_read_dirty_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_insert AFTER INSERT ON public.hz_fop_collected_chains REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_collected_customer_registrations hz_read_dirty_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_insert AFTER INSERT ON public.hz_fop_collected_customer_registrations REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id","source_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_collected_entities hz_read_dirty_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_insert AFTER INSERT ON public.hz_fop_collected_entities REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id","entity_type","source_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_collected_orders hz_read_dirty_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_insert AFTER INSERT ON public.hz_fop_collected_orders REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id","source_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_collected_stock_consumptions hz_read_dirty_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_insert AFTER INSERT ON public.hz_fop_collected_stock_consumptions REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id","stock_id","record_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_document_relations hz_read_dirty_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_insert AFTER INSERT ON public.hz_fop_document_relations REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["id"]', 'dataset_id');
+
+
+--
+-- Name: hz_fop_exception_versions hz_read_dirty_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_insert AFTER INSERT ON public.hz_fop_exception_versions REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_fulfillment_orders hz_read_dirty_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_insert AFTER INSERT ON public.hz_fop_fulfillment_orders REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["document_id"]', 'dataset_id');
+
+
+--
+-- Name: hz_fop_order_relation_paths hz_read_dirty_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_insert AFTER INSERT ON public.hz_fop_order_relation_paths REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["company_id","dataset_id","order_document_id","relation_id"]', 'dataset_id');
+
+
+--
+-- Name: hz_fop_source_documents hz_read_dirty_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_insert AFTER INSERT ON public.hz_fop_source_documents REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["id"]', 'dataset_id');
+
+
+--
+-- Name: hz_fop_source_lines hz_read_dirty_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_insert AFTER INSERT ON public.hz_fop_source_lines REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["id"]', 'dataset_id');
+
+
+--
+-- Name: hz_fop_stock_orders hz_read_dirty_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_insert AFTER INSERT ON public.hz_fop_stock_orders REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["document_id"]', 'dataset_id');
+
+
+--
+-- Name: hz_fop_collected_analytics_facts hz_read_dirty_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_truncate AFTER TRUNCATE ON public.hz_fop_collected_analytics_facts FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id","entity_type","source_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_collected_batches hz_read_dirty_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_truncate AFTER TRUNCATE ON public.hz_fop_collected_batches FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["id"]', 'id');
+
+
+--
+-- Name: hz_fop_collected_chains hz_read_dirty_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_truncate AFTER TRUNCATE ON public.hz_fop_collected_chains FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_collected_customer_registrations hz_read_dirty_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_truncate AFTER TRUNCATE ON public.hz_fop_collected_customer_registrations FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id","source_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_collected_entities hz_read_dirty_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_truncate AFTER TRUNCATE ON public.hz_fop_collected_entities FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id","entity_type","source_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_collected_orders hz_read_dirty_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_truncate AFTER TRUNCATE ON public.hz_fop_collected_orders FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id","source_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_collected_stock_consumptions hz_read_dirty_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_truncate AFTER TRUNCATE ON public.hz_fop_collected_stock_consumptions FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id","stock_id","record_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_document_relations hz_read_dirty_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_truncate AFTER TRUNCATE ON public.hz_fop_document_relations FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["id"]', 'dataset_id');
+
+
+--
+-- Name: hz_fop_exception_versions hz_read_dirty_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_truncate AFTER TRUNCATE ON public.hz_fop_exception_versions FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_fulfillment_orders hz_read_dirty_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_truncate AFTER TRUNCATE ON public.hz_fop_fulfillment_orders FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["document_id"]', 'dataset_id');
+
+
+--
+-- Name: hz_fop_order_relation_paths hz_read_dirty_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_truncate AFTER TRUNCATE ON public.hz_fop_order_relation_paths FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["company_id","dataset_id","order_document_id","relation_id"]', 'dataset_id');
+
+
+--
+-- Name: hz_fop_source_documents hz_read_dirty_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_truncate AFTER TRUNCATE ON public.hz_fop_source_documents FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["id"]', 'dataset_id');
+
+
+--
+-- Name: hz_fop_source_lines hz_read_dirty_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_truncate AFTER TRUNCATE ON public.hz_fop_source_lines FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["id"]', 'dataset_id');
+
+
+--
+-- Name: hz_fop_stock_orders hz_read_dirty_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_truncate AFTER TRUNCATE ON public.hz_fop_stock_orders FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["document_id"]', 'dataset_id');
+
+
+--
+-- Name: hz_fop_collected_analytics_facts hz_read_dirty_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_update AFTER UPDATE ON public.hz_fop_collected_analytics_facts REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id","entity_type","source_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_collected_batches hz_read_dirty_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_update AFTER UPDATE ON public.hz_fop_collected_batches REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["id"]', 'id');
+
+
+--
+-- Name: hz_fop_collected_chains hz_read_dirty_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_update AFTER UPDATE ON public.hz_fop_collected_chains REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_collected_customer_registrations hz_read_dirty_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_update AFTER UPDATE ON public.hz_fop_collected_customer_registrations REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id","source_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_collected_entities hz_read_dirty_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_update AFTER UPDATE ON public.hz_fop_collected_entities REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id","entity_type","source_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_collected_orders hz_read_dirty_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_update AFTER UPDATE ON public.hz_fop_collected_orders REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id","source_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_collected_stock_consumptions hz_read_dirty_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_update AFTER UPDATE ON public.hz_fop_collected_stock_consumptions REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id","stock_id","record_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_document_relations hz_read_dirty_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_update AFTER UPDATE ON public.hz_fop_document_relations REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["id"]', 'dataset_id');
+
+
+--
+-- Name: hz_fop_exception_versions hz_read_dirty_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_update AFTER UPDATE ON public.hz_fop_exception_versions REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["batch_id"]', 'batch_id');
+
+
+--
+-- Name: hz_fop_fulfillment_orders hz_read_dirty_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_update AFTER UPDATE ON public.hz_fop_fulfillment_orders REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["document_id"]', 'dataset_id');
+
+
+--
+-- Name: hz_fop_order_relation_paths hz_read_dirty_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_update AFTER UPDATE ON public.hz_fop_order_relation_paths REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["company_id","dataset_id","order_document_id","relation_id"]', 'dataset_id');
+
+
+--
+-- Name: hz_fop_source_documents hz_read_dirty_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_update AFTER UPDATE ON public.hz_fop_source_documents REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["id"]', 'dataset_id');
+
+
+--
+-- Name: hz_fop_source_lines hz_read_dirty_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_update AFTER UPDATE ON public.hz_fop_source_lines REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["id"]', 'dataset_id');
+
+
+--
+-- Name: hz_fop_stock_orders hz_read_dirty_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hz_read_dirty_update AFTER UPDATE ON public.hz_fop_stock_orders REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.hz_track_read_publication('["document_id"]', 'dataset_id');
 
 
 --

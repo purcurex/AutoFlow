@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { workbenchPageSize } from '@/utils/workbench-pagination'
 import { isMobileQueryMode } from '@/mobile/query-mode'
 const mobileReadOnly=isMobileQueryMode()
 import { salespersonName } from '@/utils/business-display'
@@ -44,7 +45,7 @@ const zh = computed(() => String(locale.value).startsWith('zh')), t = (cn: strin
 const scalar = (key: string) => typeof route.query[key] === 'string' ? route.query[key] as string : ''
 const completed = computed(() => route.query.queue === 'completed')
 const filters = computed<PurchaseFilters>(() => ({ ...(completed.value ? { completed: true, timeRange: workbenchTimeRange(route.query.timeRange) } : {}), purchaseStage: !completed.value && route.query.queue !== 'procurement_shipping' && isPurchaseStage(route.query.purchaseStage) ? route.query.purchaseStage : undefined, queue: route.query.queue === 'procurement_shipping' ? 'procurement_shipping' : 'procurement', search: scalar('search') || undefined, departmentId: scalar('departmentId') || undefined, ownerId: scalar('ownerId') || undefined, warehouseCode: scalar('warehouseCode') || undefined, sortOrder: scalar('sortOrder') === 'desc' ? 'desc' : scalar('sortOrder') === 'asc' ? 'asc' : 'desc' }))
-const query = computed<PurchaseQuery>(() => ({ ...filters.value, page: Math.max(1, Number(scalar('page')) || 1), pageSize: [20, 50, 100, 200, 500, 1000, 2000].includes(Number(scalar('pageSize'))) ? Number(scalar('pageSize')) : 1000 }))
+const query = computed<PurchaseQuery>(() => ({ ...filters.value, page: Math.max(1, Number(scalar('page')) || 1), pageSize: workbenchPageSize(scalar('pageSize')) }))
 const search = ref(scalar('search')), result = ref<PurchasePage>(), loading = ref(false), error = ref(''), now = ref(Date.now())
 const unavailable = computed(() => isUncollectedPage(result.value))
 const expanded = ref<string[]>([]), selected = ref<string[]>([]), details = ref<Record<string, PurchaseDetails>>({}), detailErrors = ref<Record<string, string>>({}), detailBusy = ref<Record<string, boolean>>({})
@@ -66,7 +67,11 @@ const payments = { paid: ['已付款', 'Paid'], unpaid: ['待付款', 'Unpaid'],
 const shipments = { pending: ['供应商待发货', 'Awaiting shipment'], partial: ['供应商部分发货', 'Partly shipped'], shipped: ['已发货', 'Shipped'], unknown: ['发货待确认', 'Shipment unknown'] }
 function update(values: Record<string, string | number | undefined>) { return router.replace({ query: { ...route.query, page: undefined, ...values } }) }
 function choose(event: Event, key: string) { void update({ [key]: (event.target as HTMLSelectElement).value || undefined, ...(key === 'departmentId' ? { ownerId: undefined } : {}) }) }
-function submit() { void update({ search: search.value.trim() || undefined }) }
+function submit() {
+  const value = search.value.trim() || undefined
+  if (value === filters.value.search && query.value.page === 1) return load(true)
+  return update({ search: value })
+}
 watch(search, v => { if (!v.trim() && filters.value.search) submit() })
 async function loadDetails(id: string, page = 1) {
   if (disposed || sessionClosed) return
@@ -108,7 +113,7 @@ function toggleAll() {
 function followPurchase(group: PurchaseGroup) {
   if (group.purchase) followUp.value = { orderId: group.id, orderNumber: group.purchase.number, purchaseOrderId: group.purchase.id }
 }
-function reloadReplica() { selected.value = []; void load(true) }
+function reloadReplica() { selected.value = []; void load() }
 const localDisplay=useLocalQueryDisplay(result,()=>query.value)
 const retryAfterMs=localDisplay.retryAfterMs
 async function load(refresh = false) {
@@ -124,7 +129,7 @@ async function load(refresh = false) {
     const lastPage = Math.max(1, Math.ceil(next.total / query.value.pageSize))
     if (query.value.page > lastPage) { await update({ page: lastPage }); return }
     retryAfterMs.value = undefined
-    localDisplay.success(); result.value = next; emit('filter-labels', next.departments)
+    localDisplay.accept(next); emit('filter-labels', next.departments)
     selected.value = selected.value.filter(id => next.items.some(g => g.id === id))
     expanded.value = prior.filter(id => next.items.some(g => g.id === id && canExpandGroup(g)))
     details.value=Object.fromEntries(Object.entries(details.value).filter(([id])=>next.items.some(g=>g.id===id)))

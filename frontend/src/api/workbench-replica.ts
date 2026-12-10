@@ -1,9 +1,13 @@
 import api from './index'
+import {assertCurrentSession,captureSession,onSessionReset} from '@/utils/session'
 
 export interface WorkbenchDataAvailability {
   mode: 'collected'; complete: false; coverage?: 'partial_customer_scan' | 'full_company_scan' | 'full_parent_scan'; capturedAt?: string; provesBusinessZero?: boolean; executionAvailable?: boolean; queueAvailable?: boolean; unclassifiedCount?: number; reason?: string; missingFields?: string[]; missingDatasets?: string[]
 }
 export interface WorkbenchReplicaSnapshot {
+  dataVersions?: Record<string,string>
+  resource?: string
+  dataVersion?: string
   dataMode?: 'collected'
   complete?: boolean
   missingDatasets?: string[]
@@ -13,6 +17,7 @@ export interface WorkbenchReplicaSnapshot {
   sourceSyncedAt: string | null
 }
 export interface WorkbenchReplicaStatus {
+  dataVersions?: Record<string,string>
   bootstrap?: {
     allowed: boolean; configured?: boolean; executable?: boolean; blockers?: string[]; missingConfiguration?: string[]
     resume?: { companyId: string; requestKey: string; state: string; errorCode: string | null } | null
@@ -59,5 +64,26 @@ export interface CollectedSyncStatus { allowed: boolean; enabled?: boolean; job?
 export const getCollectedSyncStatus = (signal?: AbortSignal): Promise<CollectedSyncStatus> => api.get(`${base}/collected-sync`, { signal })
 export const requestCollectedSync = (requestKey: string, signal?: AbortSignal): Promise<CollectedSyncJob> => api.post(`${base}/collected-sync`, { requestKey }, { signal })
 export const getCollectedSyncJob = (id: string, signal?: AbortSignal): Promise<CollectedSyncJob> => api.get(`${base}/collected-sync/${encodeURIComponent(id)}`, { signal })
-export interface WorkbenchQueryVersion { available: boolean; version?: string; revision?: string; publishing?: boolean; pollAfterMs: number }
-export const getWorkbenchQueryVersion = (signal?: AbortSignal): Promise<WorkbenchQueryVersion> => api.get(`${base}/local-version`, {signal})
+export interface WorkbenchQueryVersion { available: boolean; dataVersions?:Record<string,string>; version?: string; authorizationVersion?: string; revision?: string; publishing?: boolean; pollAfterMs: number }
+let versionRequest: {promise:Promise<WorkbenchQueryVersion>;controller:AbortController}|undefined
+onSessionReset(()=>{versionRequest?.controller.abort();versionRequest=undefined})
+/** Share only in-flight local version checks. A consumer cannot cancel other readers. */
+export function getWorkbenchQueryVersion(signal?:AbortSignal):Promise<WorkbenchQueryVersion>{
+ const aborted=()=>new DOMException('Request aborted','AbortError')
+ if(signal?.aborted)return Promise.reject(aborted())
+ if(!versionRequest){
+  const controller=new AbortController(),session=captureSession()
+  const request={controller,promise:undefined as unknown as Promise<WorkbenchQueryVersion>}
+  request.promise=api.get<WorkbenchQueryVersion,WorkbenchQueryVersion>(`${base}/local-version`,{signal:controller.signal})
+   .then(value=>{assertCurrentSession(session);return value})
+   .finally(()=>{if(versionRequest===request)versionRequest=undefined})
+  versionRequest=request
+ }
+ const pending=versionRequest.promise
+ if(!signal)return pending
+ return new Promise((resolve,reject)=>{
+  const cancel=()=>{signal.removeEventListener('abort',cancel);reject(aborted())}
+  signal.addEventListener('abort',cancel,{once:true})
+  pending.then(resolve,reject).finally(()=>signal.removeEventListener('abort',cancel))
+ })
+}

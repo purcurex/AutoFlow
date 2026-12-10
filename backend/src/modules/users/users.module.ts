@@ -28,11 +28,12 @@ import { ReplicaBootstrapService } from '../workbench-replica/replica-bootstrap.
 import { ReplicaAuthorizationService } from '../workbench-replica/replica-authorization.service'
 import { DataSource } from 'typeorm'
 import { FopDirectoryStore } from '../fop-data/fop-directory.store'
+import { ListDeltaInterceptor } from '../workbench-replica/list-delta.interceptor'
 
 @Module({
   imports: [ConfigModule, TypeOrmModule.forFeature([User])],
   controllers: [UsersController, WorkbenchController, FulfillmentOrdersController, ReplicaController],
-  providers: [CollectedManualSyncService, TimestampSchedulerService, CollectedWorkbenchService, LocalWorkbenchService, ReplicaSyncService, ReplicaPublisher, ReplicaBootstrapService, ReplicaAuthorizationService,
+  providers: [ListDeltaInterceptor, CollectedManualSyncService, TimestampSchedulerService, CollectedWorkbenchService, LocalWorkbenchService, ReplicaSyncService, ReplicaPublisher, ReplicaBootstrapService, ReplicaAuthorizationService,
     { provide: ReplicaHttpSource, inject: [ConfigService, DataSource], useFactory: (config:ConfigService,db:DataSource)=>new ReplicaHttpSource(config,db) },
     { provide: REPLICA_CHANGE_SOURCE, useExisting: ReplicaHttpSource }, FopAccountBindingService, { provide: FOP_EMPLOYEE_BINDER, useExisting: FopAccountBindingService }, FopApprovalService, UsersService, WorkbenchAccessService, FopDataService, {
     provide: FOP_DATA_PROVIDER,

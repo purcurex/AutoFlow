@@ -2,7 +2,7 @@ import { REPLICA_BUSINESS_INTERVAL_MINUTES } from './replica-sync-policy'
 
 const OFFSET = 8 * 3600_000
 const MINUTE = 60_000
-const slots = [0, 120, 240, 360, ...Array.from({ length: 24 }, (_, i) => 480 + i * REPLICA_BUSINESS_INTERVAL_MINUTES), 1200, 1320]
+const slots = [0, 240, ...Array.from({ length: 720 / REPLICA_BUSINESS_INTERVAL_MINUTES }, (_, i) => 480 + i * REPLICA_BUSINESS_INTERVAL_MINUTES), 1200]
 
 /** Fixed at submission: subsequent clicks join the job without sliding its deadline. */
 export function manualReplicaSyncAt(previous: Record<string, any>, now: Date): Date {

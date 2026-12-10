@@ -15,7 +15,7 @@ export class PurchaseGroupFiltersDto extends CompletionFiltersDto {
 }
 export class PurchaseGroupQueryDto extends PurchaseGroupFiltersDto {
   @Type(() => Number) @IsInt() @Min(1) @Max(1000000) page = 1
-  @Type(() => Number) @IsIn([20, 50, 100, 200, 500, 1000, 2000]) pageSize = 1000
+  @Type(() => Number) @IsIn([20, 50, 100, 200, 500, 1000, 2000]) pageSize = 100
 }
 export class PurchaseGroupExportDto extends PurchaseGroupFiltersDto {
   @IsIn(['selected', 'filtered']) mode!: 'selected' | 'filtered'

@@ -269,9 +269,8 @@ export class KingdeeFopDataProvider extends FopDataProvider {
   }
 
   async listBindingEmployees(cursor?: string, scopeVersion?: string): Promise<FopBindingEmployeePage> {
-    if (this.usesSharedProxy && this.directoryStore) return this.directoryStore.list(cursor, scopeVersion)
-    if (!!cursor !== !!scopeVersion) throw new FopPermissionDeniedError('Employee directory cursor and version must be paired')
-    return this.directoryPage(await this.getConnectionContext(), cursor, scopeVersion)
+    if (!this.directoryStore) throw new FopIntegrationUnavailableError('fop_employee_directory_not_synced')
+    return this.directoryStore.list(cursor, scopeVersion)
   }
 
   /** Scheduled source read only. A complete, single-version directory is required before publication. */
@@ -331,7 +330,10 @@ export class KingdeeFopDataProvider extends FopDataProvider {
 
   /** 保存前重读任职行，再用该行用户名取Token；实际认证主体必须属于同一条人员记录。 */
   async verifyEmployeeBinding(employeeId: string, membershipId: string, employeeNumber: string): Promise<VerifiedFopEmployeeBinding> {
-    if (this.usesSharedProxy && this.directoryStore) return this.directoryStore.verify(employeeId, membershipId, employeeNumber)
+    if (this.usesSharedProxy) {
+      if (!this.directoryStore) throw new FopIntegrationUnavailableError('fop_employee_directory_not_synced')
+      return this.directoryStore.verify(employeeId, membershipId, employeeNumber)
+    }
     if (!this.automaticTokenConfigured()) throw new FopIntegrationUnavailableError('fop_feature_not_configured')
     identifier(employeeId); identifier(membershipId)
     if (typeof employeeNumber !== 'string' || !/^\S{1,128}$/u.test(employeeNumber)) throw new FopPermissionDeniedError('Employee number is required', 'fop_employee_number_mismatch')

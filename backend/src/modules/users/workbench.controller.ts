@@ -9,7 +9,8 @@ import { ApprovalPreviewDto, ApprovalSubmitDto } from '../fop-data/fop-approval.
 import { SalesPerformanceQueryDto, SalesPerformanceDetailsDto } from '../fop-data/sales-performance.dto'
 import { FreightQueryDto, FreightDetailsDto } from '../fop-data/fop-freight.dto'
 import { AllowWithoutBusinessData } from '../auth/management-access.decorator'
-import { Body, Post, Controller, Get, Header, HttpCode, Param, Query, Request, StreamableFile, UseGuards } from '@nestjs/common'
+import { Body, Post, Controller, Get, Header, HttpCode, Param, Query, Request, StreamableFile, UseGuards, UseInterceptors } from '@nestjs/common'
+import { ListDeltaInterceptor } from '../workbench-replica/list-delta.interceptor'
 import { Request as ExpressRequest } from 'express'
 import { JwtAuthGuard } from '../auth/jwt-auth.guard'
 import { WorkbenchAccessService } from './workbench-access.service'
@@ -22,7 +23,7 @@ import { OrderVolumeQueryDto, OrderVolumeDetailsDto, OrderCustomerSearchDto } fr
 import { ReceiptQueryDto } from '../fop-data/fop-receipts.dto'
 import { FopDashboardQueryDto, FopDataAccessQueryDto, SupplierChatQueryDto } from '../fop-data/fop-data.dto'
 import { ConfirmFopConnectionDto } from '../fop-data/fop-connection.dto'
-import { ServiceUnavailableException } from '@nestjs/common'
+import { GoneException, ServiceUnavailableException } from '@nestjs/common'
 import { ReceiptNoticesQueryDto } from '../workbench-replica/receipt-notices.dto'
 import { LocalWorkbenchService } from '../workbench-replica/local-workbench.service'
 import { CollectedWorkbenchService } from '../workbench-replica/collected-workbench.service'
@@ -134,18 +135,19 @@ export class FulfillmentOrdersController {
   private get realtime(): FopDataService | LocalWorkbenchService { return this.local?.enabled && this.local.mock ? this.local : this.data }
 
   private supplierContacts(userId: string, context: FopSupplierContext) {
-    if(this.collected?.enabled && context.context!=='stock')return this.collected.supplierContacts(userId,context)
+    if(this.collected?.enabled)return this.collected.supplierContacts(userId,context)
     if (this.local?.enabled && this.local.mock) return this.local.unavailableSupplier(userId)
-    return this.data.getRealtimeSupplierContacts(userId, context)
+    throw new ServiceUnavailableException({code:'supplier_source_not_synced',message:'供应商联系人本地数据尚未就绪，请完成同步后重试。'})
   }
 
   private supplierChat(userId: string, context: FopSupplierContext, contactVersion: string, purchaseOrderId?: string) {
-    if(this.collected?.enabled && context.context!=='stock')return this.collected.supplierContacts(userId,context,{contactVersion,purchaseOrderId})
+    if(this.collected?.enabled)return this.collected.supplierContacts(userId,context,{contactVersion,purchaseOrderId})
     if (this.local?.enabled && this.local.mock) return this.local.unavailableSupplier(userId)
-    return this.data.getRealtimeSupplierChat(userId, context, contactVersion, purchaseOrderId)
+    throw new ServiceUnavailableException({code:'supplier_source_not_synced',message:'供应商联系人本地数据尚未就绪，请完成同步后重试。'})
   }
 
   @Get('receipt-notices')
+  @UseInterceptors(ListDeltaInterceptor)
   @Header('Cache-Control', 'private, no-store')
   getReceiptNotices(@Request() req: ExpressRequest, @Query() query: ReceiptNoticesQueryDto) {
     if (!this.local?.enabled) throw new ServiceUnavailableException({ code: 'fop_feature_not_configured', message: 'Receipt notices require a configured local replica' })
@@ -153,6 +155,7 @@ export class FulfillmentOrdersController {
   }
 
   @Get('rma-orders')
+  @UseInterceptors(ListDeltaInterceptor)
   @Header('Cache-Control', 'private, no-store')
   getRmaOrders(@Request() req: ExpressRequest, @Query() query: RmaQueryDto) { return this.reads.getRmaOrders(req.user!.userId, query) }
 
@@ -168,6 +171,7 @@ export class FulfillmentOrdersController {
   }
 
   @Get('purchase-returns')
+  @UseInterceptors(ListDeltaInterceptor)
   @Header('Cache-Control', 'private, no-store')
   getPurchaseReturns(@Request() req: ExpressRequest, @Query() query: PurchaseReturnQueryDto) { return this.reads.getPurchaseReturns(req.user!.userId, query) }
 
@@ -192,6 +196,7 @@ export class FulfillmentOrdersController {
   }
 
   @Get('purchase-groups')
+  @UseInterceptors(ListDeltaInterceptor)
   @Header('Cache-Control', 'private, no-store')
   getPurchaseGroups(@Request() req: ExpressRequest, @Query() query: PurchaseGroupQueryDto) { return this.reads.getPurchaseGroups(req.user!.userId, query) }
 
@@ -224,6 +229,7 @@ export class FulfillmentOrdersController {
   getAllocationInventory(@Request() req: ExpressRequest, @Body() query: AllocationInventoryQueryDto) { return this.collected?.enabled ? this.collected.inventory(req.user!.userId, query, 'current') : this.realtime.getAllocationInventory(req.user!.userId, query) }
 
   @Get('stock-orders')
+  @UseInterceptors(ListDeltaInterceptor)
   @Header('Cache-Control', 'private, no-store')
   getStockOrders(@Request() req: ExpressRequest, @Query() query: StockOrdersQueryDto) { return this.reads.getStockOrders(req.user!.userId, query) }
 
@@ -237,7 +243,7 @@ export class FulfillmentOrdersController {
 
   @Get('stock-customers')
   @Header('Cache-Control', 'private, no-store')
-  getStockCustomers(@Request() req: ExpressRequest, @Query() query: StockScopeDto) { return this.realtime.getStockCustomers(req.user!.userId, query) }
+  getStockCustomers(@Request() req: ExpressRequest, @Query() query: StockScopeDto) { return this.collected?.enabled ? this.collected.stockCustomers(req.user!.userId,query) : this.reads.getStockCustomers(req.user!.userId,query) }
 
   @Get('stock-inventory')
   @Header('Cache-Control', 'private, no-store')
@@ -285,6 +291,7 @@ export class FulfillmentOrdersController {
   }
 
   @Get('fulfillment-orders')
+  @UseInterceptors(ListDeltaInterceptor)
   @Header('Cache-Control', 'private, no-store')
   async getOrders(@Request() req: ExpressRequest, @Query() query: ListFulfillmentOrdersDto) {
     return this.reads.getOrders(req.user!.userId, query)
@@ -316,9 +323,15 @@ export class FulfillmentOrdersController {
     return this.data.getChartAccess(req.user!.userId)
   }
 
+  /** Old report contracts are retired; ordinary charts use the local /workbench/analytics routes. */
+  private requireLocalAnalyticsRoute() {
+    if(!this.local?.mock) throw new GoneException({code:'legacy_analytics_retired',message:'旧分析接口已停用，请使用本地数据分析页面。'})
+  }
+
   @Get('order-volume')
   @Header('Cache-Control', 'private, no-store')
   async getOrderVolume(@Request() req: ExpressRequest, @Query() query: OrderVolumeQueryDto) {
+    this.requireLocalAnalyticsRoute()
     await this.data.requireWorkbenchAnalyticsAdmin(req.user!.userId)
     return this.data.getOrderVolume(req.user!.userId, query)
   }
@@ -326,6 +339,7 @@ export class FulfillmentOrdersController {
   @Get('order-volume/customers')
   @Header('Cache-Control', 'private, no-store')
   async searchCustomers(@Request() req: ExpressRequest, @Query() query: OrderCustomerSearchDto) {
+    this.requireLocalAnalyticsRoute()
     await this.data.requireWorkbenchAnalyticsAdmin(req.user!.userId)
     return this.data.searchOrderCustomers(req.user!.userId, query)
   }
@@ -333,6 +347,7 @@ export class FulfillmentOrdersController {
   @Get('order-volume/orders')
   @Header('Cache-Control', 'private, no-store')
   async getVolumeOrders(@Request() req: ExpressRequest, @Query() query: OrderVolumeDetailsDto) {
+    this.requireLocalAnalyticsRoute()
     await this.data.requireWorkbenchAnalyticsAdmin(req.user!.userId)
     return this.data.getOrderVolumeDetails(req.user!.userId, query)
   }
@@ -340,6 +355,7 @@ export class FulfillmentOrdersController {
   @Get('receipts')
   @Header('Cache-Control', 'private, no-store')
   async getReceipts(@Request() req: ExpressRequest, @Query() query: ReceiptQueryDto) {
+    this.requireLocalAnalyticsRoute()
     await this.data.requireWorkbenchAnalyticsAdmin(req.user!.userId)
     return this.data.getReceipts(req.user!.userId, query)
   }
@@ -347,6 +363,7 @@ export class FulfillmentOrdersController {
   @Get('order-volume/receipts')
   @Header('Cache-Control', 'private, no-store')
   async getVolumeReceipts(@Request() req: ExpressRequest, @Query() query: OrderVolumeDetailsDto) {
+    this.requireLocalAnalyticsRoute()
     await this.data.requireWorkbenchAnalyticsAdmin(req.user!.userId)
     return this.data.getOrderVolumeReceipts(req.user!.userId, query)
   }
@@ -354,6 +371,7 @@ export class FulfillmentOrdersController {
   @Get('freight')
   @Header('Cache-Control', 'private, no-store')
   async getFreight(@Request() req: ExpressRequest, @Query() query: FreightQueryDto) {
+    this.requireLocalAnalyticsRoute()
     await this.data.requireWorkbenchAnalyticsAdmin(req.user!.userId)
     return this.data.getFreight(req.user!.userId, query)
   }
@@ -361,6 +379,7 @@ export class FulfillmentOrdersController {
   @Get('freight/details')
   @Header('Cache-Control', 'private, no-store')
   async getFreightDetails(@Request() req: ExpressRequest, @Query() query: FreightDetailsDto) {
+    this.requireLocalAnalyticsRoute()
     await this.data.requireWorkbenchAnalyticsAdmin(req.user!.userId)
     return this.data.getFreightDetails(req.user!.userId, query)
   }
@@ -368,6 +387,7 @@ export class FulfillmentOrdersController {
   @Get('sales-performance')
   @Header('Cache-Control', 'private, no-store')
   async getSalesPerformance(@Request() req: ExpressRequest, @Query() query: SalesPerformanceQueryDto) {
+    this.requireLocalAnalyticsRoute()
     await this.data.requireWorkbenchAnalyticsAdmin(req.user!.userId)
     return this.data.getSalesPerformance(req.user!.userId, query)
   }
@@ -375,6 +395,7 @@ export class FulfillmentOrdersController {
   @Get('sales-performance/details')
   @Header('Cache-Control', 'private, no-store')
   async getSalesPerformanceDetails(@Request() req: ExpressRequest, @Query() query: SalesPerformanceDetailsDto) {
+    this.requireLocalAnalyticsRoute()
     await this.data.requireWorkbenchAnalyticsAdmin(req.user!.userId)
     return this.data.getSalesPerformanceDetails(req.user!.userId, query)
   }

@@ -43,7 +43,7 @@ function setup(shared = false) {
       items: body.query.employeeIds.map((id: string) => ({ id, state: controls.disabled ? 'disabled' : 'active' })) })
     throw new Error('Unexpected test route')
   })
-  const provider = new KingdeeFopDataProvider({ get: key => config[key] }, request, async id => bindings.get(id.userId) ?? null)
+  const provider = new KingdeeFopDataProvider({ get: key => config[key] }, request, async id => bindings.get(id.userId) ?? null, undefined, shared ? { verify: async () => ({ userId: '11', details: { ...details(), verificationKind: 'directory' } }) } as any : undefined)
   return { provider, request, bindings, issued, controls }
 }
 
@@ -171,7 +171,7 @@ describe('统一代理身份', () => {
     const binding = await provider.verifyEmployeeBinding('11', '201', 'ID-000007')
     expect(binding.userId).toBe('11')
     expect(binding.details.verificationKind).toBe('directory')
-    expect([...issued.keys()]).toEqual(['directory-reader'])
+    expect([...issued.keys()]).toEqual([])
   })
   it('统一身份不携带管理员标记，保持公司和真实认证主体', async () => {
     const { provider } = setup(true)

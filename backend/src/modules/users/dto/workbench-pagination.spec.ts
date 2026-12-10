@@ -7,8 +7,8 @@ import { PurchaseReturnQueryDto } from '../../fop-data/purchase-returns.dto'
 import { PurchaseGroupQueryDto } from '../../fop-data/procurement-groups.dto'
 import { ReceiptNoticesQueryDto } from '../../workbench-replica/receipt-notices.dto'
 const types:any[]=[ListFulfillmentOrdersDto,StockOrdersQueryDto,RmaQueryDto,PurchaseReturnQueryDto,PurchaseGroupQueryDto,ReceiptNoticesQueryDto]
-it.each(types)('%p defaults to 1000 and accepts 2000 without exceeding the local query limit', Type=>{
- expect(new Type().pageSize).toBe(1000)
+it.each(types)('%p defaults to 100 and accepts 2000 without exceeding the local query limit', Type=>{
+ expect(new Type().pageSize).toBe(100)
  for(const pageSize of [20,50,100,200,500,1000,2000]) expect(validateSync(plainToInstance(Type,{pageSize})).filter(e=>e.property==='pageSize')).toEqual([])
  expect(validateSync(plainToInstance(Type,{pageSize:2001})).some(e=>e.property==='pageSize')).toBe(true)
 })

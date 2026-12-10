@@ -1,3 +1,4 @@
+import { workbenchListQuery } from '@/utils/workbench-list-cache'
 import { hasDispatchException } from '@/utils/order-dispatch-status'
 import { matchesCollectedAllocation } from '@/utils/collected-allocation'
 import type { WorkbenchDataAvailability, WorkbenchReplicaSnapshot } from './workbench-replica'
@@ -404,7 +405,10 @@ export async function getFopOrders(query: FopOrderQuery, signal?: AbortSignal): 
   const { default: api } = await import('./index')
   const { queue, projection, completed, refresh, billStatus, skuAssociation, timeRange, shippingCountryCode, search, orderNumber, departmentId, ownerId, warehouseCode, paidAtOrder, sortBy, sortOrder, warehouseStage, procurementStage, procurementSource, fulfillmentStage, taskStatus, page, pageSize } = query
   const remember = beginWorkbenchCount(query)
-  const result: FopQueuePage = await api.get('/autoflow/integrations/fop/fulfillment-orders', { params: { queue, projection, ...(refresh ? { refresh } : {}), ...(completed ? { completed } : {}), billStatus, skuAssociation, timeRange, shippingCountryCode, search, orderNumber, departmentId, ownerId, warehouseCode, paidAtOrder, sortBy, sortOrder, warehouseStage, procurementStage, procurementSource, fulfillmentStage, taskStatus, page, pageSize }, ...(signal ? { signal } : {}) })
+  const result: FopQueuePage = await workbenchListQuery('/autoflow/integrations/fop/fulfillment-orders', query, async (signal, headers) => {
+    const responsePage: FopQueuePage = await api.get('/autoflow/integrations/fop/fulfillment-orders', { headers, params: { queue, projection, ...(refresh ? { refresh } : {}), ...(completed ? { completed } : {}), billStatus, skuAssociation, timeRange, shippingCountryCode, search, orderNumber, departmentId, ownerId, warehouseCode, paidAtOrder, sortBy, sortOrder, warehouseStage, procurementStage, procurementSource, fulfillmentStage, taskStatus, page, pageSize }, ...(signal ? { signal } : {}) })
+    return responsePage
+  }, signal, page => { if (!isFopOrderPageDataValid(page)) throw new Error('Unexpected partial data') })
   if (!isFopOrderPageDataValid(result)) throw new Error('Unexpected partial data')
   if (!result.dataAvailability?.missingDatasets?.length) remember?.(result.total)
   return result

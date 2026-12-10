@@ -203,6 +203,31 @@ export class OpportunitiesService {
     await this.recheck(actorId,scope)
     return {items:items.map((r:any)=>({...camelRow(r),canBind:!!r.owner_user_id&&canWrite(scope.actor,r.owner_user_id,scope.ids)})),total:total.total,page:Math.floor(page),pageSize:30}
   }
+  async customer(actorId:string,id:string) {
+    this.uuid(id)
+    const scope=await this.scope(actorId)
+    const [row]=await this.dataSource.query(`SELECT c.* FROM crm_customer_directory c WHERE c.id=$1 AND c.workspace_owner_id=ANY($2::uuid[]) AND (c.owner_user_id=ANY($3::uuid[]) OR $4::boolean)`,[id,scope.workspaces,scope.ids,scope.actor.role==='admin'])
+    await this.recheck(actorId,scope)
+    if(!row)throw new NotFoundException('客户不存在或无权查看')
+    return camelRow(row)
+  }
+  /** Resolve only explicit CRM links; a lead name is never a customer identity. */
+  async customersForLeads(actorId:string,input:Record<string,unknown>={}) {
+    const ids=typeof input.leadIds==='string'?[...new Set(input.leadIds.split(',').filter(Boolean))]:[]
+    if(ids.length>100)throw new BadRequestException('每次最多查询100条线索')
+    ids.forEach(id=>this.uuid(id))
+    const scope=await this.scope(actorId)
+    const rows=ids.length?await this.dataSource.query(`SELECT DISTINCT l.id AS lead_id,c.* FROM leads l
+      JOIN local_opportunities o ON (o.source_lead_id=l.id OR EXISTS(SELECT 1 FROM crm_opportunity_leads ol WHERE ol.lead_id=l.id AND ol.opportunity_id=o.id))
+      JOIN crm_customer_directory c ON c.id=o.customer_id
+      WHERE l.id=ANY($1::uuid[]) AND l.owner_user_id=ANY($2::uuid[]) AND o.deleted_at IS NULL
+      AND c.workspace_owner_id=ANY($3::uuid[]) AND (c.owner_user_id=ANY($2::uuid[]) OR $4::boolean)`,[ids,scope.ids,scope.workspaces,scope.actor.role==='admin']):[]
+    const grouped=new Map<string,Record<string,any>[]>()
+    for(const {lead_id,...customer} of rows){const list=grouped.get(lead_id)??[];list.push(customer);grouped.set(lead_id,list)}
+    await this.recheck(actorId,scope)
+    // Legacy ambiguous links remain unresolved rather than showing an arbitrary customer's data.
+    return {items:[...grouped].filter(([,customers])=>customers.length===1).map(([leadId,customers])=>({leadId,customer:camelRow(customers[0])}))}
+  }
   private async customerForWrite(manager:EntityManager,scope:Scope,id:string) {
     this.uuid(id)
     await manager.query('SELECT id FROM crm_customer_refs WHERE id=$1 FOR UPDATE',[id])

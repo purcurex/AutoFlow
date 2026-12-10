@@ -292,20 +292,28 @@ it('coalesces identical trend reads and reuses their SQL result while rechecking
  expect(db.query).toHaveBeenCalledTimes(1)
  expect(contextSpy).toHaveBeenCalledTimes(6)
 })
-it('invalidates trend cache by account, query, source revision and expiry',async()=>{
+it('invalidates trend cache by account, query, resource revision, authorization and thirty-minute expiry',async()=>{
  const now=jest.spyOn(Date,'now').mockReturnValue(1000)
  try{
  const {service,db,context}=setup()
+ context.batch.metadata.readPublication={revision:1,resourceRevisions:{performance:1}}
  db.query.mockResolvedValue([{analytics:{rows:[],orderCount:2}}])
  const args={...query,chartId:'order_volume' as const,dimension:'person' as const,id:'70',grain:'month' as const}
  await service.dashboardTrend('u',args);await service.dashboardTrend('u',args)
  expect(db.query).toHaveBeenCalledTimes(1)
  await service.dashboardTrend('other',args)
  await service.dashboardTrend('u',{...args,grain:'day'})
- context.signature='new-source';await service.dashboardTrend('u',args)
+ context.signature='other-resource-published';context.batch.metadata.readPublication.revision=2
+ context.batch.metadata.readPublication.resourceRevisions.freight=1
+ await service.dashboardTrend('u',args);expect(db.query).toHaveBeenCalledTimes(3)
+ context.batch.metadata.readPublication.resourceRevisions.performance=2
+ await service.dashboardTrend('u',args);expect(db.query).toHaveBeenCalledTimes(4)
+ now.mockReturnValue(1000+30*60_000-1);await service.dashboardTrend('u',args)
  expect(db.query).toHaveBeenCalledTimes(4)
- now.mockReturnValue(31001);await service.dashboardTrend('u',args)
+ now.mockReturnValue(1000+30*60_000);await service.dashboardTrend('u',args)
  expect(db.query).toHaveBeenCalledTimes(5)
+ context.authorizationSignature='changed-scope';await service.dashboardTrend('u',args)
+ expect(db.query).toHaveBeenCalledTimes(6)
  }finally{now.mockRestore()}
 })
 it('never serves a cached trend after access is revoked or changes during the read',async()=>{
@@ -398,10 +406,11 @@ it('contribution target metadata only advertises customer-detail grants',async()
  expect((await service.dashboardAnalytics('u',{...query,chartId:'customer_orders'})).customerContributionTargets).toEqual([])
 })
 
-it('reuses customer ranking for five minutes, coalesces reads and invalidates by source revision',async()=>{
+it('reuses customer ranking for thirty minutes, coalesces reads and invalidates by resource revision',async()=>{
  const now=jest.spyOn(Date,'now').mockReturnValue(1000)
  try{
   const {service,db,context,contextSpy}=setup()
+  context.batch.metadata.readPublication={revision:1,resourceRevisions:{performance:1}}
   db.query.mockResolvedValue([{analytics:{rows:[{id:'c1',amount:'20.50'}],customerCount:1,orderCount:2,amountsByCurrency:[{currency:'USD',amount:'20.50'}]}}])
   const args={...query,chartId:'customer_orders' as const,dimension:'person' as const,id:'70'}
   const [first,second]=await Promise.all([service.customerContribution('u',args),service.customerContribution('u',args)])
@@ -409,9 +418,14 @@ it('reuses customer ranking for five minutes, coalesces reads and invalidates by
   now.mockReturnValue(121000)
   expect((await service.customerContribution('u',args)).rows[0].amount).toBe('20.50')
   expect(db.query).toHaveBeenCalledTimes(1);expect(contextSpy).toHaveBeenCalledTimes(6)
-  context.signature='new-source';await service.customerContribution('u',args)
+  context.signature='other-resource-published';context.batch.metadata.readPublication.revision=2
+  context.batch.metadata.readPublication.resourceRevisions.freight=1
+  await service.customerContribution('u',args);expect(db.query).toHaveBeenCalledTimes(1)
+  context.batch.metadata.readPublication.resourceRevisions.performance=2
+  await service.customerContribution('u',args);expect(db.query).toHaveBeenCalledTimes(2)
+  now.mockReturnValue(121000+30*60_000-1);await service.customerContribution('u',args)
   expect(db.query).toHaveBeenCalledTimes(2)
-  now.mockReturnValue(421001);await service.customerContribution('u',args)
+  now.mockReturnValue(121000+30*60_000);await service.customerContribution('u',args)
   expect(db.query).toHaveBeenCalledTimes(3)
  }finally{now.mockRestore()}
 })

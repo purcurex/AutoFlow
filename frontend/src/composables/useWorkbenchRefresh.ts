@@ -3,7 +3,6 @@ import { createRequestId } from '@/utils/request-id'
 import { computed, onBeforeUnmount, onMounted, provide, ref, watch, type ComputedRef, type InjectionKey } from 'vue'
 import { getWorkbenchQueryVersion, getCollectedSyncStatus, requestCollectedSync, getCollectedSyncJob, type CollectedSyncJob, type WorkbenchReplicaSnapshot } from '@/api/workbench-replica'
 import { captureSession, isCurrentSession, onSessionReset } from '@/utils/session'
-import { clearWorkbenchCounts } from '@/utils/workbench-counts'
 import { clearWorkbenchAccess } from '@/composables/useWorkbenchAccess'
 export interface WorkbenchRefreshActions { request:()=>Promise<void>; syncing:ComputedRef<boolean>; notice:ComputedRef<string>; error:ComputedRef<boolean>; automatic:ComputedRef<boolean> }
 export const workbenchRefreshActions:InjectionKey<WorkbenchRefreshActions>=Symbol('workbenchRefreshActions')
@@ -15,7 +14,7 @@ export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false)
  let jobChecking=false
  let lastJobRead=0,disposed=false,checking=false,timer:ReturnType<typeof setTimeout>|undefined,failures=0,version:string|undefined,pending:string|undefined,attempted:string|undefined,publishing=false,requestKey:string|undefined
  const controller=new AbortController(),session=captureSession()
- const minPollMs=isMobileQueryMode()?30000:5000
+ const minPollMs=isMobileQueryMode()?90000:60000
  let pollMs=minPollMs
  let reloadRevision:string|undefined,awaitingReload=false,recoveryAttempts=0,retryNotBefore=0
  watch(()=>list.retryAfterMs?.value,delay=>{if(delay)retryNotBefore=Date.now()+delay;else recoveryAttempts=0},{immediate:true})
@@ -26,7 +25,7 @@ export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false)
   if(!valid()||!visible()||publishing||!pending||list.disabled.value||interacting())return
   if(recovering){if(Date.now()<retryNotBefore)return;recoveryAttempts++}
   else if(pending===attempted||!list.replica.value)return
-  attempted=pending;pending=undefined;reloadRevision=list.replica.value?.revision;awaitingReload=true;clearWorkbenchCounts();list.reload()
+  attempted=pending;pending=undefined;reloadRevision=list.replica.value?.revision;awaitingReload=true;list.reload()
  }
  // Job success is telemetry; only a published local revision invalidates queries.
  function accept(next:CollectedSyncJob,initial=false){
@@ -42,19 +41,23 @@ export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false)
    notice.value=error.value?'sync_failed':'synced'
   }else{error.value=false;notice.value=next.state==='pending'?'queued':'syncing'}
  }
- function schedule(){clearTimeout(timer);if(valid()&&visible())timer=setTimeout(()=>void check(),Math.min(60000,pollMs*2**Math.min(failures,4)))}
+ function schedule(){clearTimeout(timer);if(valid()&&visible())timer=setTimeout(()=>void check(),Math.min(300000,pollMs*2**Math.min(failures,4)))}
  async function check(){
   if(!valid()||!visible()||checking)return
   checking=true
   try{
    const next=await getWorkbenchQueryVersion(controller.signal);if(!valid())return
    automatic.value=next.available;publishing=!!next.publishing
-   pollMs=Math.max(minPollMs,Math.min(60000,Number.isFinite(next.pollAfterMs)?next.pollAfterMs:minPollMs))
+   pollMs=Math.max(minPollMs,Math.min(180000,Number.isFinite(next.pollAfterMs)?next.pollAfterMs:minPollMs))
    if(next.available&&next.version){
-    if(version&&version!==next.version||list.replica.value&&next.revision!==list.replica.value.revision)pending=next.version
-    if(version!==next.version)recoveryAttempts=0
-    if(list.retryAfterMs?.value)pending=next.version
-    version=next.version
+    const shown=list.replica.value,resource=shown?.resource??'dashboard'
+    const dataVersion=next.dataVersions?.[resource]
+    const nextVersion=dataVersion?`${next.authorizationVersion??next.version}:${dataVersion}`:next.version
+    const shownVersion=shown?.dataVersion??shown?.dataVersions?.[resource]
+    if(version&&version!==nextVersion||shown&&(dataVersion&&shownVersion?dataVersion!==shownVersion:next.revision!==shown.revision))pending=nextVersion
+    if(version!==nextVersion)recoveryAttempts=0
+    if(list.retryAfterMs?.value)pending=nextVersion
+    version=nextVersion
    }
 
    if(!valid())return

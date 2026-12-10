@@ -8,17 +8,18 @@ import { invalidateSession } from '@/utils/session'
 vi.mock('@/api', () => ({ default: { get: vi.fn() } }))
 const contact = (id: string, availability = 'ready') => ({ purchaseOrderId: id, purchaseOrderNumber: `PO-${id}`, platformOrderNumber: '1688-001', supplier: { id: `s-${id}`, name: `供应商${id}`, wangwangAccount: `卖家${id}` }, shipmentStatus: 'partial', lines: [{ fulfillmentLineId: 'l1', purchaseLineId: `pl-${id}`, sku: 'SKU1', name: '背包', pendingQuantity: 2 }], availability, contactVersion: 'a'.repeat(64) })
 let wrapper: VueWrapper | undefined
-async function show(items = [contact('p1')], source = 'fop') {
+async function show(items = [contact('p1')], source = 'fop', clickSole = true) {
   vi.mocked(api.get).mockImplementation(async (path) => path.endsWith('/launch')
     ? { source, mode: source === 'mock' ? 'demo' : 'live', orderId: 'o1', purchaseOrderId: path.includes('/p2/') ? 'p2' : 'p1', wangwangAccount: path.includes('/p2/') ? '卖家p2' : '卖家p1', url: source === 'mock' ? null : `aliim:sendmsg?touid=cnalichn${encodeURIComponent(path.includes('/p2/') ? '卖家p2' : '卖家p1')}` }
     : { source, orderId: 'o1', orderNumber: 'ORDER-1', refreshedAt: new Date().toISOString(), items })
   wrapper = mount(SupplierFollowUpDialog, { props: { orderId: 'o1', orderNumber: 'ORDER-1' }, global: { plugins: [createI18n({ legacy: false, locale: 'zh-CN', messages: {} })], stubs: { Teleport: true } } })
   await flushPromises()
+  if(clickSole&&items.length===1&&items[0]?.availability==='ready'){await wrapper.get('.open-chat').trigger('click');await flushPromises()}
   return wrapper
 }
 afterEach(() => { wrapper?.unmount(); vi.restoreAllMocks(); vi.clearAllMocks() })
 describe('supplier follow-up contact selection', () => {
-  it('attempts the sole live contact with a fresh version check', async () => {
+  it('opens the explicitly selected contact with a fresh version check', async () => {
     const open = vi.spyOn(chat, 'openSupplierChat').mockImplementation(() => {})
     const w = await show()
     expect(w.text()).toContain('PO-p1')
@@ -33,7 +34,7 @@ describe('supplier follow-up contact selection', () => {
       ? { source: 'mock', mode: 'demo', orderId: 'purchase:p1', purchaseOrderId: 'p1', wangwangAccount: '卖家p1', url: null }
       : { source: 'mock', orderId: 'purchase:p1', orderNumber: 'PO-p1', items: [contact('p1')], refreshedAt: new Date().toISOString() })
     wrapper = mount(SupplierFollowUpDialog, { props: { orderId: 'purchase:p1', orderNumber: 'PO-p1', purchaseOrderId: 'p1', groupFilters: { queue: 'procurement_shipping', departmentId: 'd1' } }, global: { plugins: [createI18n({ legacy: false, locale: 'zh-CN', messages: {} })], stubs: { Teleport: true } } })
-    await flushPromises()
+    await flushPromises();await wrapper.get('.open-chat').trigger('click');await flushPromises()
     expect(api.get).toHaveBeenCalledWith('/autoflow/integrations/fop/purchase-groups/purchase%3Ap1/supplier-follow-up', { params: { queue: 'procurement_shipping', departmentId: 'd1' } })
     expect(api.get).toHaveBeenLastCalledWith('/autoflow/integrations/fop/purchase-groups/purchase%3Ap1/supplier-follow-up/launch', { params: { queue: 'procurement_shipping', departmentId: 'd1', contactVersion: 'a'.repeat(64) } })
     expect(wrapper.text()).toContain('联系本采购订单的供应商')
@@ -46,7 +47,7 @@ describe('supplier follow-up contact selection', () => {
       ? { source: 'mock', mode: 'demo', orderId: 's1', purchaseOrderId: 'p1', wangwangAccount: '卖家p1', url: null }
       : { source: 'mock', orderId: 's1', orderNumber: 'BH001', items: [{ ...contact('p1'), lines: [{ stockLineId: 'sl1', purchaseLineId: 'pl1', sku: 'STOCK-SKU', name: '备货商品', pendingQuantity: 12 }] }], refreshedAt: new Date().toISOString() })
     wrapper = mount(SupplierFollowUpDialog, { props: { orderId: 's1', orderNumber: 'BH001', sourceKind: 'stock' }, global: { plugins: [createI18n({ legacy: false, locale: 'zh-CN', messages: {} })], stubs: { Teleport: true } } })
-    await flushPromises()
+    await flushPromises();await wrapper.get('.open-chat').trigger('click');await flushPromises()
     expect(wrapper.text()).toContain('STOCK-SKU')
     expect(wrapper.text()).toContain('当前无法打开聊天')
     expect(api.get).toHaveBeenLastCalledWith('/autoflow/integrations/fop/stock-orders/s1/supplier-follow-ups/p1/launch', { params: { contactVersion: 'a'.repeat(64) } })
@@ -107,7 +108,7 @@ it.each(['procurement', 'warehouse'] as const)('uses the selected return supplie
     ? { source: 'fop', mode: 'live', orderId: 'o1', purchaseOrderId: 'p1', wangwangAccount: '卖家p1', url: 'aliim:sendmsg?touid=cnalichn%E5%8D%96%E5%AE%B6p1' }
     : { source: 'fop', orderId: 'o1', orderNumber: 'ORDER-1', refreshedAt: '', items: [item] })
   wrapper = mount(SupplierFollowUpDialog, { props: { orderId: 'o1', orderNumber: 'ORDER-1', purchaseOrderId: 'p1', returnContext: { returnId: 'r1', workbenchRole } }, global: { plugins: [createI18n({ legacy: false, locale: 'zh-CN', messages: {} })], stubs: { Teleport: true } } })
-  await flushPromises()
+  await flushPromises();await wrapper.get('.open-chat').trigger('click');await flushPromises()
   expect(api.get).toHaveBeenCalledWith('/autoflow/integrations/fop/purchase-returns/r1/supplier-follow-up', { params: { orderId: 'o1', workbenchRole } })
   expect(api.get).toHaveBeenLastCalledWith('/autoflow/integrations/fop/purchase-returns/r1/supplier-follow-up/launch', { params: { orderId: 'o1', workbenchRole, contactVersion: item.contactVersion, purchaseOrderId: 'p1' } })
   expect(wrapper.text()).toContain('退货联系供应商')
@@ -129,11 +130,17 @@ it('resolves return contacts on demand even when the local return has no purchas
   const open=vi.spyOn(chat,'openSupplierChat').mockImplementation(()=>{})
   vi.mocked(api.get).mockImplementation(async path=>path.endsWith('/launch')?{source:'fop',mode:'live',orderId:'o1',purchaseOrderId:'p1',wangwangAccount:'卖家p1',url:'aliim:sendmsg?touid=cnalichn%E5%8D%96%E5%AE%B6p1'}:{source:'fop',orderId:'o1',orderNumber:'TO1',items:[contact('p1')],refreshedAt:new Date().toISOString()})
   wrapper=mount(SupplierFollowUpDialog,{props:{orderId:'o1',orderNumber:'TO1',returnContext:{returnId:'r1',workbenchRole:'procurement'}},global:{plugins:[createI18n({legacy:false,locale:'zh-CN',messages:{}})],stubs:{Teleport:true}}})
-  await flushPromises();expect(wrapper.text()).toContain('卖家p1');expect(open).toHaveBeenCalledWith('aliim:sendmsg?touid=cnalichn%E5%8D%96%E5%AE%B6p1','卖家p1')
+  await flushPromises();await wrapper.get('.open-chat').trigger('click');await flushPromises();expect(wrapper.text()).toContain('卖家p1');expect(open).toHaveBeenCalledWith('aliim:sendmsg?touid=cnalichn%E5%8D%96%E5%AE%B6p1','卖家p1')
 })
 it('shows logistics seller phone and a copy action even when Wangwang is missing',async()=>{
  const item={...contact('p1','missing_account'),supplier:{id:'s1',name:'物流卖家',wangwangAccount:'',phone:'0579-12345678'}}
  const w=await show([item]);expect(w.text()).toContain('联系电话');expect(w.text()).toContain('0579-12345678')
  expect(w.find('[aria-label="复制联系电话"]').exists()).toBe(true)
  expect(w.get('.open-chat').attributes('disabled')).toBeDefined()
+})
+it('loads one supplier without automatically launching a client or issuing a second query',async()=>{
+ const open=vi.spyOn(chat,'openSupplierChat').mockImplementation(()=>{})
+ const w=await show([contact('p1')],'fop',false)
+ expect(w.text()).toContain('卖家p1');expect(api.get).toHaveBeenCalledTimes(1);expect(open).not.toHaveBeenCalled()
+ await w.get('.open-chat').trigger('click');await flushPromises();expect(open).toHaveBeenCalledOnce()
 })

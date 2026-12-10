@@ -24,7 +24,7 @@ function errorText(cause: unknown) {
   const message = (cause as { message?: unknown })?.message
   return typeof message === 'string' && /[\u4e00-\u9fff]/.test(message) ? message : t('暂时无法获取供应商信息，请刷新重试。', 'Supplier details are unavailable. Refresh to try again.')
 }
-async function load(auto = false) {
+async function load() {
   const current = ++generation
   page.value = undefined; error.value = ''; notice.value = ''; loading.value = true
   try {
@@ -33,7 +33,6 @@ async function load(auto = false) {
     if (result.orderId !== props.orderId || !Array.isArray(result.items)) throw new Error('供应商信息不匹配，请刷新重试。')
     if (props.groupFilters && (result.items.length !== 1 || result.items[0]?.purchaseOrderId !== props.purchaseOrderId)) throw new Error('采购单供应商信息不匹配，请刷新重试。')
     page.value = result
-    if (auto && result.items.length === 1 && result.items[0]?.availability === 'ready') await launch(result.items[0])
   } catch (cause) { if (active && current === generation) error.value = errorText(cause) }
   finally { if (active && current === generation) loading.value = false }
 }
@@ -57,7 +56,7 @@ async function launch(contact: SupplierFollowUp) {
 async function copy(value: string) {
   try { await copyText(value); if (active) notice.value = t('已复制', 'Copied') } catch { if (active) notice.value = t('复制失败，请手动复制。', 'Copy failed. Please copy manually.') }
 }
-onMounted(() => load(true))
+onMounted(() => load())
 </script>
 <template>
   <OrganizationModal :title="returnContext ? t('退货联系供应商', 'Contact return supplier') : t('采购催办', 'Purchase follow-up')" @close="close">

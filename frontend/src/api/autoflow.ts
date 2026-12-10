@@ -481,8 +481,8 @@ export const autoflowApi = {
   updateLeadStatus(id: string, status: LeadStatus, note?: string): Promise<StoreLead> {
     return api.patch(`/autoflow/leads/${id}/status`, { status, note })
   },
-  getOutreachTasks(): Promise<PaginatedResult<OutreachTask>> {
-    return api.get('/autoflow/outreach-tasks')
+  getOutreachTasks(params?:{status?:OutreachStatus;channel?:OutreachChannel;page?:number;pageSize?:number}): Promise<PaginatedResult<OutreachTask>> {
+    return api.get('/autoflow/outreach-tasks',{params})
   },
   updateOutreachTask(id: string, data: UpdateOutreachTaskRequest): Promise<OutreachTask> {
     return api.patch(`/autoflow/outreach-tasks/${id}`, data)

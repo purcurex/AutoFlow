@@ -12,6 +12,7 @@ import { APP_GUARD } from '@nestjs/core'
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler'
 import { IsolatedThrottlerStorage } from './common/isolated-throttler-storage'
 import { environmentFiles } from './config/env-files'
+import { databaseLoggingOptions } from './database/slow-query-logger'
 import { validateEnvironment } from './config/environment'
 import { HealthModule } from './modules/health/health.module'
 import { FopIntegrationModule } from './modules/fop-integration/fop-integration.module'
@@ -56,7 +57,7 @@ import { OrganizationModule } from './modules/organization/organization.module'
         migrationsTableName: 'typeorm_migrations',
         synchronize: configService.get('DB_SYNCHRONIZE', 'false') === 'true',
         migrationsRun: configService.get('DB_MIGRATIONS_RUN', 'false') === 'true',
-        logging: configService.get('NODE_ENV') === 'development',
+        ...databaseLoggingOptions(configService.get('NODE_ENV'), configService.get('DB_SLOW_QUERY_MS')),
       }),
       inject: [ConfigService],
     }),

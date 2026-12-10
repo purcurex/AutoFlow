@@ -22,7 +22,7 @@ export class StockFiltersDto extends StockScopeDto {
 export class StockOrdersQueryDto extends StockFiltersDto {
   @IsOptional() @Transform(({value})=>value==='true'?true:value==='false'?false:value) @IsBoolean() refresh?: boolean
   @Type(() => Number) @IsInt() @Min(1) @Max(1000000) page = 1
-  @Type(() => Number) @IsIn([20, 50, 100, 200, 500, 1000, 2000]) pageSize = 1000
+  @Type(() => Number) @IsIn([20, 50, 100, 200, 500, 1000, 2000]) pageSize = 100
 }
 export class StockInventoryQueryDto extends StockScopeDto {
   @IsOptional() @IsIn(['stock', 'fulfillment']) orderSource?: 'stock' | 'fulfillment'

@@ -1,8 +1,27 @@
-import { collectedChainInputs } from './collected-chain-inputs'
+import { collectChainInputs, collectedChainInputs } from './collected-chain-inputs'
+import { buildCollectedBusinessChain } from './collected-business-chain'
 const batch={source_as_of:'2026-11-01T00:00:00Z',company_id:'100000',metadata:{entityCaptures:{shipping:{capturedAt:'2026-11-03T00:00:00Z'},procurement:{capturedAt:'2026-11-05T00:00:00Z'}}}}
 it('selects the latest native capture using its actual timestamp',()=>{
  const r=collectedChainInputs(batch,[{raw:{id:'1',native_allocation:{id:'1',billno:'old'},native_procurement:{id:'1',billno:'new'}}}],[],[{entity_type:'fulfillment',company_id:'100000',raw:{id:'1',billno:'middle'},captured_at:new Date('2026-11-04T00:00:00Z')}])
  expect(r.ordered[0].raw.billno).toBe('new');expect(r.ordered[0].capturedAt).toBe('2026-11-05T00:00:00Z')
+})
+
+it('drops display-only payloads in graph collection while preserving complete relations and source facts',()=>{
+ const capture={source:'queryOrderDetail',capturedAt:'2026-11-18T00:00:00Z'}
+ const orders=[{raw:{id:'1',billno:'SO1',hzkj_orders_billentry:[{id:'line1',hzkj_qty:'2'}]},display:{lineOutboundCapture:capture,items:[{large:'retained only by caller'}]}}]
+ const entities=[{entity_type:'allocation',source_id:'a',captured_at:batch.source_as_of,raw:{id:'a',hzkj_order_id:'1',hzkj_order_no:'SO1'},display:{items:['not needed for graph']}}]
+ const normal=collectedChainInputs(batch,orders,entities,[])
+ const compact=collectChainInputs(batch,{provenanceOnly:true});compact.addOrders(orders);compact.addEntities(entities)
+ const selected=compact.finish()
+ expect(selected.ordered.find(d=>d.kind==='fulfillment')?.display).toEqual({lineOutboundCapture:capture})
+ expect(selected.ordered.find(d=>d.kind==='allocation')?.display).toBeUndefined()
+ const scope={connectionId:'c',companyId:'company',sourceCompanyId:'100000',datasetId:'d'}
+ const expected=buildCollectedBusinessChain(scope,normal.ordered),actual=buildCollectedBusinessChain(scope,selected.ordered)
+ expect(actual.relations).toEqual(expected.relations);expect(actual.lines).toEqual(expected.lines);expect(actual.issues).toEqual(expected.issues)
+ expect(actual.documents.map(({display:_display,...d})=>d)).toEqual(expected.documents.map(({display:_display,...d})=>d))
+ // finish transfers ownership: the long-lived collector cannot pin the selected map.
+ expect(compact.finish().ordered).toEqual([])
+ expect(orders[0].display.items).toHaveLength(1)
 })
 it('does not resurrect conflicted sources using older or same-time analytics',()=>{
  for(const date of ['2026-11-02T00:00:00Z','2026-11-12T00:00:00Z']){

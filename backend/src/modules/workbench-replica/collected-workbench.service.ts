@@ -1,3 +1,7 @@
+import {LocalDirectoryCache} from './local-directory-cache'
+import {localQueryRevision} from './local-query-revisions'
+import { localResourceVersions, localResourceVersion, type ReadResource } from './local-resource-version'
+import { collectedProcurementPaidAt } from './collected-procurement-paid-time'
 import { analyticsAxisPeriods } from './analytics-axis-reference'
 import { orderFulfillmentStatus } from '../fop-data/order-fulfillment-status'
 import { taskStatusLabel } from '../fop-data/workbench-status'
@@ -13,6 +17,7 @@ import { receiptLogistics } from './receipt-logistics'
 import { ExceptionPageCache } from './exception-page-cache'
 import { localReadVersion } from './local-read-version'
 import { LocalReadSnapshot } from './local-read-snapshot'
+import { localSupplierSource } from './local-supplier-source'
 import { NativeSupplierContacts } from '../fop-data/native-supplier-contact'
 import type { FopSupplierContext } from '../fop-data/fop-realtime.types'
 import { KingdeeFopDataProvider } from '../fop-data/fop-kingdee.provider'
@@ -23,7 +28,7 @@ import { usesReservedStock } from '../fop-data/procurement-demand'
 import { withProcurementSources } from '../fop-data/stock-consumption-source'
 import { withProcurementSourceDocuments } from './collected-procurement-source-documents'
 import { stockProcurementContactLinks, type SupplierPurchaseLink } from './stock-procurement-contact-links'
-import { purchaseMatchesSourceSku } from '../fop-data/collected-purchase-association'
+import { purchaseMatchesSourceSku, purchaseGroupFacts } from '../fop-data/collected-purchase-association'
 import { collectedMaterialReturnsQuery } from './collected-material-returns'
 import { withSourceOrderNumber } from '../fop-data/source-order-number'
 import { collectedOrderNotes } from '../fop-data/collected-order-notes'
@@ -41,7 +46,6 @@ import { collectedProductLines } from './collected-product-display'
 import { collectedInboundPage } from './collected-inbound-query'
 import { withOrderBusinessStatus } from '../fop-data/order-business-status'
 import { businessStatusLabel } from '../fop-data/fulfillment-source-status'
-import { collectedOrganizationQuery } from './collected-organization-query'
 import { timestampStatus, publishedTimestampTime } from './timestamp-status'
 import { collectedOrderMoney } from '../fop-data/collected-order-money'
 import { resolveChartAccess } from '../users/chart-permissions'
@@ -106,6 +110,7 @@ const orderCaptureTime=(batch:Row)=>publishedTimestampTime(batch.metadata?.times
 export class CollectedWorkbenchService {
  constructor(private readonly source:DataSource,private readonly users:UsersService,private readonly config:ConfigService){}
  private readonly snapshots=new LocalReadSnapshot()
+ private readonly directoryCache=new LocalDirectoryCache()
  private get db(){return this.snapshots.reader??(typeof this.source.createQueryRunner==='function'?{
   query:(sql:string,params?:any[])=>this.snapshots.run(this.source,()=>this.snapshots.reader!.query(sql,params),async()=>{},true)
  }:this.source)}
@@ -124,20 +129,16 @@ export class CollectedWorkbenchService {
  private readonly warehouseReads=new ExceptionPageCache<Row[]>(()=>Date.now(),30_000)
  private readonly salesReads=new ExceptionPageCache<Row[]>(()=>Date.now(),30_000)
  private readonly exceptionPages=new ExceptionPageCache<Row>(()=>Date.now(),30_000)
- private readonly analyticsReads=new ExceptionPageCache<Row[]>(()=>Date.now(),60_000,64)
- private readonly analyticsTrendReads=new ExceptionPageCache<Row[]>(()=>Date.now(),30_000,64)
- private readonly customerContributionReads=new ExceptionPageCache<Row[]>(()=>Date.now(),300_000,64)
+ private readonly analyticsReads=new ExceptionPageCache<Row[]>(()=>Date.now(),30*60_000,64)
+ private readonly analyticsTrendReads=new ExceptionPageCache<Row[]>(()=>Date.now(),30*60_000,64)
+ private readonly customerContributionReads=new ExceptionPageCache<Row[]>(()=>Date.now(),30*60_000,64)
  private nativeInventory?: KingdeeFopDataProvider
- private nativeSupplier?: KingdeeFopDataProvider
  async supplierContacts(userId:string,query:FopSupplierContext,launch?:{contactVersion:string;purchaseOrderId?:string}):Promise<any>{
   const role:WorkbenchRole=query.context==='purchase_return'?query.workbenchRole:'procurement'
   const filters=query.context==='purchase_group'?query.filters:{}
+  if(this.needsSnapshot)return this.snapshotRead(userId,role,filters,false,()=>this.supplierContacts(userId,query,launch))
   const c=await this.context(userId,role,filters)
-  if(this.config.get('FOP_MANUAL_SUPPLIER_CONTACT_ENABLED')!=='true')throw new ServiceUnavailableException({code:'fop_supplier_contacts_not_configured',message:'供应商联系人查询尚未启用'})
-  const orgNumber=this.config.get<string>('FOP_KINGDEE_SUPPLIER_ORG_NUMBER')
-  if(!orgNumber)throw new ServiceUnavailableException('Supplier company is not configured')
-  this.nativeSupplier??=new KingdeeFopDataProvider(this.config)
-  const reader=new NativeSupplierContacts((kind,body)=>this.nativeSupplier!.queryManualSupplierSource(kind,body),c.batch.company_id,orgNumber)
+  const reader=new NativeSupplierContacts(localSupplierSource(this.db,{id:c.batch.id,company_id:c.batch.company_id}),c.batch.company_id,'')
   let orderId:string,orderNumber:string,items:Row[]
   try {
   // Authorize the root in the local replica before any source lookup; callers never supply a 1688 ID.
@@ -156,6 +157,18 @@ export class CollectedWorkbenchService {
    if(!purchase||!sourceOrder)throw new NotFoundException('Purchase not in current queue')
    orderId=query.groupId;orderNumber=purchase.number
    items=[await reader.purchase(purchase,sourceOrder.orderNumber)]
+  }else if(query.context==='stock'){
+   const stocks:Row[]=await this.db.query("SELECT source_id,display,raw FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type='stock_orders' AND source_id=$2 AND ($3::text[] IS NULL OR owner_employee_id=ANY($3::text[]))",[c.batch.id,query.orderId,c.filter.employeeIds])
+   const stock=stocks[0]
+   if(stocks.length!==1)throw new NotFoundException('备货单不在当前权限范围')
+   if(stock.display.cancelled!==false||stock.display.paymentStatus!=='paid'||stock.display.reviewStatus!=='approved'||stock.display.purchaseStatus!=='purchased')throw new ConflictException('备货单已不在供应商待发货阶段，请刷新清单。')
+   orderId=query.orderId;orderNumber=stock.display.stockNumber
+   if(!orderNumber||stock.raw?.id!==orderId||stock.raw?.billno!==orderNumber)throw new ConflictException('备货单来源信息不一致')
+   const rows:Row[]=await this.db.query("SELECT raw FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type='purchase' AND EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(raw->'hzkj_billentry')='array' THEN raw->'hzkj_billentry' ELSE '[]'::jsonb END) l WHERE l->>'hzkj_salbillnumber'=$2) ORDER BY source_id",[c.batch.id,orderNumber])
+   const pending=rows.filter(r=>['supplier_pending','supplier_partial'].includes(purchaseGroupFacts(r.raw,[],0).stage))
+   if(pending.length>10)throw new BadRequestException('关联采购单较多，请在 FOP 逐单联系供应商')
+   items=[]
+   for(const {raw} of pending){const contact=await reader.purchase({id:raw.id,number:raw.billno,platformOrderNumber:raw.hzkj_1688_order_n},orderNumber);items.push({...contact,shipmentStatus:purchaseGroupFacts(raw,[],0).shipment})}
   }else if(query.context==='fulfillment'){
    const q=collectedWhere(c.batch.id,c.filter.employeeIds,{queue:'procurement_shipping'})
    const orders:Row[]=await this.db.query(`SELECT source_id,display,raw FROM hz_fop_collected_orders WHERE ${q.where} AND source_id=$${q.params.length+1}`,[...q.params,query.orderId])
@@ -194,6 +207,22 @@ export class CollectedWorkbenchService {
    if(error instanceof HttpException)throw error
    throw new ServiceUnavailableException({code:'supplier_contact_unverified',message:'暂未核实采购单与供应商联系人，请刷新重试；若仍失败，请在 FOP 检查原采购单、1688单号及旺旺账号。'})
   }
+ }
+ async stockCustomers(userId:string,query:Row):Promise<{items:Row[];total:number}>{
+  if(this.needsSnapshot)return this.snapshotRead(userId,undefined,query,false,()=>this.stockCustomers(userId,query))
+  const c=await this.context(userId,undefined,query)
+  if(!effectiveWorkbenchRoles(c.user).some(role=>['sales','procurement'].includes(role)))throw new ForbiddenException('Workbench access denied')
+  const members=c.org.members.filter(m=>c.filter.employeeIds===null||c.filter.employeeIds.includes(m.employeeId))
+  const ownerIds=c.filter.employeeIds===null?null:members.filter(m=>m.fopUserId&&c.org.members.filter(other=>other.fopUserId===m.fopUserId).length===1).map(m=>m.fopUserId)
+  const items:Row[]=await this.db.query(`SELECT c.source_id AS id,c.raw->>'number' AS code,c.raw->>'name' AS name
+   FROM hz_fop_collected_customer_registrations c WHERE c.batch_id=$1 AND c.company_id=$2
+   AND ($3::text[] IS NULL OR c.source_owner_user_id=ANY($3::text[]))
+   AND ($4='' OR position($4 in lower(coalesce(c.raw->>'name','')||' '||coalesce(c.raw->>'number','')))>0)
+   AND ($5::text IS NULL OR EXISTS(SELECT 1 FROM hz_fop_collected_entities s WHERE s.batch_id=c.batch_id AND s.entity_type='stock_orders' AND s.display->>'customerId'=c.source_id AND s.display->>'warehouseCode'=$5))
+   ORDER BY c.raw->>'name',c.source_id LIMIT 101`,[c.batch.id,c.batch.company_id,ownerIds,query.search?.trim().toLowerCase()??'',query.warehouseCode??null])
+  this.assertReadContext(await this.context(userId,undefined,query),c)
+  if(items.length>100)throw new ServiceUnavailableException({code:'fop_reserved_customers_search_required',message:'匹配客户超过100条，请输入更完整的客户名称或编码。'})
+  return {items,total:items.length}
  }
  async inventory(userId:string,query:Row,kind:'reserved'|'current'){
   const role:WorkbenchRole=query.workbenchRole??(kind==='current'?(query.queue==='shipping'?'warehouse':'allocation'):(query.queue==='procurement'?'procurement':'sales'))
@@ -255,9 +284,10 @@ export class CollectedWorkbenchService {
   const page=query.page??1,pageSize=query.pageSize??50,asOf=new Date().toISOString()
   return {items:items.slice((page-1)*pageSize,page*pageSize),total:items.length,page,pageSize,source:'fop',asOf,refreshedAt:asOf,customerId:query.customerId??null,owners:members.map(m=>({id:m.employeeId,name:m.name,englishName:m.englishName}))}
  }
+ private resourceSignature(c:Awaited<ReturnType<CollectedWorkbenchService['context']>>,resource:ReadResource){return JSON.stringify([c.authorizationSignature??c.signature,localResourceVersion(c.batch,resource)])}
  private listReader(userId:string,role:WorkbenchRole,c:Awaited<ReturnType<CollectedWorkbenchService['context']>>,query:Row){
   const cache=role==='warehouse'?this.warehouseReads:role==='procurement'?this.procurementReads:this.salesReads
-  return {query:(sql:string,params:any[]=[])=>cache.read(JSON.stringify([role,userId,c.signature,sql,params]),()=>this.db.query(sql,params),query.refresh===true)}
+  return {query:(sql:string,params:any[]=[])=>cache.read(JSON.stringify([role,userId,this.resourceSignature(c,'fulfillment'),sql,params]),()=>this.db.query(sql,params),query.refresh===true,/\bnow\s*\(|\bcurrent_(?:date|timestamp)\b/i.test(sql)?30_000:30*60_000)}
  }
  private async productDisplay<T extends Row>(batchId:string,records:T[],field='items',reader:{query:(sql:string,params:any[])=>Promise<Row[]>}=this.db):Promise<T[]>{
   const sets=await collectedProductLines(reader,batchId,records.map(record=>record[field]??[]))
@@ -268,6 +298,9 @@ export class CollectedWorkbenchService {
   if(actual.signature!==expected.signature)throw new ConflictException({code:'local_data_changed',message})
  }
  private async context(userId:string,role?:WorkbenchRole,query:Row={},managerAnalytics=false,syncAccess=false){
+  return this.snapshots.once(JSON.stringify(['context',userId,role,query,managerAnalytics,syncAccess]),()=>this.loadContext(userId,role,query,managerAnalytics,syncAccess))
+ }
+ private async loadContext(userId:string,role:WorkbenchRole|undefined,query:Row,managerAnalytics:boolean,syncAccess:boolean){
   const user=await this.users.findById(userId,this.snapshots.reader?.manager)
   if(!user||user.accountDisabled)throw new UnauthorizedException()
   const business=businessScope(user)
@@ -284,8 +317,8 @@ export class CollectedWorkbenchService {
   const batches:Row[]=await (syncAccess?this.source:this.db).query("SELECT *,coalesce((SELECT revision FROM hz_fop_exception_versions v WHERE v.batch_id=hz_fop_collected_batches.id),0) AS exception_data_revision FROM hz_fop_collected_batches WHERE workspace_owner_id=$1 AND tenant_id=$2 AND company_id=$3 AND state='active'",[owner,tenant,company])
   if(batches.length!==1)throw new ServiceUnavailableException({code:'workbench_collected_not_initialized',message:'尚无完成入库的 API 采集批次'})
   if(!syncAccess&&!batches[0].metadata?.readPublication&&batches[0].metadata?.timestampOwnershipPending&&user.role!=='admin')throw new ServiceUnavailableException({code:'timestamp_ownership_projection_pending',message:'关联归属投影待重算，暂不能按旧归属读取；管理员可核查同步任务。'})
-  const nodes=await this.db.query('SELECT id,parent_id,name,kind FROM organization_nodes WHERE owner_user_id=$1 ORDER BY id',[owner])
-  const employees=await this.db.query(collectedOrganizationQuery,[owner,tenant,company])
+  const directoryRevision=this.snapshots.reader?await this.snapshots.once('authorization-revision',()=>localQueryRevision(this.snapshots.reader!,'authorization')):undefined
+  const {nodes,employees}=await this.directoryCache.read(this.db,owner,tenant,company,directoryRevision)
   const org=buildReplicaOrganization(user,owner,nodes,employees,{tenant_id:tenant,source_company_id:company},{managerAnalytics,departmentSummary})
   const filter=localEmployeeFilter(org,org.analyticsPeers?{ownerId:query.ownerId}:query),batch=defaultCollectedCompany(batches[0])
   const authorizationSignature=JSON.stringify([user.id,user.sessionVersion,user.role,user.dataDisplayScope,roles,business,org.version,org.employeeIds,filter.employeeIds,user.chartPermissions,owner,tenant,company,batch.id])
@@ -294,26 +327,27 @@ export class CollectedWorkbenchService {
  }
  private metadata(batch:Row,unavailable=false){const timestamp=timestampStatus(batch.metadata?.timestampSync);const revision=localReadVersion(batch);const missing=missingDatasets.filter(x=>!batch.metadata?.entityCaptures?.[x]);return {
   source:'fop',refreshedAt:new Date().toISOString(),
-  replica:{readMode:'local',datasetId:batch.id,revision,sourceSyncedAt:orderCaptureTime(batch),dataMode:'collected',complete:false,missingDatasets:missing,...timestamp?{timestampSync:timestamp}:{}},
+  replica:{readMode:'local',datasetId:batch.id,revision,dataVersions:localResourceVersions(batch),sourceSyncedAt:orderCaptureTime(batch),dataMode:'collected',complete:false,missingDatasets:missing,...timestamp?{timestampSync:timestamp}:{}},
   dataAvailability:{mode:'collected',complete:false,...(unavailable?{missingDatasets:missing}:{}),reason:batch.metadata?.productionPreparation?.sourceCaptured===false&&orderCaptureTime(batch)===null?'生产查询库已准备，尚未完成来源数据初始化；空白不代表业务零。':unavailable?'此数据集尚未接入，暂时留空；不代表没有业务数据。':timestamp?.projectionPending?'时间增量事实已入库，关联展示投影待完成；有关联快照的工作台仍展示原采集批次，不能视为已刷新到增量水位。':'已采集 API 数据已入本地库；缺失字段留空，下游状态待核查。'},
  }}
  /** Collection requests authorize the local workspace, never expose company business rows. */
  async syncAccess(userId:string){const c=await this.context(userId,undefined,{},false,true);return{batchId:c.batch.id,admin:c.user.role==='admin'}}
  /** Lightweight local-only change signal, with the same current account and ownership checks as lists. */
  async queryVersion(userId:string):Promise<any>{
-  if(!this.enabled)return {available:false,pollAfterMs:5000}
+  if(!this.enabled)return {available:false,pollAfterMs:60000}
   if(this.needsSnapshot)return this.snapshotRead(userId,undefined,{},false,()=>this.queryVersion(userId))
 
   const c=await this.context(userId),metadata=c.batch.metadata??{}
   return {available:true,version:createHash('sha256').update(c.signature).digest('hex'),
-   revision:this.metadata(c.batch).replica.revision,pollAfterMs:5000,
+   authorizationVersion:createHash('sha256').update(c.authorizationSignature).digest('hex'),
+   dataVersions:localResourceVersions(c.batch),revision:this.metadata(c.batch).replica.revision,pollAfterMs:60000,
    publishing:!metadata.readPublication&&(metadata.timestampOwnershipPending===true||metadata.timestampSchedule?.publicationPending===true||!!metadata.catalogPartialPublication)}
  }
  async status(userId:string):Promise<any>{
   if(this.needsSnapshot)return this.snapshotRead(userId,undefined,{},false,()=>this.status(userId))
 
   const c=await this.context(userId),[live]=await this.db.query('SELECT metadata FROM public.hz_fop_collected_batches WHERE id=$1',[c.batch.id]),count=await this.db.query(`SELECT count(*)::int AS total FROM hz_fop_collected_orders WHERE batch_id=$1${c.filter.employeeIds===null?'':' AND owner_employee_id = ANY($2::text[])'}`,c.filter.employeeIds===null?[c.batch.id]:[c.batch.id,c.filter.employeeIds])
-  return {...this.metadata(c.batch),initialized:orderCaptureTime(c.batch)!==null,state:'collected',dataMode:'collected',readMode:'local',...timestampRuntimeStatus(key=>this.config.get<string>(key),(live?.metadata??c.batch.metadata)?.timestampSchedule),sourceSyncedAt:publishedTimestampTime(c.batch.metadata?.timestampSync,sourceCaptureFallback(c.batch),['hzkj_orders','hzkj_alloc_bill','hzkj_deliver_bill','hzkj_deliver_order']),datasetId:c.batch.id,revision:this.metadata(c.batch).replica.revision,collected:{batchId:c.batch.id,sourceAsOf:orderCaptureTime(c.batch),rowCount:count[0].total,pageCount:c.batch.page_count,missingDatasets:this.metadata(c.batch).replica.missingDatasets}}
+  return {...this.metadata(c.batch),initialized:orderCaptureTime(c.batch)!==null,state:'collected',dataMode:'collected',readMode:'local',...timestampRuntimeStatus(key=>this.config.get<string>(key),(live?.metadata??c.batch.metadata)?.timestampSchedule),sourceSyncedAt:publishedTimestampTime(c.batch.metadata?.timestampSync,sourceCaptureFallback(c.batch),['hzkj_orders','hzkj_alloc_bill','hzkj_deliver_bill','hzkj_deliver_order']),datasetId:c.batch.id,revision:this.metadata(c.batch).replica.revision,dataVersions:localResourceVersions(c.batch),collected:{batchId:c.batch.id,sourceAsOf:orderCaptureTime(c.batch),rowCount:count[0].total,pageCount:c.batch.page_count,missingDatasets:this.metadata(c.batch).replica.missingDatasets}}
  }
  async analyticsCacheScope(userId:string):Promise<any>{
   if(!this.enabled||this.config.get<string>('WORKBENCH_READ_MODE')!=='local')return {cacheable:false}
@@ -322,7 +356,7 @@ export class CollectedWorkbenchService {
   const c=await this.context(userId,undefined,{chartId:'department_receipts'},true)
   const authorizationVersion=createHash('sha256').update(JSON.stringify([c.user.id,c.user.sessionVersion,c.user.role,c.user.dataDisplayScope,effectiveWorkbenchRoles(c.user),businessScope(c.user),c.org.version,c.org.employeeIds,c.user.chartPermissions,c.batch.id,c.batch.tenant_id,c.batch.company_id,c.batch.workspace_owner_id])).digest('hex')
   const version=createHash('sha256').update(JSON.stringify(['chart-grants-v21-order-daily','customer-monthly-top-v1','paid-zero-date-warning-v1','stock-volume-refund-exclusion-v1','stock-revenue-empty-refund-v1',authorizationVersion,localReadVersion(c.batch)])).digest('hex')
-  return {cacheable:true,version,authorizationVersion}
+  return {cacheable:true,version,authorizationVersion,dataVersions:localResourceVersions(c.batch)}
  }
  async freightAnalytics(userId:string,query:LocalFreightQueryDto):Promise<Row>{
   if(this.needsSnapshot)return this.snapshotRead(userId,undefined,query,false,()=>this.freightAnalytics(userId,query))
@@ -336,7 +370,7 @@ export class CollectedWorkbenchService {
   const employeeIds=scope.employeeIds??c.org.members.map(m=>m.employeeId)
   const now=new Date()
   const statement=localFreightQuery(c.batch.id,c.batch.company_id,employeeIds,query,now)
-  const [result]=await this.analyticsReads.read(JSON.stringify([userId,c.signature,statement.sql,statement.params]),()=>this.db.query(statement.sql,statement.params))
+  const [result]=await this.analyticsReads.read(JSON.stringify([userId,this.resourceSignature(c,'freight'),statement.sql,statement.params]),()=>this.db.query(statement.sql,statement.params))
   const latest=await this.context(userId,undefined,query)
   if(latest.authorizationSignature!==c.authorizationSignature)throw new ConflictException({code:'chart_scope_changed',message:'Chart permission changed; reload'})
   if(latest.signature!==c.signature)throw new ConflictException({code:'local_data_changed',message:'Published local data changed; retry'})
@@ -496,7 +530,7 @@ export class CollectedWorkbenchService {
    return rows
   }
   const cache=contribution?this.customerContributionReads:trend?this.analyticsTrendReads:this.analyticsReads
-  const [result]=await cache.read(JSON.stringify([userId,c.signature,statement.sql,statement.params]),read)
+  const [result]=await cache.read(JSON.stringify([userId,this.resourceSignature(c,query.chartId==='registrations'?'registrations':'performance'),statement.sql,statement.params]),read)
   const latest=await this.context(userId,undefined,requestedQuery,true)
   if(latest.authorizationSignature!==c.authorizationSignature)throw new ConflictException({code:'chart_scope_changed',message:'Chart permission changed; reload'})
   if(latest.signature!==c.signature)throw new ConflictException({code:'local_data_changed',message:'Published local data changed; retry'})
@@ -566,7 +600,7 @@ export class CollectedWorkbenchService {
  }
  async orders(userId:string,query:Row,role:WorkbenchRole,unavailable=false):Promise<CollectedPage>{
   if(this.needsSnapshot)return this.snapshotRead(userId,role,query,false,()=>this.orders(userId,query,role,unavailable))
-  const c=await this.context(userId,role,query),page=Math.max(1,Number(query.page)||1),pageSize=Math.min(2000,Math.max(1,Number(query.pageSize)||1000))
+  const c=await this.context(userId,role,query),page=Math.max(1,Number(query.page)||1),pageSize=Math.min(2000,Math.max(1,Number(query.pageSize)||100))
   if(query.queue==='rma')return this.rmaOrders(userId,query,role,c)
   if(unavailable&&query.queue!=='rma')return this.stockOrders(userId,query,role,c)
   const allocationCapture=c.batch.metadata?.entityCaptures?.allocation
@@ -579,20 +613,26 @@ export class CollectedWorkbenchService {
   const pageQuery=query.queue==='exceptions'?collectedExceptionPage(c.batch.id,c.filter.employeeIds,{...query,searchOwnerIds:c.searchOwnerIds},page,pageSize,{includeStock:true,includeUnassigned:canViewUnassignedStockExceptions(c,query)}):query.queue==='dispatch'&&query.completed?collectedDispatchPage(c.batch.id,c.filter.employeeIds,{...query,searchOwnerIds:c.searchOwnerIds},page,pageSize):null
   const loadPage=async()=>pageQuery?(await this.db.query(pageQuery.sql,pageQuery.params))[0]:null
   const cacheable=!!pageQuery&&c.batch.exception_data_revision!=null
-  const cacheKey=JSON.stringify([userId,role,c.signature,c.filter.employeeIds,pageQuery?.params,pageQuery?.sql])
+  const cacheKey=JSON.stringify([userId,role,this.resourceSignature(c,'fulfillment'),c.filter.employeeIds,pageQuery?.params,pageQuery?.sql])
   const combinedPage=cacheable?await this.exceptionPages.read(cacheKey,loadPage,query.refresh===true):await loadPage()
   const readPageSql=this.listReader(userId,role,c,query).query
   const projection=allocationReady?collectedAllocationDisplay(!!query.completed,query.queue==='allocation_review'):query.queue==='shipping'?"display || jsonb_build_object('logisticsInfo',display->'warehouseLogistics')":query.queue==='dispatch'?"display || jsonb_build_object('logisticsInfo',display->'dispatchLogistics')":'display'
   const countryQuery=collectedWhere(c.batch.id,c.filter.employeeIds,{...query,searchOwnerIds:c.searchOwnerIds,shippingCountryCode:undefined})
   const [totalRows,rows,countries]:[Row[],Row[],Row[]]=await Promise.all([
    combinedPage?[combinedPage]:readPageSql(`SELECT count(*)::int AS total, CASE WHEN count(total_quantity)=count(*) AND count(*)>0 THEN sum(total_quantity) END AS quantity FROM hz_fop_collected_orders WHERE ${q.where}`,q.params),
-   combinedPage?combinedPage.rows:query.projection==='count'?[]:readPageSql(`SELECT (${projection}) || jsonb_build_object('exception',(${persistedExceptionDisplaySql()})->'exception') AS display,raw FROM hz_fop_collected_orders WHERE ${q.where} ORDER BY ${q.orderBy} LIMIT $${q.params.length+1} OFFSET $${q.params.length+2}`,[...q.params,pageSize,(page-1)*pageSize]),
+   combinedPage?combinedPage.rows:query.projection==='count'?[]:readPageSql(`WITH page_ids AS MATERIALIZED (SELECT source_id,row_number() OVER(ORDER BY ${q.orderBy}) AS position FROM hz_fop_collected_orders WHERE ${q.where} ORDER BY ${q.orderBy} LIMIT $${q.params.length+1} OFFSET $${q.params.length+2}) SELECT (${projection}) || jsonb_build_object('exception',(${persistedExceptionDisplaySql()})->'exception') AS display,raw FROM hz_fop_collected_orders JOIN page_ids USING(source_id) WHERE batch_id=$1 ORDER BY page_ids.position`,[...q.params,pageSize,(page-1)*pageSize]),
    combinedPage?combinedPage.countries.map((country_code:string)=>({country_code})):readPageSql(`SELECT DISTINCT country_code FROM hz_fop_collected_orders WHERE ${countryQuery.where} AND country_code IS NOT NULL ORDER BY country_code`,countryQuery.params)
   ])
   const totals=totalRows[0]
   this.assertReadContext(await this.context(userId,role,query),c,'Local permission or batch changed; reload')
   const sourceSyncedAt=publishedTimestampTime(c.batch.metadata?.timestampSync,(nativeCapture??allocationCapture)?.capturedAt??sourceCaptureFallback(c.batch),['hzkj_orders',...(['dispatch','shipping','allocation','allocation_review'].includes(query.queue)?['hzkj_deliver_bill']:[]),...(['shipping','allocation','allocation_review'].includes(query.queue)?['hzkj_alloc_bill']:[])])
   const resolvedItems=await this.productDisplay(c.batch.id,rows.map(row=>localOwnership(row.documentKind==='stock_order'?stockExceptionDisplay(row.display,row.raw,true):withOrderBusinessStatus(withCollectedOrderLogistics(collectedOrderMoney(withSourceOrderNumber({...row.display,...collectedOrderNotes(row.raw),rawBillStatus:row.raw.billstatus??null},row.raw),row.raw,c.batch.company_id),row.raw,c.batch.company_id,query),row.raw,c.batch.company_id,{persistedExceptions:true}),c.org) as CollectedRow),'items',{query:readPageSql})
+  if(query.queue==='procurement_shipping'&&resolvedItems.length){
+   // Read existing snapshots as well as newly published projections; no upstream calls.
+   const purchases:Row[]=await readPageSql(`SELECT raw,display FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type='purchase' AND EXISTS(SELECT 1 FROM jsonb_array_elements(display->'rows') r WHERE r->>'orderId'=ANY($2::text[]))`,[c.batch.id,resolvedItems.map(item=>item.id)])
+   const parents=new Map(rows.map(row=>[row.raw.id,row.raw]))
+   for(const item of resolvedItems)item.procurementPaidAt=collectedProcurementPaidAt(parents.get(item.id)??{id:item.id},purchases.filter(g=>(g.display.rows??[]).some((r:Row)=>r.orderId===item.id)).map(g=>({raw:g.raw,display:g.display})))
+  }
   if(query.queue==='shipping'&&resolvedItems.length){
    const notices:Row[]=await readPageSql(`SELECT display->>'sourceOrderId' order_id,raw->>'billstatus' billstatus,raw->>'auditdate' auditdate FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type='delivery_notice' AND display->'association'->>'state'='verified' AND display->>'sourceOrderId'=ANY($2::text[])`,[c.batch.id,resolvedItems.map(item=>item.id)])
    const grouped=new Map<string,Row[]>()
@@ -601,7 +641,7 @@ export class CollectedWorkbenchService {
   }
   // Sync snapshots are internal provenance, not list fields; keep source facts intact in the database.
   const sourcedItems=await withProcurementSourceDocuments({query:readPageSql},{id:c.batch.id,company_id:c.batch.company_id},resolvedItems,rows.map(row=>row.raw)) as CollectedRow[]
-  const items=query.queue==='exceptions'?sourcedItems.map(({timestampProjection,...item})=>item):sourcedItems
+  const items=sourcedItems.map(({timestampProjection,...item})=>item)
   this.assertReadContext(await this.context(userId,role,query),c,'Local permission or batch changed; reload')
   return {...this.metadata(c.batch),...((nativeReady||allocationReady)?{replica:{...this.metadata(c.batch).replica,sourceSyncedAt}}:{}),...(allocationReady?{dataAvailability:{mode:'collected',complete:false,queueAvailable:true,capturedAt:allocationCapture.capturedAt,reason:'按完整履约扫描关联的有效配货单的原生齐套及审核状态展示；非一致快照，执行前仍需实时核验。'}}:{}),...(nativeReady?{dataAvailability:{mode:'collected',complete:false,queueAvailable:true,capturedAt:nativeCapture.capturedAt,coverage:'full_parent_scan',executionAvailable:false,reason:'已采集完整履约扫描关联事实，本地按当前权限分类；不代表独立单据公司全集。未知状态保留核查，缺失字段留空。'}}:{}),...(query.queue==='shipping'?{dataAvailability:{mode:'collected',complete:false,queueAvailable:true,missingFields:query.completed?['dispatchDocuments']:['shipmentInterceptStatus','dispatchDocuments'],reason:query.completed?'按本单原生已出库状态展示；缺失物流关联留空。':'按真实已齐套且已审核配货单、有效审核发运单关联展示待出库；拦截状态未知，执行仍须 FOP 实时门禁。'}}:{}),items,total:totals.total,page,pageSize,queueState:'ready',departments:localDepartments(c.org),salespeople:localSalespeople(c.org,query),shippingCountries:countries.map(row=>row.country_code),totals:{orderCount:totals.total,itemQuantity:exactNumber(totals.quantity),amountsByCurrency:[],complete:false}}
  }
@@ -616,7 +656,7 @@ export class CollectedWorkbenchService {
   const reader=this.listReader(userId,role,c,query)
   const capture=c.batch.metadata?.entityCaptures?.rma
   if(!capture||capture.companyId!==c.batch.company_id){const result=await this.diagnostic(c,query);this.assertReadContext(await this.context(userId,role,query),c,'Local permission or batch changed; reload');return result}
-  const q=collectedRmaWhere(c.batch.id,c.filter.employeeIds,{...query,searchOwnerIds:c.searchOwnerIds,includeAssociationExceptions:c.user.role==='admin'}),page=Math.max(1,Number(query.page)||1),pageSize=Math.min(2000,Math.max(1,Number(query.pageSize)||1000))
+  const q=collectedRmaWhere(c.batch.id,c.filter.employeeIds,{...query,searchOwnerIds:c.searchOwnerIds,includeAssociationExceptions:c.user.role==='admin'}),page=Math.max(1,Number(query.page)||1),pageSize=Math.min(2000,Math.max(1,Number(query.pageSize)||100))
   const [counts]=await reader.query(`SELECT count(*)::int AS total,count(DISTINCT display->>'sourceOrderId')::int AS order_count FROM hz_fop_collected_entities WHERE ${q.where}`,q.params)
   // Amount and product quantities belong to each RMA case; only order_count deduplicates parents.
   const monies:Row[]=await reader.query(`SELECT display->>'currency' AS currency,CASE WHEN count(display->>'amount')=count(*) THEN sum((display->>'amount')::numeric)::text END AS amount FROM (SELECT display FROM hz_fop_collected_entities WHERE ${q.where}) scoped GROUP BY display->>'currency'`,q.params)
@@ -639,7 +679,7 @@ export class CollectedWorkbenchService {
  }
  private async stockOrders(userId:string,query:Row,role:WorkbenchRole,c:Awaited<ReturnType<CollectedWorkbenchService['context']>>):Promise<CollectedPage>{
   const reader=this.listReader(userId,role,c,query)
-  const q=collectedStockWhere(c.batch.id,c.filter.employeeIds,{...query,searchOwnerIds:c.searchOwnerIds}),page=Math.max(1,Number(query.page)||1),pageSize=Math.min(2000,Math.max(1,Number(query.pageSize)||1000))
+  const q=collectedStockWhere(c.batch.id,c.filter.employeeIds,{...query,searchOwnerIds:c.searchOwnerIds}),page=Math.max(1,Number(query.page)||1),pageSize=Math.min(2000,Math.max(1,Number(query.pageSize)||100))
   const table=await reader.query("SELECT to_regclass('public.hz_fop_collected_entities') AS name")
   if(!table[0].name)return this.empty(c,query)
   const initialized=c.batch.metadata?.entityCaptures?.stock_orders
@@ -684,15 +724,15 @@ export class CollectedWorkbenchService {
    sourceEvidence:{state:sourceState,provesBusinessZero:false,provesAuthorizationFailure:false,evidence:'all-queues-integration-20261112'},
    reason:(reasons[query.queue]??'本清单来源实体与状态尚未采集，不能据此解释为业务零。')+(query.queue==='rma'?'': ['allocation','allocation_review'].includes(query.queue)?' 本地配货入库、分类查询及导出已实现，仍需核验身份、公司完整范围和有效关联后导入真实采集。':' 本项目采集过渡层还需实现对应来源入库、业务归属与明确关联、清单分类查询及详情导出；仅补源端数据不会自动开通本清单。')}}
  }
- private empty(c:Awaited<ReturnType<CollectedWorkbenchService['context']>>,query:Row){return {...this.metadata(c.batch,true),items:[],total:0,page:Number(query.page)||1,pageSize:Number(query.pageSize)||1000,queueState:'ready',departments:localDepartments(c.org),salespeople:localSalespeople(c.org,query),warehouses:[],shippingCountries:[],totals:{orderCount:0,itemQuantity:null,amountsByCurrency:[],amounts:[],quantity:null,inboundQuantity:null,pendingQuantity:null,groupCount:null,purchaseCount:null,uncreatedCount:null,complete:false}}}
+ private empty(c:Awaited<ReturnType<CollectedWorkbenchService['context']>>,query:Row){return {...this.metadata(c.batch,true),items:[],total:0,page:Number(query.page)||1,pageSize:Number(query.pageSize)||100,queueState:'ready',departments:localDepartments(c.org),salespeople:localSalespeople(c.org,query),warehouses:[],shippingCountries:[],totals:{orderCount:0,itemQuantity:null,amountsByCurrency:[],amounts:[],quantity:null,inboundQuantity:null,pendingQuantity:null,groupCount:null,purchaseCount:null,uncreatedCount:null,complete:false}}}
  async receiptNotices(userId:string,query:Row):Promise<Row>{
   if(this.needsSnapshot)return this.snapshotRead(userId,'warehouse',query,false,()=>this.receiptNotices(userId,query))
   const c=await this.context(userId,'warehouse',query)
   const capture=c.batch.metadata?.entityCaptures?.fulfillment_inbound
   const readSql=this.listReader(userId,'warehouse',c,query).query
-  const loadWarehouses=()=>readSql(`SELECT CASE warehouse_code WHEN '01' THEN 'HZ' WHEN 'HNDGLB' THEN 'SZ' ELSE warehouse_code END code,max(display->>'warehouse') name FROM hz_fop_collected_orders WHERE batch_id=$1 AND ($2::text[] IS NULL OR owner_employee_id=ANY($2)) AND warehouse_code IS NOT NULL GROUP BY 1 ORDER BY 1`,[c.batch.id,c.filter.employeeIds])
-  const page=Math.max(1,Number(query.page)||1),pageSize=Math.min(2000,Math.max(1,Number(query.pageSize)||1000))
-  const key=JSON.stringify([userId,c.signature,{...query,refresh:undefined}])
+  const loadWarehouses=()=>readSql(`SELECT CASE warehouse_code WHEN '01' THEN 'HZ' WHEN 'HNDGLB' THEN 'SZ' ELSE warehouse_code END code,max(CASE WHEN warehouse_code IN ('HZ','01') THEN 'HangZhou' WHEN warehouse_code IN ('SZ','HNDGLB') THEN 'ShenZhen' ELSE display->>'warehouse' END) name FROM hz_fop_collected_orders WHERE batch_id=$1 AND ($2::text[] IS NULL OR owner_employee_id=ANY($2)) AND warehouse_code IS NOT NULL GROUP BY 1 ORDER BY 1`,[c.batch.id,c.filter.employeeIds])
+  const page=Math.max(1,Number(query.page)||1),pageSize=Math.min(2000,Math.max(1,Number(query.pageSize)||100))
+  const key=JSON.stringify([userId,this.resourceSignature(c,'receipt'),{...query,refresh:undefined}])
   const readPage=async()=>{
    const q=collectedInboundPage(c.batch.id,c.filter.employeeIds,{...query,searchOwnerIds:c.searchOwnerIds},page,pageSize)
    const [dataRows,warehouses]=await Promise.all([this.db.query(q.sql,q.params),loadWarehouses()])
@@ -729,11 +769,15 @@ export class CollectedWorkbenchService {
   const c=await this.context(userId,'procurement',query),capture=c.batch.metadata?.entityCaptures?.procurement_groups
   if(!capture||capture.companyId!==c.batch.company_id)return this.unavailable(userId,{...query,queue:'procurement_groups'},'procurement',groupId)
   const reader=this.listReader(userId,'procurement',c,query)
+  const groupedKey=JSON.stringify(['purchase-groups',userId,this.resourceSignature(c,'purchase'),c.filter.employeeIds,!!query.completed,query.queue,query.purchaseStage])
+  const [grouped]=await this.procurementReads.read(groupedKey,async()=>{
+  const pending=!query.completed&&query.queue!=='procurement_shipping'
+  const scopedOrders:Row[]=pending?await reader.query("SELECT source_id,display,CASE WHEN display->>'procurementStage'='purchase_order_pending' THEN jsonb_build_object('id',raw->'id','billno',raw->'billno','billstatus',raw->'billstatus','hzkj_orders_billentry',raw->'hzkj_orders_billentry') ELSE '{}'::jsonb END AS raw FROM hz_fop_collected_orders WHERE batch_id=$1 AND raw_bill_status='C' AND raw_payment_status='1' AND raw_order_status IN ('2','3','4','5') AND display->'procurementQueueFlags'->>'pending'='true' AND ($2::text[] IS NULL OR owner_employee_id=ANY($2::text[]))",[c.batch.id,c.filter.employeeIds]):[]
   const params:unknown[]=[c.batch.id],permission=c.filter.employeeIds===null?'':` AND display->'association'->>'state' IS DISTINCT FROM 'conflict' AND EXISTS(SELECT 1 FROM jsonb_array_elements(display->'rows') r WHERE r->>'ownerEmployeeId'=ANY($2::text[]))`;if(c.filter.employeeIds!==null)params.push(c.filter.employeeIds)
-  const source:Row[]=await reader.query(`SELECT display,raw FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type IN ('purchase','purchase_demand')${permission}`,params)
+  const membership=pending?` AND EXISTS(SELECT 1 FROM jsonb_array_elements(display->'rows') r WHERE r->>'orderId'=ANY($${params.push(scopedOrders.map(o=>o.source_id))}::text[]))`:''
+  const source:Row[]=pending&&!scopedOrders.length?[]:await reader.query(`SELECT display,jsonb_build_object('id',raw->'id','hzkj_sellers_ww',raw->'hzkj_sellers_ww','hzkj_sellers_phone',raw->'hzkj_sellers_phone') AS raw FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type IN ('purchase','purchase_demand')${permission}${membership}`,params)
   let all=source.map(r=>scopedPurchaseGroup(r.display.purchase?{...r.display,purchase:{...r.display.purchase,supplier:purchaseLogisticsSupplier(r.raw??{})}}:r.display,c.filter.employeeIds)).filter(g=>g.rows.length>0||c.filter.employeeIds===null)
-  if(!query.completed&&query.queue!=='procurement_shipping'){
-   const scopedOrders:Row[]=await reader.query("SELECT source_id,display,raw FROM hz_fop_collected_orders WHERE batch_id=$1 AND raw_bill_status='C' AND raw_payment_status='1' AND raw_order_status IN ('2','3','4','5') AND display->'procurementQueueFlags'->>'pending'='true' AND ($2::text[] IS NULL OR owner_employee_id=ANY($2::text[]))",[c.batch.id,c.filter.employeeIds])
+  if(pending){
    const pendingOrders=new Map(scopedOrders.map(o=>[o.source_id,o]))
    all=all.filter(g=>g.kind!=='uncreated').map(g=>{
     const rows=g.rows.filter((r:Row)=>pendingOrders.has(r.orderId))
@@ -753,12 +797,16 @@ export class CollectedWorkbenchService {
   const unclassifiedCount=all.filter(g=>g.stage==='unknown'||g.association?.state==='conflict').length
   all=all.filter(g=>query.purchaseStage==='unknown'?g.stage==='unknown'||g.association?.state==='conflict':g.association?.state!=='conflict'&&(query.completed?g.stage==='shipped':query.queue==='procurement_shipping'?['supplier_pending','supplier_partial'].includes(g.stage):['uncreated','dispatch_preparation','payment_pending'].includes(g.stage)))
   if(query.purchaseStage&&query.purchaseStage!=='unknown')all=all.filter(g=>g.stage===query.purchaseStage)
+  return [{all,unclassifiedCount}]
+  },query.refresh===true,30*60_000)
+  let all:Row[]=grouped.all
+  const unclassifiedCount=grouped.unclassifiedCount
   if(query.search?.trim()){const term=query.search.trim().toLowerCase();all=all.filter(g=>[g.purchase?.number,g.purchase?.platformOrderNumber,g.purchase?.supplier?.name,g.purchase?.supplier?.phone,...g.rows.flatMap((r:Row)=>[r.orderNumber,r.customerName,r.storeName,r.ownerName,...r.lines.map((l:Row)=>l.sku)])].some(v=>typeof v==='string'&&v.toLowerCase().includes(term)))}
   if(query.warehouseCode)all=all.filter(g=>g.rows.some((r:Row)=>warehouseCodes(query.warehouseCode).includes(r.warehouseCode)))
   const days:Row={'1w':7,'1m':30,'3m':90};if(days[query.timeRange])all=all.filter(g=>g.latestConsumerPaidAt&&Date.parse(g.latestConsumerPaidAt)>=Date.now()-days[query.timeRange]*86400000)
   if(query.mode==='selected')all=all.filter(g=>query.groupIds?.includes(g.id))
   all.sort((a,b)=>((a.latestConsumerPaidAt??'').localeCompare(b.latestConsumerPaidAt??'')||a.id.localeCompare(b.id))*(query.sortOrder==='asc'?1:-1))
-  const page=Math.max(1,Number(query.page)||1),pageSize=Math.min(2000,Number(query.pageSize)||1000),meta={...this.metadata(c.batch),replica:{...this.metadata(c.batch).replica,sourceSyncedAt:capture.capturedAt},departments:localDepartments(c.org),salespeople:localSalespeople(c.org,query),page,pageSize,dataAvailability:{mode:'collected',complete:false,queueAvailable:true,capturedAt:capture.capturedAt,coverage:capture.coverage,unclassifiedCount,executionAvailable:false,reason:'已采集履约关联采购单；按本地权限先裁剪关联行再汇总。供应商发货量未提供时留空，状态未知的单据可选择“待核查”查看，不计为采购完成。'}}
+  const page=Math.max(1,Number(query.page)||1),pageSize=Math.min(2000,Number(query.pageSize)||100),meta={...this.metadata(c.batch),replica:{...this.metadata(c.batch).replica,sourceSyncedAt:capture.capturedAt},departments:localDepartments(c.org),salespeople:localSalespeople(c.org,query),page,pageSize,dataAvailability:{mode:'collected',complete:false,queueAvailable:true,capturedAt:capture.capturedAt,coverage:capture.coverage,unclassifiedCount,executionAvailable:false,reason:'已采集履约关联采购单；按本地权限先裁剪关联行再汇总。供应商发货量未提供时留空，状态未知的单据可选择“待核查”查看，不计为采购完成。'}}
   this.assertReadContext(await this.context(userId,'procurement',query),c,'Local permission or batch changed; reload')
   if(groupId){
    const group=all.find(g=>g.id===groupId);if(!group)throw new NotFoundException('Purchase group not found in current result')
@@ -786,7 +834,7 @@ export class CollectedWorkbenchService {
   const capture=c.batch.metadata?.entityCaptures?.purchase_material_return
   if(!capture||capture.companyId!==c.batch.company_id)return this.unavailable(userId,{...query,queue:'purchase_returns'},role)
   const q=collectedMaterialReturnsQuery(c.batch.id,c.filter.employeeIds,query)
-  const page=Math.max(1,Number(query.page)||1),pageSize=Math.min(2000,Math.max(1,Number(query.pageSize)||1000))
+  const page=Math.max(1,Number(query.page)||1),pageSize=Math.min(2000,Math.max(1,Number(query.pageSize)||100))
   const [countRows,rows]=await Promise.all([
    reader.query(`${q.cte} SELECT (SELECT count(*)::int FROM matched) total,(SELECT count(DISTINCT return_id)::int FROM linked) return_count,(SELECT sum((l->>'quantity')::numeric) FROM linked CROSS JOIN LATERAL jsonb_array_elements(document->'lines') l) quantity`,q.params),
    query.projection==='count'?Promise.resolve([]):reader.query(`${q.cte} SELECT o.display,o.raw,m.documents FROM matched m JOIN hz_fop_collected_orders o ON o.batch_id=$1 AND o.source_id=m.source_id ORDER BY o.paid_at ${query.paidAtOrder==='asc'?'ASC':'DESC'} NULLS LAST,o.source_id LIMIT $${q.params.length+1} OFFSET $${q.params.length+2}`,[...q.params,pageSize,(page-1)*pageSize])

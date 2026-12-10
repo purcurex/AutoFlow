@@ -70,7 +70,7 @@ test('each entity independently chooses initialization or increment', () => {
 test('missed slots coalesce; restart waits for durable next attempt; backoff bounded', () => {
   assert.equal(scheduledDue({}, now()), true)
   assert.equal(scheduledDue({ nextAttemptAt: '2026-11-18T02:02:00Z' }, now()), false)
-  assert.equal(scheduledNext(now(), 1, nextReplicaSync), '2026-11-18T02:31:00.000Z')
+  assert.equal(scheduledNext(now(), 1, nextReplicaSync), '2026-11-18T03:00:00.000Z')
   assert.equal(scheduledNext(now(), 2, nextReplicaSync), '2026-11-18T03:01:00.000Z')
   assert.equal(scheduledNext(now(), 20, nextReplicaSync), '2026-11-18T04:01:00.000Z')
 })
@@ -90,7 +90,7 @@ test('paused or lock held never authenticates', async () => {
 test('auth and entity failure keep durable backoff; later entities continue without resetting others', async () => {
   const f = fixture({ entityError: ENTITIES[1] }), result = await runScheduledCycle(f.options)
   assert.equal(result.status, 'failed'); assert.equal(result.entities[0].status, 'applied'); assert.equal(result.entities[3].status, 'applied')
-  assert.equal(result.failureCount, 1); assert.equal(result.nextAttemptAt, '2026-11-18T02:30:00.000Z')
+  assert.equal(result.failureCount, 1); assert.equal(result.nextAttemptAt, '2026-11-18T03:00:00.000Z')
   const auth = fixture({ prepareError: 'secret token' }), failed = await runScheduledCycle(auth.options)
   assert.equal(failed.errorCode, 'timestamp_scheduled_failed'); assert.ok(!JSON.stringify(failed).includes('secret'))
 })
@@ -164,10 +164,12 @@ test('429 stops the cycle and persists the server cooldown without another entit
 })
 test('entity backoff does not delay healthy entities and survives the next cycle', async () => {
  const first=await runScheduledCycle(fixture({entityError:ENTITIES[1]}).options)
- assert.equal(first.nextAttemptAt,'2026-11-18T02:30:00.000Z')
- assert.equal(first.entityRetry[ENTITIES[1]].nextAttemptAt,'2026-11-18T02:31:00.000Z')
+ assert.equal(first.nextAttemptAt,'2026-11-18T03:00:00.000Z')
+ assert.equal(first.entityRetry[ENTITIES[1]].nextAttemptAt,'2026-11-18T03:00:00.000Z')
+ // A longer per-entity backoff must still spare healthy entities.
+ first.entityRetry[ENTITIES[1]].nextAttemptAt='2026-11-18T03:01:00.000Z'
  const later=fixture({state:first})
- const result=await runScheduledCycle({...later.options,now:()=>new Date('2026-11-18T02:30:00Z')})
+ const result=await runScheduledCycle({...later.options,now:()=>new Date('2026-11-18T03:00:00Z')})
  assert.deepEqual(later.events.filter(e=>ENTITIES.includes(e)),ENTITIES.filter((_,index)=>index!==1))
  assert.equal(result.entities[1].status,'backoff')
 })
@@ -260,7 +262,7 @@ test('automatic work also observes ten minutes between starts',async()=>{
 })
 test('skips an expired automatic slot after downtime without calling FOP',async()=>{
  const f=fixture({state:{lastStatus:'succeeded',lastAttemptAt:'2026-11-18T00:00:00Z',lastFinishedAt:'2026-11-18T00:05:00Z',nextAttemptAt:'2026-11-18T00:30:00Z'}})
- const result=await runScheduledCycle(f.options);assert.equal(result.status,'not_due');assert.ok(!f.events.includes('authenticate'));assert.equal(result.nextAttemptAt,'2026-11-18T02:30:00.000Z')
+ const result=await runScheduledCycle(f.options);assert.equal(result.status,'not_due');assert.ok(!f.events.includes('authenticate'));assert.equal(result.nextAttemptAt,'2026-11-18T03:00:00.000Z')
 })
 test('the overrun timer counts from cycle start, including claim and setup time',async()=>{
  const f=fixture();let clockReads=0,delay

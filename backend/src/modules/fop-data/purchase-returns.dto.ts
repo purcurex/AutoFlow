@@ -13,7 +13,7 @@ export class PurchaseReturnFiltersDto {
 export class PurchaseReturnQueryDto extends PurchaseReturnFiltersDto {
   @IsOptional() @Transform(({value})=>value==='true'?true:value==='false'?false:value) @IsBoolean() refresh?: boolean
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(1000000) page = 1
-  @IsOptional() @Type(() => Number) @IsIn([20, 50, 100, 200, 500, 1000, 2000]) pageSize = 1000
+  @IsOptional() @Type(() => Number) @IsIn([20, 50, 100, 200, 500, 1000, 2000]) pageSize = 100
 }
 export class PurchaseReturnExportDto extends PurchaseReturnFiltersDto {
   @IsIn(['filtered', 'selected']) mode: 'filtered' | 'selected'

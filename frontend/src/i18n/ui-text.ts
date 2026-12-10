@@ -3,6 +3,18 @@ import { i18n } from './index'
 
 /** UI-owned labels only; business names and user content remain unchanged. */
 const english: Record<string, string> = {
+  "注册时间": "Registered at",
+  "最近同步": "Last synced",
+  "刷新": "Refresh",
+ "FOP 已同步客户 · 按业务员归属展示": "Synced FOP customers \u00b7 Salesperson access scope",
+ "当前范围暂无已同步客户": "No synced customers in this scope",
+ "暂无已同步店铺": "No synced stores",
+ "档案状态": "Record status",
+ "沟通任务": "Outreach tasks",
+ "条任务": "tasks",
+ "客户档案暂不可用": "Customer record unavailable",
+ "尚未关联可见的 FOP 客户档案": "No accessible FOP customer linked",
+
  "前5名客户订单量趋势": "Top 5 customers — monthly orders",
  "按所选期间订单总量排名 · 与本图收款日期及筛选范围一致": "Ranked by total orders in the selected period · Same receipt dates and filters",
   "关联客户档案": "Link customer record",

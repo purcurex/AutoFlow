@@ -623,6 +623,7 @@ export class AutoflowService {
       .take(pageSize)
 
     if (query.status) builder.andWhere('task.status = :status', { status: query.status })
+    if (query.channel) builder.andWhere('task.channel = :channel', { channel: query.channel })
     if (query.leadId) builder.andWhere('task.lead_id = :leadId', { leadId: query.leadId })
 
     const [items, total] = await builder.getManyAndCount()

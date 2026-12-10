@@ -22,8 +22,8 @@ describe('explicit demo identity', () => {
     const data = new FopDataService(users, new OptInDemoProvider())
     expect(await data.getDataAccess('alice')).toMatchObject({ source: 'mock', mode: 'demo', status: 'ready', binding: { tenantId: 'demo:alice', userId: 'alice' } })
   })
-  it('keeps unconfigured live accounts unbound', async () => {
-    expect(await new FopDataService(users, new UnconfiguredFopDataProvider()).getDataAccess('alice')).toMatchObject({ status: 'unbound', binding: null })
+  it('allows local administrators to discover capabilities without an FOP connection', async () => {
+    expect(await new FopDataService(users, new UnconfiguredFopDataProvider()).getDataAccess('alice')).toMatchObject({ status: 'ready', binding: null })
   })
 })
 
@@ -237,24 +237,40 @@ describe('isolated mock FOP dataset', () => {
     expect(rows.length).toBeGreaterThan(0)
     expect(rows.every(row => !row.customerName.includes(row.owner!.name))).toBe(true)
   })
-  it('audits one allocation per order including multi-SKU orders, exits queues and is idempotent', async () => {
+  it('audits a submitted fulfillment order, exits the review queue and is idempotent', async () => {
     const provider = new DemoFopDataProvider(organizations, env)
     const data = new FopDataService(users, provider), approval = new FopApprovalService(data, provider)
-    for (const queue of ['review', 'allocation_review'] as const) {
-      const before = await data.getOrders('alice', { queue, page: 1, pageSize: 100 })
-      const preview = await approval.preview('alice', { queue, orderIds: before.items.map(o => o.id).slice(0, 50) })
-      const item = preview.items.find(i => i.eligible && (queue === 'review' || before.items.find(row => row.id === i.orderId)!.items.length > 1))!
-      expect(item).toBeDefined()
-      expect(preview.items.every(row => row.documents.length === 1)).toBe(true)
-      if (queue === 'allocation_review') {
-        expect(before.items.find(row => row.id === item.orderId)?.allocationDocument).toEqual({ id: item.documents[0].id, number: item.documents[0].number })
-        expect(item.documents[0].number).toMatch(/^AO[0-9]{12}$/)
-      }
-      const query = { queue, requestId: '12345678-1234-4234-8234-123456789abc', items: [{ orderId: item.orderId, version: item.version }] }
-      expect((await approval.submit('alice', query)).items[0].status).toBe('approved')
-      expect((await data.getOrders('alice', { queue, page: 1, pageSize: 100 })).total).toBe(before.total - 1)
-      expect((await approval.submit('alice', query)).items[0].status).toBe('already_approved')
-    }
+    const queue = 'review' as const
+    const before = await data.getOrders('alice', { queue, page: 1, pageSize: 100 })
+    const preview = await approval.preview('alice', { queue, orderIds: before.items.map(o => o.id).slice(0, 50) })
+    const item = preview.items.find(i => i.eligible)!
+    expect(item).toBeDefined()
+    expect(preview.items.every(row => row.documents.length === 1)).toBe(true)
+    const query = { queue, requestId: '12345678-1234-4234-8234-123456789abc', items: [{ orderId: item.orderId, version: item.version }] }
+    expect((await approval.submit('alice', query)).items[0].status).toBe('approved')
+    expect((await data.getOrders('alice', { queue, page: 1, pageSize: 100 })).total).toBe(before.total - 1)
+    expect((await approval.submit('alice', query)).items[0].status).toBe('already_approved')
+  })
+  it('rejects retired allocation preview and submission without changing demo facts or invoking approval', async () => {
+    const provider = new DemoFopDataProvider(organizations, env)
+    const data = new FopDataService(users, provider), approval = new FopApprovalService(data, provider)
+    const queue = 'allocation_review' as const
+    const before = await data.getOrders('alice', { queue, page: 1, pageSize: 100 })
+    const item = before.items.find(row => row.items.length > 1)!
+    expect(item).toBeDefined()
+    const identity = provider.demoIdentity('alice')!, grant = await provider.resolvePermissions(identity)
+    const sourceBefore = structuredClone(await provider.listOrders(identity, grant))
+    const context = jest.spyOn(data, 'approvalContext')
+    const targets = jest.spyOn(provider, 'approvalTargets')
+    const execute = jest.spyOn(provider, 'approveDocument')
+    const rejected = { status: 400, message: '配货单审核已移除，请在 FOP 操作' }
+    await expect(approval.preview('alice', { queue, orderIds: [item.id] })).rejects.toMatchObject(rejected)
+    await expect(approval.submit('alice', { queue, requestId: '12345678-1234-4234-8234-123456789abc', items: [{ orderId: item.id, version: 'f'.repeat(64) }] })).rejects.toMatchObject(rejected)
+    expect(context).not.toHaveBeenCalled()
+    expect(targets).not.toHaveBeenCalled()
+    expect(execute).not.toHaveBeenCalled()
+    expect(await provider.listOrders(identity, grant)).toEqual(sourceBefore)
+    expect(await data.getOrders('alice', { queue, page: 1, pageSize: 100 })).toEqual(before)
   })
   it('provides order-specific single and multiple supplier examples without launching real demo accounts', async () => {
     const data = new FopDataService(users, new DemoFopDataProvider(organizations, env))

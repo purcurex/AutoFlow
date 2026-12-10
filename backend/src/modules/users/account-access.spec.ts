@@ -54,7 +54,9 @@ it('promotes through the legacy management endpoint and closes business scope on
   expect(target).toMatchObject({ role: 'admin', businessRole: 'admin', workbenchRoles: ['sales', 'procurement', 'allocation', 'dispatch', 'warehouse'], businessDepartmentId: 'd1', businessEmployeeId: 'e1', fopUserId: 'fop-user' })
   await service.updateManagementRole('admin', 'target', UserRole.USER)
   expect(target).toMatchObject({ role: 'user', businessRole: 'none', workbenchRoles: [], businessDepartmentId: 'd1', businessEmployeeId: 'e1', fopUserId: 'fop-user' })
-  expect(resolveChartAccess(target).every(chart => !chart.visible)).toBe(true)
+  const charts = resolveChartAccess(target)
+  expect(charts.filter(chart => chart.visible).map(chart => chart.chartId)).toEqual(['department_receipts'])
+  expect(charts.every(chart => chart.dataScope === 'none' && !chart.canViewDetails && !chart.canExport)).toBe(true)
 })
 it('demotes an administrator to the selected employee scope and restores ordinary chart restrictions', async () => {
   const { service, target } = setup()

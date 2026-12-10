@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { workbenchPageSize } from '@/utils/workbench-pagination'
 import { copyText } from '@/utils/copyText'
 import { uiText } from '@/i18n/ui-text'
 import { useLocalQueryDisplay } from '@/composables/useLocalQueryDisplay'
@@ -33,12 +34,17 @@ const contact = ref<{ orderId: string; orderNumber: string; returnId: string; pu
 function contactSupplier(order: PurchaseReturnOrder, returnId: string, purchaseOrderId: string) { contact.value = { orderId: order.id, orderNumber: order.orderNumber, returnId, purchaseOrderId } }
 const result = ref<PurchaseReturnPage>(), loading = ref(false), error = ref(''), exporting = ref(false), exportError = ref(''), copyStatus = ref(''), selected = ref<string[]>([]), search = ref(scalar('search'))
 const unavailable = computed(() => isUncollectedPage(result.value))
-const query = computed<PurchaseReturnQuery>(() => ({ paidAtOrder: scalar('paidAtOrder') === 'asc' ? 'asc' : 'desc', workbenchRole: route.params.role === 'warehouse' ? 'warehouse' : 'procurement', search: scalar('search') || undefined, departmentId: scalar('departmentId') || undefined, ownerId: scalar('ownerId') || undefined, warehouseCode: ['HZ', 'SZ'].includes(scalar('warehouseCode')) ? scalar('warehouseCode') as 'HZ' | 'SZ' : undefined, status: Object.hasOwn(purchaseReturnLabels, scalar('returnStatus')) ? scalar('returnStatus') as PurchaseReturnStatus : undefined, page: Math.max(1, Math.floor(Number(scalar('page')) || 1)), pageSize: [20, 50, 100, 200, 500, 1000, 2000].includes(Number(scalar('pageSize'))) ? Number(scalar('pageSize')) : 1000 }))
+const query = computed<PurchaseReturnQuery>(() => ({ paidAtOrder: scalar('paidAtOrder') === 'asc' ? 'asc' : 'desc', workbenchRole: route.params.role === 'warehouse' ? 'warehouse' : 'procurement', search: scalar('search') || undefined, departmentId: scalar('departmentId') || undefined, ownerId: scalar('ownerId') || undefined, warehouseCode: ['HZ', 'SZ'].includes(scalar('warehouseCode')) ? scalar('warehouseCode') as 'HZ' | 'SZ' : undefined, status: Object.hasOwn(purchaseReturnLabels, scalar('returnStatus')) ? scalar('returnStatus') as PurchaseReturnStatus : undefined, page: Math.max(1, Math.floor(Number(scalar('page')) || 1)), pageSize: workbenchPageSize(scalar('pageSize')) }))
 const { defaultDepartmentLabel, departmentOptions, defaultDepartmentValue } = useWorkbenchDepartment(computed(() => Object.fromEntries((result.value?.departments ?? []).map(row => [row.id, row.name]))))
 const pages = computed(() => Math.max(1, Math.ceil((result.value?.total ?? 0) / query.value.pageSize)))
 let ticket = 0, exportTicket = 0, disposed = false, controller: AbortController | undefined, exportController: AbortController | undefined
 async function navigate(changes: Record<string, string | number | undefined>) { await router.replace({ query: { ...route.query, ...changes } }) }
-function reloadReplica() { selected.value = []; void load(true) }
+function submitSearch() {
+  const value = search.value.trim() || undefined
+  if (value === query.value.search && query.value.page === 1) return load(true)
+  return navigate({ search: value, page: 1 })
+}
+function reloadReplica() { selected.value = []; void load() }
 const localDisplay=useLocalQueryDisplay(result,()=>query.value)
 const retryAfterMs=localDisplay.retryAfterMs
 async function load(refresh = false) {
@@ -51,7 +57,7 @@ async function load(refresh = false) {
     const page = await getPurchaseReturns({...query.value,...(refresh?{refresh:true}:{})}, controller.signal)
     if (disposed || id !== ticket || !isCurrentSession(session)) return
     if (query.value.page > Math.max(1, Math.ceil(page.total / query.value.pageSize))) { await navigate({ page: 1 }); return }
-    localDisplay.success(); result.value = page; selected.value = selected.value.filter(id => page.items.some(row => row.id === id)); emit('filter-labels', page.departments)
+    localDisplay.accept(page); selected.value = selected.value.filter(id => page.items.some(row => row.id === id)); emit('filter-labels', page.departments)
   } catch (cause) { if (!disposed && id === ticket && isCurrentSession(session)) { localDisplay.failure(cause); selected.value = []; error.value = fopAccessError(cause, zh.value) } }
   finally { if (!disposed && id === ticket) loading.value = false }
 }
@@ -76,7 +82,7 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
   <section class="purchase-returns">
     <WorkbenchTaskHeading :retry-after-ms="retryAfterMs" :data-availability="result?.dataAvailability" :replica="result?.replica" :sync-disabled="loading || exporting || !!contact" @replica-synced="reloadReplica" :title="text('采购退货清单', 'Purchase returns')" :description="text('按履约订单跟进采购退货，关联退货单及物流信息，相关操作在 FOP 完成。', 'Track purchase returns by fulfillment order; process returns in FOP.')"></WorkbenchTaskHeading><LocalQueryNotice :visible="!!error && !!result" />
     <div class="return-panel">
-      <form class="workbench-filter-toolbar" @submit.prevent="navigate({ search: search.trim() || undefined, page: 1 })">
+      <form class="workbench-filter-toolbar" @submit.prevent="submitSearch">
           <div class="workbench-inline-actions"><WorkbenchRefreshControl :busy="loading" :disabled="loading || exporting || !!error" :refreshed-at="result?.refreshedAt" @refresh="load(true)" /></div>
         <div class="workbench-filter-main">
           <div class="workbench-filter-search"><label class="workbench-search-field"><Search :size="15" /><input v-model="search" :aria-label="text('搜索采购退货', 'Search purchase returns')" :placeholder="text('退货单 / 采购单 / 供应商 / 关联订单 / SKU', 'Return / purchase / supplier / order / SKU')" @input="!search && navigate({ search: undefined, page: 1 })"></label><button type="submit" class="workbench-button workbench-primary" :disabled="exporting">{{ text('查询', 'Search') }}</button></div>

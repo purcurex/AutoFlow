@@ -13,6 +13,8 @@ export class OpportunitiesController {
   }
   @Get() list(@Request() req:ExpressRequest,@Query() query:Record<string,unknown>) {return this.opportunities.list(req.user!.userId,query)}
   @Get('customers') customers(@Request() req:ExpressRequest,@Query() query:Record<string,unknown>) {return this.opportunities.customers(req.user!.userId,query)}
+  @Get('customers/for-leads') customersForLeads(@Request() req:ExpressRequest,@Query() query:Record<string,unknown>) {return this.opportunities.customersForLeads(req.user!.userId,query)}
+  @Get('customers/:id') customer(@Request() req:ExpressRequest,@Param('id',ParseUUIDPipe) id:string) {return this.opportunities.customer(req.user!.userId,id)}
   @Post('from-customer/:customerId') fromCustomer(@Request() req:ExpressRequest,@Param('customerId',ParseUUIDPipe) id:string) {return this.opportunities.fromCustomer(req.user!.userId,id)}
   @Post(':id/customer') bindCustomer(@Request() req:ExpressRequest,@Param('id',ParseUUIDPipe) id:string,@Body() body:Record<string,unknown>) {return this.opportunities.bindCustomer(req.user!.userId,id,body)}
   @Get(':id') detail(@Request() req:ExpressRequest,@Param('id',ParseUUIDPipe) id:string) {return this.opportunities.detail(req.user!.userId,id)}

@@ -1,4 +1,4 @@
-vi.mock('@/api/workbench-replica', () => ({ getWorkbenchReplicaStatus: vi.fn().mockResolvedValue({ readMode: 'live' }), requestWorkbenchReplicaSync: vi.fn(), getWorkbenchReplicaJob: vi.fn() }))
+vi.mock('@/api/workbench-replica', () => ({ getWorkbenchQueryVersion: vi.fn().mockResolvedValue({available:false,pollAfterMs:5000}), getWorkbenchReplicaStatus: vi.fn().mockResolvedValue({ readMode: 'live' }), requestWorkbenchReplicaSync: vi.fn(), getWorkbenchReplicaJob: vi.fn() }))
 import { useWorkbenchAccess, clearWorkbenchAccess } from '@/composables/useWorkbenchAccess'
 import { matchesTaskStatus } from '@/utils/workbench-status'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
@@ -937,8 +937,8 @@ describe('fulfillment order list', () => {
     vi.spyOn(orders, 'getFopOrders').mockImplementation(async query => ({ source: 'mock', refreshedAt: '2026-10-24T05:30:00Z', departments: [{ id: 'd1', name: '业务一部' }], items: items.slice((query.page! - 1) * query.pageSize!, query.page! * query.pageSize!), total: 121, page: query.page!, pageSize: query.pageSize!, totals: { orderCount: 121, itemQuantity: 121, amountsByCurrency: [{ currency: 'USD', amount: 121 }] } }))
     const { wrapper, router } = await setup('?queue=review&departmentId=d1&search=PAGE', 'sales')
     const select = () => wrapper.get('select[aria-label="每页条数"]')
-    expect(wrapper.findAll('tbody tr')).toHaveLength(121)
-    expect((select().element as HTMLSelectElement).value).toBe('1000')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(100)
+    expect((select().element as HTMLSelectElement).value).toBe('100')
     expect(select().findAll('option').map(option => option.text())).toEqual(['20', '50', '100', '200', '500', '1000', '2000'])
     await select().setValue('20'); await flushPromises()
     expect(wrapper.findAll('tbody tr')).toHaveLength(20)
@@ -1228,8 +1228,8 @@ describe('fulfillment order list', () => {
     expect(headers).toContain('发运单状态')
     for (const label of ['支付状态', '审核状态', '发运状态', '发货状态']) expect(wrapper.findAll('thead th').map(th => th.text())).not.toContain(label)
     expect(wrapper.findAll('tbody tr')).toHaveLength(6)
-    expect((wrapper.get('select[aria-label="每页条数"]').element as HTMLSelectElement).value).toBe('1000')
-    expect(api.get).toHaveBeenLastCalledWith('/autoflow/integrations/fop/fulfillment-orders', { params: expect.objectContaining({ page: 1, pageSize: 1000 }), signal: expect.any(AbortSignal) })
+    expect((wrapper.get('select[aria-label="每页条数"]').element as HTMLSelectElement).value).toBe('100')
+    expect(api.get).toHaveBeenLastCalledWith('/autoflow/integrations/fop/fulfillment-orders', { params: expect.objectContaining({ page: 1, pageSize: 100 }), signal: expect.any(AbortSignal) })
     expect(wrapper.findAll('tbody img').length).toBeGreaterThan(0)
     expect(wrapper.find('thead').text()).not.toContain('配货状态')
     expect(wrapper.find('tbody').text()).not.toContain('未齐套，未配货')

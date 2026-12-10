@@ -1,4 +1,4 @@
-vi.mock('@/api/workbench-replica', () => ({ getWorkbenchReplicaStatus: vi.fn().mockResolvedValue({ readMode: 'live' }), requestWorkbenchReplicaSync: vi.fn(), getWorkbenchReplicaJob: vi.fn() }))
+vi.mock('@/api/workbench-replica', () => ({ getWorkbenchQueryVersion: vi.fn().mockResolvedValue({available:false,pollAfterMs:5000}), getWorkbenchReplicaStatus: vi.fn().mockResolvedValue({ readMode: 'live' }), requestWorkbenchReplicaSync: vi.fn(), getWorkbenchReplicaJob: vi.fn() }))
 import { useWorkbenchAccess, clearWorkbenchAccess } from '@/composables/useWorkbenchAccess'
 import { DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -14,6 +14,15 @@ async function exportNow(wrapper: Pick<VueWrapper, 'get'>) {
 vi.mock('@/api/index', () => ({ default: { get: vi.fn(), post: vi.fn() } }))
 const row = { id: 's1', stockNumber: 'BH261028000001', stockType: 'full_payment', items: [{ sku: 'SKU-1', name: 'Lamp', imageUrl: null, variant: 'White', quantity: 20 }], amount: 100, currency: 'USD', paidAt: '2026-10-01T01:00:00Z', customerId: 'c1', customerCode: 'C1', customerName: 'Customer One', storeName: 'Shop One', owner: { id: 'e1', name: 'Alice' }, department: { id: 'd1', name: '业务一部' }, warehouse: '杭州仓', warehouseCode: 'HZ', purchaseStatus: 'received' }
 const response = { source: 'mock', refreshedAt: '2026-10-28T00:00:00Z', items: [row], total: 1, page: 1, pageSize: 100, departments: [row.department], totals: { orderCount: 1, itemQuantity: 20, amounts: [{ currency: 'USD', amount: 100 }] } }
+it('queries the latest local rows when submitting unchanged search filters', async () => {
+  vi.mocked(api.get).mockResolvedValue(response)
+  const { wrapper } = await setup()
+  vi.mocked(api.get).mockResolvedValue({ ...response, items: [{ ...row, stockNumber: 'UPDATED-STOCK-ORDER' }] })
+  await wrapper.get('form').trigger('submit'); await flushPromises()
+  expect(wrapper.text()).toContain('UPDATED-STOCK-ORDER')
+  expect(api.get).toHaveBeenLastCalledWith(expect.stringContaining('/stock-orders'), expect.objectContaining({ params: expect.objectContaining({ refresh: true }) }))
+  wrapper.unmount()
+})
 it.each([false,true])('renders original stock names and empty purchase as unpurchased (procurement=%s)',async procurement=>{
  vi.mocked(api.get).mockResolvedValue({...response,items:[
   {...row,id:'native',orderStatus:'paid',orderStatusName:'已支付',purchaseStatus:'in_progress',purchaseStatusName:'采购中'},
@@ -103,7 +112,7 @@ it('renders stock-specific completed orders, no fulfillment columns, 100 rows by
   expect(wrapper.find('thead').text()).not.toMatch(/Shopify|Customer|履约|物流|C端/)
   expect(wrapper.find('tbody').text()).toContain('已入库')
   expect(wrapper.find('tbody').text()).toContain('全款备货')
-  expect(api.get).toHaveBeenCalledWith(expect.stringContaining('stock-orders'), expect.objectContaining({ params: expect.objectContaining({ page: 1, pageSize: 1000 }) }))
+  expect(api.get).toHaveBeenCalledWith(expect.stringContaining('stock-orders'), expect.objectContaining({ params: expect.objectContaining({ page: 1, pageSize: 100 }) }))
   wrapper.unmount()
 })
 it('combines order and procurement status filters in sales queries and both export modes', async () => {
@@ -435,5 +444,11 @@ it.each([false,true])('shows and clears the stock exception badge after refreshe
  await wrapper.get('.workbench-refresh').trigger('click');await flushPromises()
  expect(wrapper.find('.order-exception-label').exists()).toBe(false)
  expect(wrapper.get('tbody .stock-number').text()).toContain(row.stockNumber)
+ wrapper.unmount()
+})
+it('allows local supplier contact lookup for a read-only synced purchased stock order',async()=>{
+ vi.mocked(api.get).mockResolvedValue({...response,source:'fop',items:[{...row,purchaseStatus:'purchased',dataQuality:{readOnly:true,mode:'collected',missingFields:['amount'],reasons:[]}}]})
+ const {wrapper}=await setup('/workbench/procurement?queue=stock_procurement',true)
+ expect(wrapper.get('.stock-follow-up').attributes('disabled')).toBeUndefined()
  wrapper.unmount()
 })

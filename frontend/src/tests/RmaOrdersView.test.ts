@@ -18,6 +18,14 @@ async function setup(path = '/workbench/sales?queue=rma') {
   const wrapper = mount(RmaOrdersView, { global: { plugins: [router, createI18n({ legacy: false, locale: 'zh-CN', messages: {} })] } }); mounted.push(wrapper); await flushPromises(); return { wrapper, router }
 }
 describe('sales RMA workbench', () => {
+  it('queries the latest local rows when submitting unchanged search filters', async () => {
+    vi.mocked(getRmaOrders).mockResolvedValue(page)
+    const { wrapper } = await setup()
+    vi.mocked(getRmaOrders).mockResolvedValue({ ...page, items: [{ ...page.items[0]!, orderNumber: 'UPDATED-RMA-ORDER' }] })
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(wrapper.text()).toContain('UPDATED-RMA-ORDER')
+    expect(getRmaOrders).toHaveBeenLastCalledWith(expect.objectContaining({ refresh: true }), expect.any(AbortSignal))
+  })
   it('clears selections and rereads the local list when source synchronization succeeds', async () => {
     vi.mocked(getRmaOrders).mockResolvedValue(page)
     const { wrapper } = await setup()
@@ -59,7 +67,7 @@ describe('sales RMA workbench', () => {
     expect(wrapper.findAll('select[aria-label="售后类型筛选"] option').map(option => option.text())).toEqual(['全部', '仅退款', '退货退款', '补发货'])
     expect(wrapper.get('.rma-reason').text()).toBe('<img src=x onerror=alert(1)>')
     expect(wrapper.get('.rma-reason').find('img').exists()).toBe(false)
-    expect(getRmaOrders).toHaveBeenLastCalledWith(expect.objectContaining({ flowStatus: 'active', pageSize: 1000 }), expect.any(AbortSignal))
+    expect(getRmaOrders).toHaveBeenLastCalledWith(expect.objectContaining({ flowStatus: 'active', pageSize: 100 }), expect.any(AbortSignal))
     await wrapper.get('[data-testid="export-orders"]').trigger('click'); await flushPromises()
     expect(exportRmaOrders).toHaveBeenLastCalledWith(expect.anything(), 'filtered', [], expect.any(AbortSignal))
     expect(wrapper.findAll('thead th:first-child input[type=checkbox]')).toHaveLength(1)

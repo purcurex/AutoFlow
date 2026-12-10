@@ -1,7 +1,7 @@
 {
-  "asOf": "2026-12-07T03:18:38.920Z",
+  "asOf": "2026-12-09T10:48:53.071Z",
   "initialization": "Run compiled migrations, do not import schema-reference.sql as initialization.",
-  "count": 87,
+  "count": 91,
   "migrations": [
     {
       "timestamp": "1784700000000",
@@ -350,6 +350,22 @@
     {
       "timestamp": "1796600000000",
       "name": "CrmCustomerBinding1796600000000"
+    },
+    {
+      "timestamp": "1796810000000",
+      "name": "LocalQueryRevisions1796810000000"
+    },
+    {
+      "timestamp": "1796820000000",
+      "name": "IncrementalReadPublication1796820000000"
+    },
+    {
+      "timestamp": "1796821000000",
+      "name": "ProcurementReadIndexes1796821000000"
+    },
+    {
+      "timestamp": "1796822000000",
+      "name": "ProcurementGroupReadIndex1796822000000"
     }
   ],
   "sourceHashes": {
@@ -439,14 +455,18 @@
     "1796430000000-MergedCollectedSync.ts": "a13a3d41a0ad2fb813fb22646e3229d92e6367a2941a1efd2e56af277eb3d5ea",
     "1796431000000-ExpireCollectedSyncQueue.ts": "c1dac46df7b6b140b5cdfe7e3dbfda7a11a26ff29164ca2b1d47a1f509ad3da6",
     "1796510000000-PublishedWorkbenchReads.ts": "aa8bf3e6f29ad07123bef51f328e26083b15881396b8f1f396c9879c298dc36a",
-    "1796600000000-CrmCustomerBinding.ts": "19d03cf8756d376722b4dcc8ed49a39317019b4ddfbb356f2ebc633013bfc6de"
+    "1796600000000-CrmCustomerBinding.ts": "19d03cf8756d376722b4dcc8ed49a39317019b4ddfbb356f2ebc633013bfc6de",
+    "1796810000000-LocalQueryRevisions.ts": "87441f056b0fa3e9d6ada29019d8bc972afb138bbf832cfbf85965d5943d4eaf",
+    "1796820000000-IncrementalReadPublication.ts": "8e7708664759abe623b47cfd987adbb8fccfeef30659fc99625a908223a2e383",
+    "1796821000000-ProcurementReadIndexes.ts": "08170f3f74b456e71225a9ed6bcf51e1c3f7a81179780735eccbe960edf1e7ab",
+    "1796822000000-ProcurementGroupReadIndex.ts": "d53a36670671b0ecef1cb3d069a613e8623d65077c56bf22ce0f35eac858c991"
   },
   "verification": {
     "emptyDatabase": true,
     "rerunExecuted": 0,
-    "tables": 119,
-    "indexes": 429,
-    "constraints": 710,
+    "tables": 122,
+    "indexes": 435,
+    "constraints": 713,
     "seedUsersBeforeBootstrap": 0,
     "bootstrapVerified": true,
     "invalidIndexes": 0,
@@ -551,6 +571,9 @@
     "hz_fop_workbench_procurement_demands",
     "hz_fop_workbench_purchase_allocations",
     "hz_fop_workbench_receipt_notices",
+    "hz_local_query_revisions",
+    "hz_read_publication_dirty",
+    "hz_read_publication_state",
     "lead_contacts",
     "lead_scores",
     "leads",

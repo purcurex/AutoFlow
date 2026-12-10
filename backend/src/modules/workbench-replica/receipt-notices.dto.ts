@@ -13,5 +13,5 @@ export class ReceiptNoticesQueryDto {
   @IsOptional() @IsString() @MaxLength(128) warehouseCode?: string
   @IsOptional() @IsIn(['pending', 'partial']) status?: 'pending' | 'partial'
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(1000000) page = 1
-  @IsOptional() @Type(() => Number) @IsIn([20, 50, 100, 200, 500, 1000, 2000]) pageSize = 1000
+  @IsOptional() @Type(() => Number) @IsIn([20, 50, 100, 200, 500, 1000, 2000]) pageSize = 100
 }

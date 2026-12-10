@@ -1,3 +1,4 @@
+import { localResourceVersions } from './local-resource-version'
 import { DataSource } from 'typeorm'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -71,6 +72,28 @@ integration('durable published reads throughout slow FOP collection',()=>{
   await expect(db.transaction(async q=>{await publishReadTransaction(q,id);throw Error('interrupted')})).rejects.toThrow('interrupted')
   expect(await published()).toEqual(before)
   await publishReadSnapshot(db,id);expect((await published()).order).toBe('new')
+ })
+ const resourceVersions=async()=>localResourceVersions((await db.query('SELECT * FROM hz_workbench_read.hz_fop_collected_batches WHERE id=$1',[id]))[0])
+ it('changes only freight cache versions for dispatch aggregate inserts and deletes',async()=>{
+  const before=await resourceVersions()
+  await db.query(`INSERT INTO hz_fop_collected_analytics_facts(batch_id,entity_type,source_id,company_id,document_number,facts,raw,captured_at) VALUES($1,'dispatch','f1','100000','FY1','{}','{}',now())`,[id])
+  await publishReadSnapshot(db,id)
+  const inserted=await resourceVersions()
+  expect(inserted.freight).not.toBe(before.freight)
+  for(const resource of ['fulfillment','stock','registrations','performance'] as const)expect(inserted[resource]).toBe(before[resource])
+  await publishReadSnapshot(db,id);expect(await resourceVersions()).toEqual(inserted)
+  await db.query("UPDATE hz_fop_collected_analytics_facts SET captured_at=captured_at+interval '1 minute' WHERE batch_id=$1",[id])
+  await publishReadSnapshot(db,id);expect(await resourceVersions()).toEqual(inserted)
+  await db.query("DELETE FROM hz_fop_collected_analytics_facts WHERE batch_id=$1",[id])
+  await publishReadSnapshot(db,id)
+  const deleted=await resourceVersions();expect(deleted.freight).not.toBe(inserted.freight);expect(deleted.fulfillment).toBe(inserted.fulfillment)
+ })
+ it('rolls resource versions back with a failed publication and ignores sync failure telemetry',async()=>{
+  const before=await resourceVersions();await change()
+  await expect(db.transaction(async q=>{await publishReadTransaction(q,id);throw Error('failed commit')})).rejects.toThrow('failed commit')
+  expect(await resourceVersions()).toEqual(before)
+  await db.query(`UPDATE hz_fop_collected_batches SET metadata=metadata||'{"timestampSchedule":{"lastStatus":"failed","publicationPending":true}}' WHERE id=$1`,[id])
+  expect(await resourceVersions()).toEqual(before)
  })
  it('retains live permission verification independently of the published facts',async()=>{
   await db.query('CREATE TABLE IF NOT EXISTS publication_test_permissions(id uuid PRIMARY KEY,allowed boolean)')

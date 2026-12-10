@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { workbenchPageSize } from '@/utils/workbench-pagination'
 import { uiText } from '@/i18n/ui-text'
 import { useLocalQueryDisplay } from '@/composables/useLocalQueryDisplay'
 import LocalQueryNotice from '@/components/autoflow/LocalQueryNotice.vue'
@@ -33,7 +34,7 @@ const emit = defineEmits<{ 'filter-labels': [rows: { id: string; name: string }[
 const route=useRoute(), router=useRouter(), { locale }=useI18n()
 const zh=computed(()=>String(locale.value).startsWith('zh')), text=(cn:string,en:string)=>zh.value?cn:en
 const scalar=(key:string)=>typeof route.query[key]==='string'?route.query[key] as string:''
-const query=computed<ReceiptNoticeQuery>(()=>({ parcelType:scalar('view')==='parcel'&&['direct','stock'].includes(scalar('parcelType'))?scalar('parcelType') as 'direct'|'stock':undefined,shippedSort:['asc','desc'].includes(scalar('shippedSort'))?scalar('shippedSort') as 'asc'|'desc':undefined,view:scalar('view')==='parcel'?'parcel':'fulfillment',search:scalar('search')||undefined,departmentId:scalar('departmentId')||undefined,ownerId:scalar('ownerId')||undefined,warehouseCode:scalar('warehouseCode')||undefined,status:['pending','partial'].includes(scalar('inboundStatus'))?scalar('inboundStatus') as 'pending'|'partial':undefined,page:Math.min(1000000,Math.max(1,Math.floor(Number(scalar('page')))||1)),pageSize:[20,50,100,200,500,1000,2000].includes(Number(scalar('pageSize')))?Number(scalar('pageSize')):1000 }))
+const query=computed<ReceiptNoticeQuery>(()=>({ parcelType:scalar('view')==='parcel'&&['direct','stock'].includes(scalar('parcelType'))?scalar('parcelType') as 'direct'|'stock':undefined,shippedSort:['asc','desc'].includes(scalar('shippedSort'))?scalar('shippedSort') as 'asc'|'desc':undefined,view:scalar('view')==='parcel'?'parcel':'fulfillment',search:scalar('search')||undefined,departmentId:scalar('departmentId')||undefined,ownerId:scalar('ownerId')||undefined,warehouseCode:scalar('warehouseCode')||undefined,status:['pending','partial'].includes(scalar('inboundStatus'))?scalar('inboundStatus') as 'pending'|'partial':undefined,page:Math.min(1000000,Math.max(1,Math.floor(Number(scalar('page')))||1)),pageSize:workbenchPageSize(scalar('pageSize')) }))
 const result=ref<ReceiptNoticePage>(), loading=ref(false), error=ref(''), search=ref(scalar('search'))
 const warehouseOptions=ref<ReceiptNoticePage['warehouses']>([])
 const sourceSelection=ref<{orderId:string;skuId:string}>()
@@ -59,7 +60,7 @@ async function load(force = false){
     const page=await getReceiptNotices({...query.value,...(force?{refresh:true}:{})},controller.signal)
     if(disposed||id!==ticket||!isCurrentSession(session))return
     if(query.value.page>Math.max(1,Math.ceil(page.total/query.value.pageSize))){await navigate({page:1});return}
-    localDisplay.success();result.value=page;warehouseOptions.value=page.warehouses;emit('filter-labels',page.departments)
+    localDisplay.accept(page);warehouseOptions.value=page.warehouses;emit('filter-labels',page.departments)
   }catch(cause){if(!disposed&&id===ticket&&isCurrentSession(session)){localDisplay.failure(cause);error.value=fopAccessError(cause,zh.value)}}
   finally{if(!disposed&&id===ticket)loading.value=false}
 }
@@ -76,7 +77,7 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
 </script>
 <template>
   <section>
-    <WorkbenchTaskHeading :retry-after-ms="retryAfterMs" :title="text('待入库清单','Pending inbound')" :description="text(query.view==='parcel'?'按国内快递单跟进入库，展示履约采购、备货商品及备货耗用关联订单。':'已发货或部分发货且未全部入库的履约订单，按订单实物SKU需求量跟进入库进度，达到或超过需求即完成。','Shipped or partially shipped fulfillment orders awaiting full receipt.')" :data-availability="result?.dataAvailability" :replica="result?.replica" :sync-disabled="loading || !!sourceSelection" @replica-synced="load(true)"></WorkbenchTaskHeading><LocalQueryNotice :visible="!!error && !!result" />
+    <WorkbenchTaskHeading :retry-after-ms="retryAfterMs" :title="text('待入库清单','Pending inbound')" :description="text(query.view==='parcel'?'按国内快递单跟进入库，展示履约采购、备货商品及备货耗用关联订单。':'已发货或部分发货且未全部入库的履约订单，按订单实物SKU需求量跟进入库进度，达到或超过需求即完成。','Shipped or partially shipped fulfillment orders awaiting full receipt.')" :data-availability="result?.dataAvailability" :replica="result?.replica" :sync-disabled="loading || !!sourceSelection" @replica-synced="load()"></WorkbenchTaskHeading><LocalQueryNotice :visible="!!error && !!result" />
     <div class="receipt-panel" :aria-busy="loading">
       <form class="workbench-filter-toolbar" @submit.prevent="submitSearch">
           <div class="workbench-inline-actions"><div class="receipt-view-switch" role="group" :aria-label='uiText("待入库查看方式")'><button type="button" :aria-pressed="query.view!=='parcel'" @click="navigate({view:'fulfillment',page:1})">{{ uiText("按履约单查看") }}</button><button type="button" :aria-pressed="query.view==='parcel'" @click="navigate({view:'parcel',page:1})">{{ uiText("按国内快递单查看") }}</button></div><WorkbenchRefreshControl :busy="loading" :disabled="loading" :refreshed-at="result?.refreshedAt" @refresh="load(true)" /></div>

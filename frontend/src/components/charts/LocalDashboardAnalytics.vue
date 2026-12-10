@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import DepartmentColorLegend from '@/components/charts/DepartmentColorLegend.vue'
 import { departmentChartColor } from '@/utils/department-chart-colors'
+import { employeeIdentityColor } from '@/utils/employee-chart-colors'
 
 import { customerRevenueTrend } from '@/utils/customer-revenue-trend'
 import { orderVolumeDailyTrend } from '@/utils/order-volume-daily-trend'
@@ -219,7 +220,7 @@ const baseOption=computed(()=>{
  xAxis:{type:'category' as const,data:labels,axisLabel:{formatter:(label:string)=>(registration.value&&dimension.value==='day'||dimension.value==='month'&&trendGrain.value==='week')&&/^\d{4}-\d{2}-\d{2}$/.test(label)?label.slice(5).replace('-','/'):label,rotate:labels.length>8?25:0,width:100,overflow:'truncate' as const}},
  yAxis:{type:'value' as const,minInterval:monetary.value?undefined:1,...(usdOnly?{axisLabel:{formatter:usd}}:{})},
  series:currencies.map(code=>({name:monetary.value?(currencies.length===1?uiText('收款业绩'):`${uiText("收款业绩（")}${code}）`):code,type:['day','month'].includes(dimension.value)?'line' as const:'bar' as const,smooth:true,barWidth:24,barMaxWidth:24,...(monetary.value&&code==='USD'?{tooltip:{valueFormatter:usd}}:{}),
- data:ids.map(id=>{const r=rows.value.find(r=>r.id===id&&(!monetary.value||r.currency===code));const value=r&&!r.layoutPlaceholder?(monetary.value?r.amount:registration.value?r.registrationCount??r.orderCount:metric.value==='quantity'?r.quantity:r.orderCount):null;return value===null?null:r?.dimension==='department'?{value:Number(value),itemStyle:{color:departmentChartColor(r.label)}}:Number(value)})}))}
+ data:ids.map(id=>{const r=rows.value.find(r=>r.id===id&&(!monetary.value||r.currency===code));const value=r&&!r.layoutPlaceholder?(monetary.value?r.amount:registration.value?r.registrationCount??r.orderCount:metric.value==='quantity'?r.quantity:r.orderCount):null;return value===null?null:r?.dimension==='department'?{value:Number(value),itemStyle:{color:departmentChartColor(r.label)}}:r?.dimension==='person'?{value:Number(value),itemStyle:{color:employeeIdentityColor(r.id,r.trendColorIndex)}}:Number(value)})}))}
 })
 const option=computed(()=>{
  const chart=baseOption.value

@@ -1,3 +1,4 @@
+import { clearWorkbenchLists } from '@/utils/workbench-list-cache'
 import { isMobileQueryMode } from '@/mobile/query-mode'
 import axios from 'axios'
 import { clearWorkbenchCounts } from '@/utils/workbench-counts'
@@ -32,7 +33,7 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => {
     assertCurrentSession(response.config.sessionEpoch!)
-    if (response.config.method && !['get', 'head', 'options'].includes(response.config.method) && response.config.url?.startsWith('/autoflow/integrations/fop/')) clearWorkbenchCounts()
+    if (response.config.method && !['get', 'head', 'options'].includes(response.config.method) && response.config.url?.startsWith('/autoflow/integrations/fop/')) { clearWorkbenchCounts(); clearWorkbenchLists() }
     return response.data
   },
   (error) => {

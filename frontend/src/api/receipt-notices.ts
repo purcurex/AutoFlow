@@ -1,3 +1,4 @@
+import { workbenchListQuery } from '@/utils/workbench-list-cache'
 import api from './index'
 import type { ProcurementSource } from './fop-orders'
 import type { WorkbenchDataAvailability, WorkbenchReplicaSnapshot } from './workbench-replica'
@@ -30,5 +31,5 @@ export interface ReceiptNoticePage {
   totals: { quantity: number | null; inboundQuantity: number | null; pendingQuantity: number | null }; dataAvailability?: WorkbenchDataAvailability; replica?: WorkbenchReplicaSnapshot
 }
 export function getReceiptNotices(params: ReceiptNoticeQuery, signal?: AbortSignal): Promise<ReceiptNoticePage> {
-  return api.get('/autoflow/integrations/fop/receipt-notices', { params, signal })
+  return workbenchListQuery('/autoflow/integrations/fop/receipt-notices', params, (signal, headers) => api.get('/autoflow/integrations/fop/receipt-notices', { params, signal, headers }), signal)
 }

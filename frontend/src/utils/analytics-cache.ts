@@ -1,9 +1,10 @@
+import { queryDataVersion } from './local-query-resource'
 import { clearWorkbenchCounts } from './workbench-counts'
 import { localQueryRetryDelay } from '@/api/fop-access'
 import { assertCurrentSession, captureSession, onSessionReset } from './session'
 
 export interface AnalyticsQueryOptions { force?: boolean }
-interface CacheScope { cacheable: boolean; version?: string; authorizationVersion?:string }
+interface CacheScope { cacheable: boolean; dataVersions?:Record<string,string>; version?: string; authorizationVersion?:string }
 interface Entry { json: string; queriedAt: number; dataVersion?:string; stale?:boolean; attemptedAt?:number }
 const MINUTE = 60_000
 /** Daily daytime hours use UTC+8, including weekends, independent of browser timezone. */
@@ -19,10 +20,11 @@ export function analyticsRefreshDelay(queriedAt: number, now = Date.now()): numb
 }
 const entries = new Map<string, Entry>()
 const pending = new Map<string, Promise<unknown>>()
+const pendingVersions = new Map<string, string|undefined>()
 const metadata = new WeakMap<object, Entry>()
 let scopeVersion = '', dataVersion = '', generation = 0
 let scopeFlight: Promise<CacheScope> | undefined
-export function clearAnalyticsCache() { generation++; entries.clear(); pending.clear(); scopeVersion = ''; dataVersion=''; scopeFlight = undefined }
+export function clearAnalyticsCache() { generation++; entries.clear(); pending.clear(); pendingVersions.clear(); scopeVersion = ''; dataVersion=''; scopeFlight = undefined }
 onSessionReset(clearAnalyticsCache)
 export const analyticsQueriedAt = (value: unknown) => value && typeof value === 'object' ? metadata.get(value)?.queriedAt : undefined
 export const analyticsIsStale = (value:unknown) => !!(value && typeof value==='object' && metadata.get(value)?.stale)
@@ -44,10 +46,11 @@ async function scope(): Promise<CacheScope> {
     const result = await getAnalyticsCacheScope()
     assertCurrentSession(session)
     const version = result?.cacheable && result.version ? result.version : ''
-    if(version!==dataVersion){clearWorkbenchCounts();dataVersion=version}
+    const countVersion=result?.dataVersions?.dashboard??version
+    if(countVersion!==dataVersion){clearWorkbenchCounts();dataVersion=countVersion}
     const authorizationVersion=version?(result.authorizationVersion??version):''
-    if (authorizationVersion !== scopeVersion) { generation++; entries.clear(); pending.clear(); scopeVersion = authorizationVersion }
-    return { cacheable: !!version, version, authorizationVersion }
+    if (authorizationVersion !== scopeVersion) { generation++; entries.clear(); pending.clear(); pendingVersions.clear(); scopeVersion = authorizationVersion }
+    return { cacheable: !!version, version, authorizationVersion, dataVersions:result?.dataVersions }
   })()
   scopeFlight = flight
   try { return await flight } catch(cause){if(permissionFailure(cause))clearAnalyticsCache();throw cause} finally { if (scopeFlight === flight) scopeFlight = undefined }
@@ -67,14 +70,15 @@ export async function analyticsQuery<T>(endpoint: string, params: object, fetch:
   const session = captureSession(), access = await scope()
   assertCurrentSession(session)
   if (!access.cacheable) { const value = await fetch(); assertCurrentSession(session); return value }
+  const dataRevision=queryDataVersion(access,endpoint,params)
   const revision = generation, key = JSON.stringify([session, access.authorizationVersion, endpoint, canonical(params)])
   const hit = entries.get(key)
-  if (!options.force && hit && !hit.stale && hit.dataVersion===access.version && Date.now() - hit.queriedAt < analyticsInterval()) {
+  if (!options.force && hit && !hit.stale && hit.dataVersion===dataRevision && Date.now() - hit.queriedAt < analyticsInterval()) {
     entries.delete(key); entries.set(key, hit)
     return copy<T>(hit)
   }
   const existing = pending.get(key)
-  if (!options.force && existing) { const entry = await existing as Entry; assertCurrentSession(session); return copy<T>(entry) }
+  if (!options.force && existing && pendingVersions.get(key)===dataRevision) { const entry = await existing as Entry; assertCurrentSession(session); return copy<T>(entry) }
   // Keep the last successful display during refresh.
   // The async closure checks its own identity after the first await.
   let request!: Promise<Entry>
@@ -100,8 +104,8 @@ export async function analyticsQuery<T>(endpoint: string, params: object, fetch:
     if (generation !== revision || current.authorizationVersion !== access.authorizationVersion) throw Object.assign(new Error('Chart authorization changed; reload'), { code: 'chart_scope_changed' })
     // Publish only the newest request, but each caller owns its response and failure.
     // Refreshing another instance must not replace or delay this chart's result.
-    const entry = { json: JSON.stringify(value), queriedAt: Date.now(), dataVersion: access.version }
-    if (pending.get(key) === request) {
+    const entry = { json: JSON.stringify(value), queriedAt: Date.now(), dataVersion: dataRevision }
+    if (pending.get(key) === request && queryDataVersion(current,endpoint,params)===dataRevision) {
       entries.delete(key)
       if (entry.json.length <= 4_000_000) entries.set(key, entry)
       let size = [...entries.values()].reduce((sum, e) => sum + e.json.length, 0)
@@ -112,6 +116,6 @@ export async function analyticsQuery<T>(endpoint: string, params: object, fetch:
     }
     return entry
   })()
-  pending.set(key, request)
-  try { return copy<T>(await request) } finally { if (pending.get(key) === request) pending.delete(key) }
+  pending.set(key, request);pendingVersions.set(key,dataRevision)
+  try { return copy<T>(await request) } finally { if (pending.get(key) === request) {pending.delete(key);pendingVersions.delete(key)} }
 }

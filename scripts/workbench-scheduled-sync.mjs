@@ -93,7 +93,7 @@ export function scheduledPreflight(config) {
   if (!scheduledEnabled(config)) report.blockedReasons.push('timestamp_automatic_disabled')
   if (!config.FOP_REPLICA_TENANT_ID || !config.FOP_REPLICA_COMPANY_ID) report.blockedReasons.push('timestamp_schedule_scope_invalid')
   report.executable = report.blockedReasons.length === 0
-  return { ...report, automaticCallsEnabled: scheduledEnabled(config), schedule: 'UTC+8; 08:00-20:00 every 30 minutes, otherwise every 2 hours; 30 daily slots; manual starts at least 10 minutes apart', entities: ENTITIES }
+  return { ...report, automaticCallsEnabled: scheduledEnabled(config), schedule: 'UTC+8; 08:00-20:00 every 60 minutes, otherwise every 4 hours; 15 daily slots; manual starts at least 10 minutes apart', entities: ENTITIES }
 }
 const QUERY_ENTITIES = { 'fulfillment-ids': 'hzkj_orders', 'order-list': 'hzkj_orders', allocation: 'hzkj_alloc_bill', dispatch: 'hzkj_deliver_bill', 'delivery-notice': 'hzkj_deliver_order', 'bill-relations': 'bill_relations', 'stock-relations': 'bill_relations' }
 const DIRECTORY_ENTITIES = { shipment:'hzkj_deliver_bill', allocation:'hzkj_alloc_bill', purchase:'hzkj_purorderbill',

@@ -31,7 +31,7 @@ function setup() {
     totals: { orderCount: 37, itemQuantity: 75, amountsByCurrency: [] },
   }))
   const provider = { pagedOrders: true, supportsEmployeeBinding: true, usesLocalWorkbenchOrganization: true,
-    source: 'fop', isConfigured: () => true, administratorIdentity: async () => null, resolvePermissions: jest.fn(async () => grant), queryOrders } as unknown as FopDataProvider
+    validateLocalBinding: async()=>{}, source: 'fop', isConfigured: () => true, administratorIdentity: async () => null, resolvePermissions: jest.fn(async () => grant), queryOrders } as unknown as FopDataProvider
   const localCounts: Record<string, number> = { review: 37, dispatch: 37 }
   const local = { enabled: true, getOrders: jest.fn(async (_userId: string, query: { queue: string; projection?: string; page: number; pageSize: number }) => {
     if (localCounts[query.queue] === undefined) throw new ServiceUnavailableException({ code: 'fop_feature_not_configured' })
@@ -215,17 +215,13 @@ it('does not query local or diagnostic pending queues in analytics-only mode', a
   await x.service.getDashboard('local-user', { ...dashboardQuery, includeQueues: false }, x.local as any)
   expect(x.queryOrders).not.toHaveBeenCalled(); expect(x.local.getOrders).not.toHaveBeenCalled()
 })
-it('uses the verified own identity for manager lists while keeping separate authorized chart scope', async () => {
+it('uses the locally bound identity for manager display scope without remote grants', async () => {
   const x = setup()
-  Object.assign(x.user, { role: UserRole.USER, businessRole: 'department_manager', businessDepartmentId: 'local-1', businessEmployeeId: 'someone-else', dataDisplayScope: 'self', workbenchRoles: ['sales'] })
-  const result = await x.service.getChartAccess('local-user')
-  expect(result.businessScope).toMatchObject({ role: 'salesperson', employeeId: '101' })
-  expect(result.charts.every(chart => ['self','department','none'].includes(chart.dataScope))).toBe(true)
-  expect(result.charts.some(chart=>chart.dataScope==='all')).toBe(false)
-  // This legacy provider fixture grants no organization summaries; local peer policy cannot create a source grant.
-  expect(result.charts.find(chart => chart.chartId === 'department_receipts')).toMatchObject({
-    visible: false, dataScope: 'none', summaryOnly: false, canViewDetails: false, summaryDepartments: [],
-  })
+  Object.assign(x.user, {role:UserRole.USER,businessRole:'department_manager',businessDepartmentId:'local-1',businessEmployeeId:'person-1',dataDisplayScope:'self',workbenchRoles:['sales']})
+  const result=await x.service.getChartAccess('local-user')
+  expect(result.businessScope).toMatchObject({role:'salesperson',employeeId:'person-1'})
+  expect(result.charts.find(c=>c.chartId==='department_receipts')?.visible).toBe(true)
+  expect(x.provider.resolvePermissions).not.toHaveBeenCalled()
 })
 it('rejects an in-flight page when the manager changes display preference', async () => {
   const x = setup()

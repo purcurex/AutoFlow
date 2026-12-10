@@ -1,3 +1,4 @@
+import {localQueryRevision} from './local-query-revisions'
 import { enqueueChangedRelations } from './relation-refresh'
 import { collectChainInputs } from './collected-chain-inputs'
 import type { EntityManager } from 'typeorm'
@@ -20,17 +21,17 @@ export const chainSourceSignature=(batch:Row)=>{
 const MAPPING_VERSION=4
 const CHAIN_PAGE_SIZE=200
 async function readChainInputs(q:EntityManager,batch:Row){
- const collector=collectChainInputs(batch)
+ const collector=collectChainInputs(batch,{provenanceOnly:true})
  let sourceId:string|null=null
  for(;;){
-  const page:Row[]=await q.query(`SELECT source_id,raw,display FROM hz_fop_collected_orders
+  const page:Row[]=await q.query(`SELECT source_id,raw,display->'lineOutboundCapture' AS outbound_capture FROM hz_fop_collected_orders
    WHERE batch_id=$1 AND ($2::text IS NULL OR source_id>$2) ORDER BY source_id LIMIT ${CHAIN_PAGE_SIZE}`,[batch.id,sourceId])
-  collector.addOrders(page)
+  collector.addOrders(page.map(row=>({...row,display:row.outbound_capture?{lineOutboundCapture:row.outbound_capture}:undefined})))
   if(page.length<CHAIN_PAGE_SIZE)break
   sourceId=page[page.length-1].source_id
  }
  for(const [table,columns,add] of [
-  ['hz_fop_collected_entities','raw,display,captured_at',collector.addEntities],
+  ['hz_fop_collected_entities',"raw,jsonb_build_object('lineOutboundCapture',display->'lineOutboundCapture') AS display,captured_at",collector.addEntities],
   ['hz_fop_collected_analytics_facts','raw,company_id,captured_at',collector.addAnalytics],
  ] as const){
   let cursor:[string,string]|null=null
@@ -63,19 +64,32 @@ export async function rebuildCollectedChain(q:EntityManager,batchId:string,dryRu
  const connectionId=offline?.connection_id??chainId(batch.workspace_owner_id,batch.tenant_id,'offline-collected-chain')
  const companyId=offline?.company_id??chainId(connectionId,batch.company_id)
  const datasetId=chainId(batch.id,'collected-business-chain'),scope={connectionId,companyId,sourceCompanyId:batch.company_id,datasetId}
- const {ordered,receiptLinks,unresolvedConflicts}=await readChainInputs(q,batch)
- const contentHash=chainContentHash(ordered,receiptLinks,unresolvedConflicts),signature=chainSourceSignature(batch)
+ const signature=chainSourceSignature(batch),inputScope=JSON.stringify(scope)
+ const inputRevision=dryRun?undefined:await localQueryRevision(q,'chain:'+batch.id)
  const [existing]=dryRun?[]:await q.query('SELECT * FROM hz_fop_collected_chains WHERE batch_id=$1',[batch.id])
+ // A matching content hash cannot transfer a graph between companies or connections.
+ if(existing){
+  const [storedScope]=await q.query('SELECT company_id,connection_id,snapshot_id FROM hz_fop_datasets WHERE id=$1',[existing.dataset_id])
+  if(existing.dataset_id!==datasetId||!storedScope||storedScope.company_id!==companyId||storedScope.connection_id!==connectionId||storedScope.snapshot_id!=='collected:'+batch.id)throw Error('collected_chain_scope_changed')
+ }
+ if(inputRevision&&existing?.summary?.inputRevision===inputRevision&&existing.summary.inputScope===inputScope&&existing.source_signature===signature&&existing.mapping_version===MAPPING_VERSION&&typeof existing.summary?.documents==='number'){
+  await enqueueChangedRelations(q,batch.id)
+  return {datasetId,reused:true,...existing.summary}
+ }
+ const {ordered,receiptLinks,unresolvedConflicts}=await readChainInputs(q,batch)
+ const contentHash=chainContentHash(ordered,receiptLinks,unresolvedConflicts)
  if(existing?.content_hash===contentHash&&existing?.mapping_version===MAPPING_VERSION&&typeof existing.summary?.documents==='number'){
   // A capture-only watermark change invalidates the metadata signature, not the unchanged graph.
-  if(existing.source_signature!==signature)await q.query('UPDATE hz_fop_collected_chains SET source_signature=$2,built_at=now() WHERE batch_id=$1',[batch.id,signature])
+  if(existing.source_signature!==signature||existing.summary.inputRevision!==inputRevision||existing.summary.inputScope!==inputScope)await q.query('UPDATE hz_fop_collected_chains SET source_signature=$2,summary=$3,built_at=now() WHERE batch_id=$1',[batch.id,signature,JSON.stringify({...existing.summary,inputRevision,inputScope})])
   await enqueueChangedRelations(q,batch.id)
   return {datasetId,reused:true,...existing.summary}
  }
  const graph=buildCollectedBusinessChain(scope,ordered,receiptLinks)
+ // Graph documents now own the selected raw references; discard the input wrappers.
+ ordered.length=0
  const unique=new Map<string,(typeof graph.relations)[number]>()
  for(const relation of graph.relations)unique.set(relation.id,relation)
- const summary={documents:graph.documents.length,lines:graph.lines.length,relations:unique.size,paths:graph.relations.length,issues:graph.issues.length,unresolvedConflicts,byKind:graph.documents.reduce((a:Row,d)=>(a[d.kind]=(a[d.kind]??0)+1,a),{}),relationTypes:graph.relations.reduce((a:Row,r)=>(a[r.type]=(a[r.type]??0)+1,a),{}),sourceVersionsVerified:false,consistentSnapshot:false,upstreamCalled:false}
+ const summary={inputRevision,inputScope,documents:graph.documents.length,lines:graph.lines.length,relations:unique.size,paths:graph.relations.length,issues:graph.issues.length,unresolvedConflicts,byKind:graph.documents.reduce((a:Row,d)=>(a[d.kind]=(a[d.kind]??0)+1,a),{}),relationTypes:graph.relations.reduce((a:Row,r)=>(a[r.type]=(a[r.type]??0)+1,a),{}),sourceVersionsVerified:false,consistentSnapshot:false,upstreamCalled:false}
  if(dryRun)return {datasetId,dryRun:true,...summary}
  await q.query("INSERT INTO hz_fop_connections(id,workspace_owner_id,name,environment,tenant_id,base_url,credential_ref,status,capabilities) VALUES($1,$2,'已采集离线业务链',$4,$3,$5,'collected/offline/no-credentials','disabled','{\"offlineCollectedOnly\":true}'::jsonb) ON CONFLICT(id) DO NOTHING",[connectionId,batch.workspace_owner_id,batch.tenant_id,collectedDeploymentScope(batch).environment,collectedDeploymentScope(batch).baseUrl])
  const [connection]=await q.query('SELECT status,capabilities FROM hz_fop_connections WHERE id=$1',[connectionId]);if(connection.status!=='disabled'||connection.capabilities?.offlineCollectedOnly!==true)throw Error('offline_connection_required')

@@ -5,20 +5,27 @@ import { purchaseLogisticsSupplier } from './purchase-logistics-supplier'
 type Row = Record<string, any>
 export type SupplierSourceReference={sourceType:'full_payment'|'deposit'|'direct';parent:Row;skuId?:string;sku?:string;consumption?:Row}
 export type SupplierRead = (kind: 'purchase'|'inbound'|'receipt', body: unknown) => Promise<any>
+export type LocalSupplierRead = { document: (kind: 'purchase'|'inbound'|'receipt', expected:{id?:string;number?:string}) => Promise<Row> }
 const text = (v:unknown):string => typeof v === 'string' ? v.trim() : ''
 const exact = (v:unknown):string => { const s=text(v); if(!s || s.length>120 || !/^[\w.-]+$/.test(s))throw Error('Supplier source identity missing');return s }
 /** A request-scoped reader. Never infer a return's purchase from shared SKU or order-level candidates. */
 export class NativeSupplierContacts {
  private readonly reads = new Map<string, Promise<Row>>()
- constructor(private readonly read:SupplierRead,private readonly companyId:string,private readonly orgNumber:string){}
+ constructor(private readonly read:SupplierRead|LocalSupplierRead,private readonly companyId:string,private readonly orgNumber:string){}
  private async one(kind:'purchase'|'inbound'|'receipt',expected:{id?:string;number?:string}):Promise<Row>{
   if(!expected.id&&!expected.number)throw Error('Supplier source identity missing')
-  const data:Row={org_number:exact(this.orgNumber)}
+  const data:Row={}
   if(expected.id)data.id=exact(expected.id)
   if(expected.number)data.billno=exact(expected.number)
   const key=JSON.stringify([kind,data]);const prior=this.reads.get(key);if(prior)return prior
   if(this.reads.size>=20)throw Error('Too many supplier source documents')
   const pending=(async()=>{
+   if(typeof this.read!=='function'){
+    const r=await this.read.document(kind,expected)
+    if(typeof r?.id!=='string'||!r.id||expected.id&&r.id!==expected.id||expected.number&&r.billno!==expected.number)throw Error('Supplier source identity mismatch')
+    return r
+   }
+   data.org_number=exact(this.orgNumber)
    const d=await this.read(kind,{data,pageNo:1,pageSize:10})
    if(d?.pageNo!==1||d.pageSize!==10||d.totalCount!==1||d.lastPage!==true||!Array.isArray(d.rows)||d.rows.length!==1)throw Error('Supplier source document missing or ambiguous')
    const r=d.rows[0],filter=String(d.filter??'')
@@ -34,7 +41,7 @@ export class NativeSupplierContacts {
  async purchase(expected:{id?:string;number?:string;platformOrderNumber?:string|null},orderNumber:string):Promise<Row>{
   const r=await this.one('purchase',expected),platform=text(r.hzkj_1688_order_n)
   if(expected.platformOrderNumber&&platform!==expected.platformOrderNumber)throw Error('1688 order changed; refresh the list')
-  if(orderNumber&&!(r.hzkj_billentry??[]).some((l:Row)=>l.hzkj_salbillnumber===orderNumber))throw Error('Purchase no longer belongs to this order')
+  if(orderNumber&&!(r.hzkj_billentry??[]).some((l:Row)=>purchaseSalesReference(l).number===orderNumber))throw Error('Purchase no longer belongs to this order')
   const supplier=purchaseLogisticsSupplier(r),account=supplier.wangwangAccount
   const validPlatform=/^[1-9]\d{0,19}$/.test(platform)
   const url=validPlatform&&account&&!account.includes('*')?safeWangwangUrl(`aliim:sendmsg?touid=${encodeURIComponent('cnalichn'+account)}`,account):null

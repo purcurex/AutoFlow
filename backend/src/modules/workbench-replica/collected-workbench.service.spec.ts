@@ -2,6 +2,7 @@ import { Workbook } from 'exceljs'
 import { ConfigService } from '@nestjs/config'
 import { CollectedWorkbenchService } from './collected-workbench.service'
 import * as sourceDocuments from './collected-procurement-source-documents'
+import * as nativeFacts from '../fop-data/collected-native-facts'
 const batch={id:'batch',workspace_owner_id:'admin',source_as_of:'2026-11-12T00:00:00Z',page_count:2}
 function setup(){
  const user:any={id:'admin',role:'admin',sessionVersion:2}
@@ -15,6 +16,7 @@ function setup(){
   if(sql.includes('count(*)'))return [{total:1,quantity:null}]
   if(sql.startsWith('SELECT metadata FROM public.hz_fop_collected_batches'))return []
   if(sql.includes('SELECT DISTINCT country_code'))return [{country_code:'US'}]
+  if(sql.startsWith('SELECT raw,display FROM hz_fop_collected_entities'))return []
   if(sql.includes('SELECT display') || sql.includes('AS display,raw FROM hz_fop_collected_orders'))return [{raw:{},display:{id:'1',items:[],amount:null,currency:null}}]
   throw Error('Unexpected SQL')
  })}
@@ -282,6 +284,33 @@ it('purchase previews hydrate only their page; expanded rows hydrate only their 
  expect(db.query.mock.calls.filter(([sql])=>sql.includes('hz_fop_collected_entities'))).toHaveLength(2)
 })
 
+it('reuses scoped purchase groups while preserving details, unknown counts and permission/version invalidation',async()=>{
+ const {service,db}=setup()
+ const context:any={batch:{id:'b',company_id:'c',metadata:{entityCaptures:{procurement_groups:{companyId:'c'}},readPublication:{resourceRevisions:{workflow:1}}}},filter:{employeeIds:['mine']},org:{nodes:[],employees:[],members:[],departments:[]},signature:'v1',authorizationSignature:'a1'}
+ jest.spyOn(service as any,'context').mockResolvedValue(context)
+ jest.spyOn(service as any,'metadata').mockReturnValue({replica:{}})
+ jest.spyOn(service as any,'productDisplay').mockImplementation(async(_batch,rows)=>rows)
+ const source=[{display:{id:'p',kind:'purchase',stage:'supplier_pending',purchase:{payment:'paid'},rows:[{orderId:'mine-order',ownerEmployeeId:'mine',lines:[]},{orderId:'foreign-order',ownerEmployeeId:'foreign',lines:[]}]}},{display:{id:'u',kind:'purchase',stage:'unknown',rows:[{orderId:'unknown-order',ownerEmployeeId:'mine',lines:[]}]}}]
+ db.query.mockImplementation(async sql=>sql.includes('hz_fop_collected_entities')?source as any:[])
+ const grouped=jest.spyOn(nativeFacts,'scopedPurchaseGroup')
+ try{
+  const q={queue:'procurement_shipping',pageSize:1}
+  const first=await service.purchaseGroups('admin',q),calls=grouped.mock.calls.length
+  expect(first.total).toBe(1);expect(first.dataAvailability.unclassifiedCount).toBe(1)
+  const detail=await service.purchaseGroups('admin',q,'p')
+  expect(detail.items.map((r:any)=>r.orderId)).toEqual(['mine-order'])
+  expect(grouped).toHaveBeenCalledTimes(calls)
+  detail.items[0].orderId='mutated'
+  expect((await service.purchaseGroups('admin',q,'p')).items[0].orderId).toBe('mine-order')
+  expect((await service.purchaseGroups('admin',{...q,purchaseStage:'unknown'})).items.map((r:any)=>r.id)).toEqual(['u'])
+  const prior=grouped.mock.calls.length
+  context.batch.metadata.readPublication.resourceRevisions.workflow++
+  await service.purchaseGroups('admin',q);expect(grouped.mock.calls.length).toBeGreaterThan(prior)
+  context.filter.employeeIds=['foreign'];context.signature='v2';context.authorizationSignature='a2'
+  expect((await service.purchaseGroups('admin',q,'p')).items.map((r:any)=>r.orderId)).toEqual(['foreign-order'])
+ }finally{grouped.mockRestore()}
+})
+
 it.each([
  ['unpurchased',6],['purchasing',6],['purchased',null],['shipped',null],['unknown',null],
 ])('uncreated purchase groups aggregate repeated-SKU source demand without guessing original-line allocation (%s)',async(secondState,expected)=>{
@@ -372,7 +401,7 @@ it('replaces historical supplier-tab labels with locally stored logistics fields
 })
 it('reports only the local query version without scanning orders or touching FOP',async()=>{
  const {service,db,user}=setup();const first=await service.queryVersion('admin')
- expect(first).toMatchObject({available:true,pollAfterMs:5000,publishing:false})
+ expect(first).toMatchObject({available:true,pollAfterMs:60000,publishing:false})
  expect(first.version).toMatch(/^[a-f0-9]{64}$/)
  expect(db.query.mock.calls.some(([sql])=>sql.includes('count(*)')||sql.includes('FROM hz_fop_collected_orders'))).toBe(false)
  user.sessionVersion++
@@ -393,7 +422,7 @@ it('dashboard shell and local version expose the same committed dataset revision
 it.each([undefined, 2000])('uses the local list page size %s without a 1000-row clamp', async pageSize => {
  const {service,db}=setup()
  const result=await service.orders('admin',{queue:'review',page:2,...(pageSize?{pageSize}:{})},'sales')
- const expected=pageSize??1000
+ const expected=pageSize??100
  expect(result.pageSize).toBe(expected)
  expect(db.query.mock.calls.some(([sql,params])=>sql.includes('LIMIT $') && params?.slice(-2).join(',') === [expected,expected].join(','))).toBe(true)
 })

@@ -43,23 +43,25 @@ it('reports missing accounts and never launches a demo chat', async () => {
   expect(result.items[0].availability).toBe('missing_account')
   await expect(service.getReturnSupplierChat('u1', 'r1', { ...query, contactVersion: result.items[0].contactVersion })).rejects.toMatchObject({ response: { code: 'supplier_chat_unavailable' } })
 })
-it('routes real return contact and launch through dedicated realtime scope instead of local mirrors', async () => {
+it('routes real return contact and launch through the published local data only', async () => {
   const unavailableSupplier = jest.fn().mockRejectedValue(new Error('local contacts unavailable'))
-  const getRealtimeSupplierContacts = jest.fn().mockResolvedValue({ source: 'fop', items: [] })
-  const getRealtimeSupplierChat = jest.fn().mockResolvedValue({ source: 'fop', mode: 'live' })
-  const controller = new FulfillmentOrdersController({ getRealtimeSupplierContacts, getRealtimeSupplierChat } as unknown as FopDataService, {} as FopApprovalService, { enabled: true, mock: false, unavailableSupplier } as unknown as LocalWorkbenchService)
+  const readLocalContacts = jest.fn().mockResolvedValue({ source: 'fop', items: [] })
+  const validateLocalContact = jest.fn().mockResolvedValue({ source: 'fop', mode: 'live' })
+  const supplierContacts = jest.fn((user,context,launch?)=>launch?validateLocalContact(user,context,launch.contactVersion,launch.purchaseOrderId):readLocalContacts(user,context))
+  const controller = new FulfillmentOrdersController({ getRealtimeSupplierContacts:()=>{throw Error("unexpected remote lookup")}, getRealtimeSupplierChat:()=>{throw Error("unexpected remote launch")} } as unknown as FopDataService, {} as FopApprovalService, { enabled: true, mock: false, unavailableSupplier } as unknown as LocalWorkbenchService, {enabled:true,supplierContacts} as any)
   const req = { user: { userId: 'u1' } } as unknown as Request
   const query = { orderId: 'o1', workbenchRole: 'warehouse' as const, contactVersion: 'a'.repeat(64) }
   expect(await controller.getReturnSupplier(req, 'r1', query)).toMatchObject({ source: 'fop' })
   expect(await controller.getReturnSupplierChat(req, 'r1', query)).toMatchObject({ mode: 'live' })
-  expect(getRealtimeSupplierContacts).toHaveBeenCalledWith('u1', { context: 'purchase_return', returnId: 'r1', orderId: 'o1', workbenchRole: 'warehouse' })
-  expect(getRealtimeSupplierChat).toHaveBeenCalledWith('u1', { context: 'purchase_return', returnId: 'r1', orderId: 'o1', workbenchRole: 'warehouse' }, 'a'.repeat(64), undefined)
+  expect(readLocalContacts).toHaveBeenCalledWith('u1', { context: 'purchase_return', returnId: 'r1', orderId: 'o1', workbenchRole: 'warehouse' })
+  expect(validateLocalContact).toHaveBeenCalledWith('u1', { context: 'purchase_return', returnId: 'r1', orderId: 'o1', workbenchRole: 'warehouse' }, 'a'.repeat(64), undefined)
   expect(unavailableSupplier).not.toHaveBeenCalled()
 })
-it('routes fulfillment, stock and purchase group contacts through their exact realtime context', async () => {
-  const getRealtimeSupplierContacts = jest.fn().mockResolvedValue({ source: 'fop', items: [] })
-  const getRealtimeSupplierChat = jest.fn().mockResolvedValue({ source: 'fop', mode: 'live' })
-  const controller = new FulfillmentOrdersController({ getRealtimeSupplierContacts, getRealtimeSupplierChat } as unknown as FopDataService, {} as FopApprovalService, { enabled: true, mock: false } as LocalWorkbenchService)
+it('routes fulfillment, stock and purchase group contacts through their exact local context', async () => {
+  const readLocalContacts = jest.fn().mockResolvedValue({ source: 'fop', items: [] })
+  const validateLocalContact = jest.fn().mockResolvedValue({ source: 'fop', mode: 'live' })
+  const supplierContacts = jest.fn((user,context,launch?)=>launch?validateLocalContact(user,context,launch.contactVersion,launch.purchaseOrderId):readLocalContacts(user,context))
+  const controller = new FulfillmentOrdersController({ getRealtimeSupplierContacts:()=>{throw Error("unexpected remote lookup")}, getRealtimeSupplierChat:()=>{throw Error("unexpected remote launch")} } as unknown as FopDataService, {} as FopApprovalService, { enabled: true, mock: false } as LocalWorkbenchService, {enabled:true,supplierContacts} as any)
   const req = { user: { userId: 'u1' } } as unknown as Request
   const version = 'a'.repeat(64), filters = { queue: 'procurement_shipping' as const, departmentId: 'd1' }
   await controller.getSupplierFollowUps(req, 'o1', {})
@@ -68,12 +70,12 @@ it('routes fulfillment, stock and purchase group contacts through their exact re
   await controller.getStockSupplierChat(req, 's1', 'p2', { contactVersion: version })
   await controller.getPurchaseGroupSupplier(req, 'purchase:p3', filters)
   await controller.getPurchaseGroupSupplierChat(req, 'purchase:p3', { ...filters, contactVersion: version })
-  expect(getRealtimeSupplierContacts.mock.calls).toEqual([
+  expect(readLocalContacts.mock.calls).toEqual([
     ['u1', { context: 'fulfillment', orderId: 'o1', queue: 'procurement_shipping' }],
     ['u1', { context: 'stock', orderId: 's1', queue: 'procurement_shipping' }],
     ['u1', { context: 'purchase_group', groupId: 'purchase:p3', filters }],
   ])
-  expect(getRealtimeSupplierChat.mock.calls).toEqual([
+  expect(validateLocalContact.mock.calls).toEqual([
     ['u1', { context: 'fulfillment', orderId: 'o1', queue: 'procurement_shipping' }, version, 'p1'],
     ['u1', { context: 'stock', orderId: 's1', queue: 'procurement_shipping' }, version, 'p2'],
     ['u1', { context: 'purchase_group', groupId: 'purchase:p3', filters }, version, undefined],

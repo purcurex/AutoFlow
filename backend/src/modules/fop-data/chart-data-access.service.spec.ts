@@ -14,12 +14,13 @@ const receipt = (o: FopOrderCandidate): FopReceiptCandidate => ({
   tenantId: 't', id: `receipt-${o.id}`, sourceType: 'fulfillment', documentId: o.id, documentNumber: o.orderNumber, customerId: o.customerId!, customerCode: o.customerCode!, customerName: o.customerName, department: o.department, departmentPathIds: o.departmentPathIds, owner: o.owner, salesDepartmentCode: o.salesDepartmentCode, warehouseCode: 'HZ', warehouse: '杭州仓', carrierCode: 'YT', amount: 8, orderAmount: 10, handlingFee: 2, currency: 'USD', paidAt: o.paidAt, reviewStatus: 'approved', receiptReviewStatus: 'approved', paymentStatus: 'paid', cancelled: false, items: [],
 })
 function setup(changes: object = {}, localOrganization?: unknown) {
-  const account: any = { role: 'user', businessRole: 'department_manager', dataDisplayScope: 'department' as const, businessEmployeeId: 'alice', businessDepartmentId: 'd1', fopTenantId: 't', fopUserId: 'fop', workbenchRoles: ['sales'], chartPermissions: [], ...changes }
+  const account: any = { role: 'user', businessRole: 'department_manager', dataDisplayScope: 'department' as const, businessEmployeeId: 'alice', businessDepartmentId: 'd1', fopTenantId: 't', fopUserId: 'fop', fopBindingDetails: {employeeMasterId:'alice',organizationId:'org'}, workbenchRoles: ['sales'], chartPermissions: [], ...changes }
   const orders = ['alice', 'bob', 'carol'].flatMap(owner => Array.from({ length: 12 }, (_, i) => order(owner, i)))
   const receipts = orders.map(receipt)
   const grant: any = { subject: { tenantId: 't', userId: 'fop' }, allowedOrderIds: orders.map(o => o.id), allowedReceiptIds: receipts.map(r => r.id), analyticsScopes: ['registrations', 'receipts'], organizationSummaries: ['registrations', 'department_receipts', 'order_volume'].map(chartId => ({ chartId, departments: [{ code: 'sales1', departmentId: 'd1', departmentPathIds: ['d1', 'org'] }, { code: 'sales2', departmentId: 'd2', departmentPathIds: ['d2', 'org'] }] })) }
   class Provider extends FopDataProvider {
     readonly customerOwnershipMode = 'legacy_historical' as const
+    async validateLocalBinding() {}
     isConfigured() { return true }
     async resolvePermissions() { return structuredClone(grant) }
     async listOrders() { return orders }
@@ -137,38 +138,43 @@ describe('chart authorization and scoped analytics', () => {
     await expect(service.getOrderVolumeReceipts('u', { ...volume, workbenchRole: 'sales', page: 1, pageSize: 10 })).rejects.toMatchObject({ status: 403 })
     await expect(service.getReceipts('u', { ...period, chartId: 'department_receipts', warehouse: 'ALL', workbenchRole: 'sales', page: 1, pageSize: 10 } as any)).rejects.toMatchObject({ status: 403 })
   })
-  it('omits denied dashboard chart data while keeping independently authorized charts', async () => {
+  it('omits denied private dashboard charts while retaining department aggregates without personal details', async () => {
     const { service } = setup({ chartPermissions: [override('registrations', { visibility: 'deny' }), override('salesperson_receipts', { visibility: 'deny' }), override('department_receipts', { visibility: 'deny' })] })
     const dashboard = await service.getDashboard('u', period)
     expect(dashboard.registrations).toEqual([]); expect(dashboard.registrationDepartments).toEqual([])
-    expect(dashboard.receipts.months).toEqual([]); expect((dashboard as any).departmentReceipts.months).toEqual([])
+    expect(dashboard.receipts.months).toEqual([])
+    const summary = (dashboard as any).departmentReceipts
+    expect(summary.months).toEqual(['2026-01', '2026-02', '2026-03'])
+    expect(summary.departments.length).toBeGreaterThan(0)
+    expect(summary.departments.every((department: any) => department.salespeople.length === 0)).toBe(true)
+    expect(JSON.stringify(summary)).not.toContain('secret')
   })
   it('总经办可使用已授权部门汇总，不授予未开放的明细', async () => {
     const { service, provider, grant } = setup({ businessRole: 'admin', chartPermissions: [override('department_receipts', { visibility: 'allow', summaryMode: 'selected', summaryDepartments: ['sales2'] }), override('registrations', { dataScope: 'none', summaryMode: 'selected', summaryDepartments: ['sales2'] }), override('order_volume', { dataScope: 'none', summaryMode: 'selected', summaryDepartments: ['sales2'] })] })
     grant.allowedOrderIds = []; grant.allowedReceiptIds = []
     provider.listOrders = async () => { throw new Error('No domain rows for summary') }; provider.listReceipts = async () => { throw new Error('No domain rows for summary') }
     const summary = (await service.getDashboard('u', period) as any).departmentReceipts
-    expect(summary.departments.map((d: any) => d.id)).toEqual(['sales2'])
-    expect(summary.departments[0]).toMatchObject({ salespeople: [], amounts: [192, 0, 0] })
+    expect(summary.departments.map((d: any) => d.id)).toEqual(['sales1', 'sales2'])
+    for (const department of summary.departments) expect(department).toMatchObject({ salespeople: [], amounts: [192, 0, 0] })
     expect(JSON.stringify(summary)).not.toContain('secret')
     const organizational = await service.getOrderVolume('u', { ...volume, category: 'organization', view: 'summary' } as any)
     expect(organizational).toMatchObject({ total: 24, customerCount: null, options: { objects: [] }, summaryOnly: true })
     await expect(service.getOrderVolumeDetails('u', { ...volume, category: 'organization', view: 'summary', workbenchRole: 'sales', page: 1, pageSize: 10 } as any)).rejects.toMatchObject({ status: 403 })
   })
-  it('经理汇总只接受直属本部门，金蝶没有授权时关闭', async () => {
-    const { service, grant } = setup()
-    let access = await (service as any).getChartAccess('u')
-    expect(access.charts.find((c: any) => c.chartId === 'department_receipts')).toMatchObject({ visible: true, summaryOnly: true, summaryDepartments: ['sales1'], dataScope: 'none', canViewDetails: false })
-    grant.organizationSummaries = []; access = await (service as any).getChartAccess('u')
-    expect(access.charts.find((c: any) => c.chartId === 'department_receipts')).toMatchObject({ visible: false, summaryDepartments: [] })
-    expect(JSON.stringify(access)).not.toContain('allowedOrderIds')
+  it('local chart access remains available when remote summary grants disappear', async () => {
+    const { service, grant, provider } = setup()
+    const remote = jest.spyOn(provider,'resolvePermissions')
+    const before = await service.getChartAccess('u')
+    grant.organizationSummaries = []
+    expect(await service.getChartAccess('u')).toEqual(before)
+    expect(before.charts.find(c=>c.chartId==='department_receipts')?.visible).toBe(true)
+    expect(remote).not.toHaveBeenCalled()
   })
-
-  it('经理不能读取祖先链包含本部门的子部门汇总', async () => {
-    const { service, grant } = setup()
-    for (const summary of grant.organizationSummaries) summary.departments = [{ code: 'sales1', departmentId: 'child', departmentPathIds: ['child', 'd1', 'org'] }]
-    const access = await service.getChartAccess('u')
-    expect(access.charts.find(c => c.chartId === 'department_receipts')).toMatchObject({ visible: false, summaryDepartments: [] })
+  it('local chart restrictions still apply without contacting FOP', async () => {
+    const {service,provider} = setup({chartPermissions:[override('customer_orders',{visibility:'deny'})]})
+    const remote=jest.spyOn(provider,'resolvePermissions')
+    expect((await service.getChartAccess('u')).charts.find(c=>c.chartId==='customer_orders')?.visible).toBe(false)
+    expect(remote).not.toHaveBeenCalled()
   })
   it('rejects responses when chart permissions change during provider loading', async () => {
     const { service, provider, account, orders } = setup()
@@ -230,12 +236,11 @@ describe('chart authorization and scoped analytics', () => {
     await expect(service.getDashboard('u', period)).rejects.toMatchObject({ status: 503 })
   })
 
-  it('does not advertise chart overrides as a substitute for required workbench jobs', async () => {
-    const { service, grant, account } = setup({ workbenchRoles: [], chartPermissions: [override('customer_orders', { visibility: 'allow' }), override('sales_performance', { visibility: 'allow' })] })
-    grant.analyticsScopes.push('sales_profit')
-    expect((await service.getChartAccess('u')).charts.every(c => !c.visible)).toBe(true)
-    account.workbenchRoles = ['dispatch']
-    expect((await service.getChartAccess('u')).charts.find(c => c.chartId === 'sales_performance')?.visible).toBe(false)
+  it('uses explicit local chart grants without requiring an unrelated remote workbench grant', async () => {
+    const {service,provider}=setup({workbenchRoles:[],chartPermissions:[override('customer_orders',{visibility:'allow'}),override('sales_performance',{visibility:'allow'})]})
+    const remote=jest.spyOn(provider,'resolvePermissions')
+    const access=await service.getChartAccess('u')
+    expect(access.charts.filter(c=>c.visible).map(c=>c.chartId).sort()).toEqual(['customer_orders','department_receipts','sales_performance'])
+    expect(remote).not.toHaveBeenCalled()
   })
-
 })

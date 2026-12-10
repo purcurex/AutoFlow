@@ -59,3 +59,24 @@ it.each([
  await service.orders('u',{queue,completed},role as any);expect(db.query).toHaveBeenCalledTimes(initial)
  await service.orders('other',{queue,completed},role as any);expect(db.query).toHaveBeenCalledTimes(initial*2)
 })
+it('coalesces simultaneous manual refreshes but does not join an older automatic read',async()=>{
+ const cache=new ExceptionPageCache<any>();let finishOld!:(v:any)=>void,finishNew!:(v:any)=>void
+ const old=cache.read('key',()=>new Promise(r=>{finishOld=r}))
+ const fresh=cache.read('key',()=>new Promise(r=>{finishNew=r}),true)
+ const duplicate=cache.read('key',async()=>({version:99}),true)
+ finishNew({version:2});expect(await fresh).toEqual({version:2});expect(await duplicate).toEqual({version:2})
+ finishOld({version:1});await old;expect(await cache.read('key',async()=>({version:3}))).toEqual({version:2})
+})
+it('reuses fixed-window SQL after the old short TTL but expires rolling-window results',async()=>{
+ jest.useFakeTimers();jest.setSystemTime(new Date('2026-12-09T10:00:00Z'))
+ try{
+ const db={query:jest.fn(async()=>[])},service=new CollectedWorkbenchService(db as any,{} as any,new ConfigService()),c={authorizationSignature:'a',batch:{id:'b',metadata:{}}}
+ const reader=(service as any).listReader('u','sales',c,{})
+ await reader.query('SELECT count(*) FROM orders WHERE paid_at >= $1',['2026-12-01'])
+ await reader.query('SELECT count(*) FROM orders WHERE paid_at >= now() - interval \'1 day\'')
+ jest.advanceTimersByTime(61000)
+ await reader.query('SELECT count(*) FROM orders WHERE paid_at >= $1',['2026-12-01'])
+ await reader.query('SELECT count(*) FROM orders WHERE paid_at >= now() - interval \'1 day\'')
+ expect(db.query).toHaveBeenCalledTimes(3)
+ }finally{jest.useRealTimers()}
+})

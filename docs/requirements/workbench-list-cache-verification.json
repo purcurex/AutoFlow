@@ -1,0 +1,161 @@
+{
+  "date": "2026-12-09",
+  "scope": "待办清单跨页面缓存与列表响应精简",
+  "environment": "本地运行服务；真实已同步业务数据；生产未部署",
+  "cache": {
+    "storage": "session memory",
+    "ttlSeconds": 300,
+    "maxPages": 24,
+    "maxCharacters": 16000000,
+    "authorization": "每次复用先请求本地local-version；权限版本变化、401或403拒绝复用",
+    "invalidation": [
+      "账号或PC/移动范围变更",
+      "已发布数据版本变化",
+      "手动查询或刷新",
+      "FOP业务写操作成功"
+    ],
+    "fopSyncOnNavigation": false
+  },
+  "measurements": [
+    {
+      "name": "unpaid",
+      "firstMs": 1021,
+      "cachedMs": 20,
+      "total": 24209,
+      "rows": 1000,
+      "listRequestsOnReturn": 0
+    },
+    {
+      "name": "review",
+      "firstMs": 79,
+      "cachedMs": 13,
+      "total": 255,
+      "rows": 255,
+      "listRequestsOnReturn": 0
+    },
+    {
+      "name": "procurement",
+      "firstMs": 2752,
+      "cachedMs": 25,
+      "total": 1378,
+      "rows": 1000,
+      "listRequestsOnReturn": 0
+    },
+    {
+      "name": "stock",
+      "firstMs": 54,
+      "cachedMs": 11,
+      "total": 237,
+      "rows": 237,
+      "listRequestsOnReturn": 0
+    },
+    {
+      "name": "rma",
+      "firstMs": 299,
+      "cachedMs": 23,
+      "total": 508,
+      "rows": 508,
+      "listRequestsOnReturn": 0
+    },
+    {
+      "name": "receipt",
+      "firstMs": 2216,
+      "cachedMs": 34,
+      "total": 12410,
+      "rows": 1000,
+      "listRequestsOnReturn": 0
+    },
+    {
+      "name": "purchase",
+      "firstMs": 1182,
+      "cachedMs": 11,
+      "total": 137,
+      "rows": 137,
+      "listRequestsOnReturn": 0
+    },
+    {
+      "name": "returns",
+      "firstMs": 120,
+      "cachedMs": 13,
+      "total": 87,
+      "rows": 87,
+      "listRequestsOnReturn": 0
+    }
+  ],
+  "payload": {
+    "queue": "unpaid",
+    "rows": 1000,
+    "beforeBytes": 12336839,
+    "afterBytes": 4962151,
+    "removed": "仅响应中的timestampProjection；本地库原始记录保留"
+  },
+  "verification": {
+    "frontendFocused": {
+      "suites": 11,
+      "passed": 399
+    },
+    "backendPayload": {
+      "suites": 1,
+      "passed": 6
+    },
+    "liveLocalCacheCases": 8,
+    "buildFrontend": "passed; existing chunk-size warning",
+    "buildBackend": "passed",
+    "browser": {
+      "viewport": "2560x1440",
+      "theme": "purple/light",
+      "checked": [
+        "待支付返回显示1000行，aria-busy=false",
+        "待审核/待支付切换",
+        "同步过程中已发布结果继续展示"
+      ]
+    },
+    "requirements": "build与validate通过，23个清单、290个字段"
+  },
+  "fullRegression": {
+    "frontend": {
+      "passed": 1704,
+      "failed": 9,
+      "skipped": 2,
+      "failures": [
+        "src/tests/AnalyticsDepartmentPermissions.test.ts > displays peer department_receipts aggregates without offering personal/customer dimensions",
+        "src/tests/AnalyticsDepartmentPermissions.test.ts > keeps manager marketing and granted peer summary choices, hiding ungranted departments",
+        "src/tests/AnalyticsDepartmentPermissions.test.ts > uses server-granted department summaries for salesperson department_receipts without expanding personal charts",
+        "src/tests/App.test.ts > App > mounts the router shell",
+        "src/tests/CustomerOrderAmount.test.ts > shows combined revenue and both components for department_receipts",
+        "src/tests/CustomerOrderAmount.test.ts > shows combined revenue and both components for salesperson_receipts",
+        "src/tests/CustomerOrderAmount.test.ts > uses amounts for the month dimension and dollar ticks",
+        "src/tests/CustomerOrderAmount.test.ts > uses amounts for the person dimension and dollar ticks",
+        "src/tests/chart-filter-preferences.test.ts > account chart filter preferences > restores department_receipts before its first query after logout"
+      ],
+      "reproducedWithoutThisChange": 9
+    },
+    "backend": {
+      "passed": 2912,
+      "failed": 8,
+      "skipped": 283,
+      "failures": [
+        "chart authorization and scoped analytics › omits denied dashboard chart data while keeping independently authorized charts",
+        "chart authorization and scoped analytics › 总经办可使用已授权部门汇总，不授予未开放的明细",
+        "collected local reads › rechecks authorization after procurement_shipping source document enrichment",
+        "isolated mock FOP dataset › audits one allocation per order including multi-SKU orders, exits queues and is idempotent",
+        "manual approval transport isolation › blocks native approval when its own switch is off, regardless of global pause false",
+        "manual approval transport isolation › blocks native approval when its own switch is off, regardless of global pause true",
+        "narrows manager lists, charts and CRM without changing the PC preference",
+        "promotes through the legacy management endpoint and closes business scope on a role-only demotion"
+      ],
+      "reproducedWithoutThisChange": 8,
+      "baselineAdditionalFailures": [
+        "chart authorization and scoped analytics › does not advertise chart overrides as a substitute for required workbench jobs",
+        "chart authorization and scoped analytics › 经理不能读取祖先链包含本部门的子部门汇总",
+        "chart authorization and scoped analytics › 经理汇总只接受直属本部门，金蝶没有授权时关闭",
+        "explicit demo identity › keeps unconfigured live accounts unbound"
+      ]
+    }
+  },
+  "limits": [
+    "读取耗时包含权限版本核验和结果解析，不含浏览器绘制，不代表生产网络",
+    "缓存命中以权限和数据版本未改变、未超过有效期及容量为前提",
+    "全量回归存在既有失败，未声明全量通过"
+  ]
+}

@@ -171,7 +171,7 @@ it('offers salesperson second and displays amounts with supporting counts under 
  await selector.setValue('person')
  const option=w.findComponent({name:'EChart'}).props('option')
  expect(option.xAxis.data).toEqual(['叶力铭（Jenny）','陈宣竹（Joy）'])
- expect(option.series[0].data).toEqual([100,50]);expect(option.tooltip.formatter([{dataIndex:0,seriesIndex:0,value:100}])).toContain('订单量：8 笔')
+ expect(option.series[0].data.map((p:any)=>p.value)).toEqual([100,50]);expect(option.tooltip.formatter([{dataIndex:0,seriesIndex:0,value:100}])).toContain('订单量：8 笔')
  w.unmount()
 })
 it('shows an explicit unavailable owner instead of reusing the customer name',async()=>{
@@ -278,7 +278,7 @@ it('shows salesperson revenue in USD, ranked by amount rather than order count',
  const component=w.findComponent({name:'EChart'})
  expect(component?.props('option').xAxis.data).toEqual(['Wendy','Alex'])
  const chart=component.props('option')
- expect(chart.series[0].name).toBe('收款业绩');expect(chart.series[0].data).toEqual([1000,50.25])
+ expect(chart.series[0].name).toBe('收款业绩');expect(chart.series[0].data.map((p:any)=>p.value)).toEqual([1000,50.25])
  expect(chart.tooltip.valueFormatter(1000)).toBe('$1,000.00')
  expect(chart.series[0].tooltip.valueFormatter(50.25)).toBe('$50.25')
  expect(chart.yAxis.axisLabel.formatter(1000)).toBe('$1,000.00')

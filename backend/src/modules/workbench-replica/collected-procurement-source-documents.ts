@@ -49,9 +49,11 @@ export async function withProcurementSourceDocuments(q: Query, batch: { id: stri
   const stockNumbers = [...new Set<string>(sourceOrders.flatMap(order => order.items.flatMap((item: Row) => (item.procurementSource?.records ?? []).filter((r: Row) => r.stockType === '1' && positive(r.quantity) && text(r.stockNumber)).map((r: Row) => r.stockNumber))))]
   const orderNumbers = sourceOrders.filter(order => order.items.some((item: Row) => positive(item.procurementSource?.directQuantity))).map(order => rawById.get(order.id)?.billno).filter(Boolean)
   const numbers = [...new Set([...stockNumbers, ...orderNumbers])]
+  // Test the reference first so unrelated large purchase payloads are not detoasted again
+  // for company fields. CASE keeps that evaluation order; every returned row is still scoped.
   const [stockFacts, purchaseRows] = await Promise.all([
     stockNumbers.length ? q.query(`SELECT raw FROM hz_fop_collected_analytics_facts WHERE batch_id=$1 AND company_id=$2 AND entity_type='stock' AND document_number=ANY($3::text[])`, [batch.id, batch.company_id, stockNumbers]) : [],
-    numbers.length ? q.query(`SELECT raw FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type='purchase' AND COALESCE(raw->>'org_id',raw->'org'->>'id',$2)=$2 AND EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(raw->'hzkj_billentry')='array' THEN raw->'hzkj_billentry' ELSE '[]'::jsonb END) line WHERE line->>'hzkj_salbillnumber'=ANY($3::text[]) OR line->>'hzkj_srcbillnumber'=ANY($3::text[]))`, [batch.id, batch.company_id, numbers]) : [],
+    numbers.length ? q.query(`SELECT raw FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type='purchase' AND CASE WHEN EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(raw->'hzkj_billentry')='array' THEN raw->'hzkj_billentry' ELSE '[]'::jsonb END) line WHERE line->>'hzkj_salbillnumber'=ANY($3::text[]) OR line->>'hzkj_srcbillnumber'=ANY($3::text[])) THEN COALESCE(raw->>'org_id',raw->'org'->>'id',$2)=$2 ELSE false END`, [batch.id, batch.company_id, numbers]) : [],
   ])
   return orders.map(order => ({ ...order, items: order.items.map((item: Row) => item.procurementSource ? { ...item, procurementSource: { ...item.procurementSource, documentGroups: procurementDocumentGroups(rawById.get(order.id) ?? {}, item.procurementSource, stockFacts.map(s => s.raw), purchaseRows.map(p => p.raw), batch.company_id) } } : item) }))
 }

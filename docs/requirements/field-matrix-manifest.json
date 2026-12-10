@@ -81,7 +81,7 @@
     },
     {
       "path": "backend/src/modules/workbench-replica/collected-chain-storage.ts",
-      "sha256": "8c7ed15f6992f68ddcf416375689563be475758b0420c0c7b0b7e691e358088e"
+      "sha256": "643ebb70f3c260b908903cb34e1acc1323e6beea5ea17e5b6fe4bbe7606062a5"
     },
     {
       "path": "backend/src/modules/workbench-replica/collected-material-returns.ts",
@@ -97,7 +97,7 @@
     },
     {
       "path": "backend/src/modules/workbench-replica/collected-workbench.service.ts",
-      "sha256": "4e62122ca32489aabde0291027f90b4445b3b4cff2958990a7f38a967627461f"
+      "sha256": "6b2bed0be7f3bf3baecd34241cf6437db5759ff662ad2d77621ec514d2a777cd"
     },
     {
       "path": "backend/src/modules/workbench-replica/dashboard-analytics-query.ts",
@@ -137,19 +137,19 @@
     },
     {
       "path": "frontend/src/views/autoflow/FopOrdersView.vue",
-      "sha256": "c952b0b232ae3506cdd1be64f60489cb19d012575a85e3a1a4e3ddb25a0f5f3c"
+      "sha256": "603f6623439f87a8ae098d06352252212ca99c3e393d3a406e034d936d896de2"
     },
     {
       "path": "frontend/src/views/autoflow/PurchaseGroupsView.vue",
-      "sha256": "2b5b7f7edf80ebcc192c5da68841d459e1ac20f87a6c132cd9ac773bda9a7c79"
+      "sha256": "04990b9282d351efda7ee6bc214ce119be478eae0d0685c1c35017e4d310ba98"
     },
     {
       "path": "frontend/src/views/autoflow/ReceiptNoticesView.vue",
-      "sha256": "8c54e605ea5be4f66b67237c9ef3215b84744f4811dd53332a59b9d65a0dafae"
+      "sha256": "82ae48d2c548ed137173d53b58825a2c7143c35303b82dbda71585ac517b9125"
     },
     {
       "path": "frontend/src/views/autoflow/StockOrdersView.vue",
-      "sha256": "108950b1536de1b63a0201f746361845166983017d3f3c2fea680aa4f62e42c7"
+      "sha256": "19a8a1bcf5ce79c970f7c1354fa475cff67a6a27689aa4fd8eb08cd272026e45"
     },
     {
       "path": "frontend/src/views/autoflow/WorkbenchView.vue",
@@ -193,7 +193,7 @@
     },
     {
       "path": "scripts/workbench-scheduled-sync.mjs",
-      "sha256": "e8775e7cc3ca4f81561d99dca5ca7a1f21f3374e0c2723c997513ce9e0b2ded9"
+      "sha256": "85e59553f33378b665a0bf1dbb51938c983c83cc07880d6fbb931e3069a9bf0c"
     }
   ]
 }

@@ -1,3 +1,4 @@
+import { workbenchListQuery } from '@/utils/workbench-list-cache'
 import type { WorkbenchDataAvailability, WorkbenchReplicaSnapshot } from './workbench-replica'
 import type { FopOrder, FopOrderTotals } from './fop-orders'
 import api from './index'
@@ -20,7 +21,7 @@ export interface PurchaseReturnPage {
   dataAvailability?: WorkbenchDataAvailability; replica?: WorkbenchReplicaSnapshot
  items: PurchaseReturnOrder[]; total: number; page: number; pageSize: number; departments: { id: string; name: string }[]; source: 'mock' | 'fop'; refreshedAt: string; totals: FopOrderTotals & { returnCount: number; quantity: number | null; returnedQuantity: number | null } }
 const filters = (q: PurchaseReturnFilters) => ({ paidAtOrder: q.paidAtOrder, workbenchRole: q.workbenchRole, search: q.search, departmentId: q.departmentId, ownerId: q.ownerId, warehouseCode: q.warehouseCode, status: q.status })
-export function getPurchaseReturns(query: PurchaseReturnQuery, signal?: AbortSignal): Promise<PurchaseReturnPage> { return api.get('/autoflow/integrations/fop/purchase-returns', { params: { ...filters(query), ...(query.refresh ? {refresh:true} : {}), page: query.page, pageSize: query.pageSize }, signal }) }
+export function getPurchaseReturns(query: PurchaseReturnQuery, signal?: AbortSignal): Promise<PurchaseReturnPage> { return workbenchListQuery('/autoflow/integrations/fop/purchase-returns', query, (signal, headers) => api.get('/autoflow/integrations/fop/purchase-returns', { params: { ...filters(query), ...(query.refresh ? {refresh:true} : {}), page: query.page, pageSize: query.pageSize }, signal, headers }), signal) }
 export function exportPurchaseReturns(query: PurchaseReturnFilters, mode: 'selected' | 'filtered', orderIds: string[], signal?: AbortSignal): Promise<Blob> {
   return api.post('/autoflow/integrations/fop/purchase-returns/export', { ...filters(query), mode, ...(mode === 'selected' ? { orderIds } : {}) }, { responseType: 'blob', timeout: 30000, signal })
 }

@@ -27,7 +27,7 @@ it('uses the supplied entity manager for account reads and the repository outsid
 it('does not open a published read when the local collected provider is disabled',async()=>{
  const source={createQueryRunner:jest.fn(()=>{throw Error('unexpected snapshot')})}
  const service=new CollectedWorkbenchService(source as any,{} as any,new ConfigService())
- await expect(service.queryVersion('u')).resolves.toEqual({available:false,pollAfterMs:5000})
+ await expect(service.queryVersion('u')).resolves.toEqual({available:false,pollAfterMs:60000})
  await expect(service.analyticsCacheScope('u')).resolves.toEqual({cacheable:false})
  expect(source.createQueryRunner).not.toHaveBeenCalled()
 })

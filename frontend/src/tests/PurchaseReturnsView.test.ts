@@ -22,6 +22,22 @@ async function setup(role = 'warehouse') {
   return { wrapper, router }
 }
 describe('physical purchase return workbench', () => {
+  it('requests 100 rows by default and preserves explicit large pages', async () => {
+    vi.mocked(getPurchaseReturns).mockResolvedValue(page)
+    const { wrapper, router } = await setup()
+    expect(getPurchaseReturns).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, pageSize: 100 }), expect.any(AbortSignal))
+    expect((wrapper.get('select[aria-label="每页条数"]').element as HTMLSelectElement).value).toBe('100')
+    await router.push({ query: { queue: 'purchase_returns', pageSize: '2000' } }); await flushPromises()
+    expect(getPurchaseReturns).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, pageSize: 2000 }), expect.any(AbortSignal))
+  })
+  it('queries the latest local rows when submitting unchanged search filters', async () => {
+    vi.mocked(getPurchaseReturns).mockResolvedValue(page)
+    const { wrapper } = await setup()
+    vi.mocked(getPurchaseReturns).mockResolvedValue({ ...page, items: [{ ...page.items[0]!, orderNumber: 'UPDATED-RETURN-ORDER' }] })
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(wrapper.text()).toContain('UPDATED-RETURN-ORDER')
+    expect(getPurchaseReturns).toHaveBeenLastCalledWith(expect.objectContaining({ refresh: true }), expect.any(AbortSignal))
+  })
   it('shows return facts, exports all by default, and exports selected fulfillment order IDs when selected', async () => {
     vi.mocked(getPurchaseReturns).mockResolvedValue(page); vi.mocked(exportPurchaseReturns).mockResolvedValue(new Blob(['xlsx']))
     const { wrapper, router } = await setup()

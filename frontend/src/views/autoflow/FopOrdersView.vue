@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { DEFAULT_WORKBENCH_PAGE_SIZE, WORKBENCH_PAGE_SIZES } from '@/utils/workbench-pagination'
 import { isMobileQueryMode } from '@/mobile/query-mode'
 const mobileReadOnly=isMobileQueryMode()
 import { isMobilePath } from '@/mobile/navigation'
@@ -213,7 +214,7 @@ const copyMessage = ref('')
 let copyTimer: ReturnType<typeof setTimeout> | undefined
 let recoveringPage = false
 const page = computed(() => Number(route.query.page || 1))
-const pageSize = computed(() => Number(route.query.pageSize || 1000))
+const pageSize = computed(() => Number(route.query.pageSize || DEFAULT_WORKBENCH_PAGE_SIZE))
 const sortBy = computed<FopOrderSortBy>(() => isFopOrderSortBy(route.query.sortBy) ? route.query.sortBy : 'consumerPaidAt')
 const sortOrder = computed(() => route.query.sortOrder === 'desc' ? 'desc' : route.query.sortOrder === 'asc' ? 'asc' : sortBy.value === 'paidAt' ? route.query.paidAtOrder === 'asc' ? 'asc' : 'desc' : ['completedAt', 'consumerPaidAt', 'reviewedAt'].includes(sortBy.value) ? 'desc' : 'asc')
 const paidAtOrder = computed(() => sortBy.value === 'paidAt' ? sortOrder.value : 'desc')
@@ -248,7 +249,7 @@ const columnCount = computed(() => 8 - (pendingOutbound.value ? 2 : 0)
   + (queue.value === 'procurement_shipping' ? 1 : 0))
 let requestId = 0
 
-function reloadReplica() { clearApproval(); selectedOrders.value = []; void load(false, false, true) }
+function reloadReplica() { clearApproval(); selectedOrders.value = []; void load() }
 const localDisplay=useLocalQueryDisplay(data,()=>({...currentFilters(),page:page.value,pageSize:pageSize.value}))
 const retryAfterMs=localDisplay.retryAfterMs
 async function load(reset = false, afterApproval = false, refresh = false) {
@@ -304,7 +305,7 @@ async function load(reset = false, afterApproval = false, refresh = false) {
     await router.replace({ query: { ...route.query, taskStatus: completed ? 'dispatch_complete' : 'dispatch_incomplete', page: '1' } })
     return
   }
-  if (!Number.isInteger(page.value) || page.value < 1 || ![20, 50, 100, 200, 500, 1000, 2000].includes(pageSize.value)) {
+  if (!Number.isInteger(page.value) || page.value < 1 || !WORKBENCH_PAGE_SIZES.includes(pageSize.value)) {
     busy.value = false
     error.value = text('分页参数无效，请重新选择清单。', 'Invalid pagination. Select the queue again.')
     return
@@ -378,8 +379,7 @@ async function load(reset = false, afterApproval = false, refresh = false) {
       return
     }
     retryAfterMs.value = undefined
-    data.value = result
-    localDisplay.success()
+    localDisplay.accept(result)
     emit('filter-labels', [...(result.departments ?? []), ...(result.salespeople ?? [])])
     selectedOrders.value = selectedOrders.value.filter(id => result.items.some(row => row.id === id))
   } catch (cause) {

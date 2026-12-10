@@ -21,7 +21,7 @@ it.each([false, true])('blocks all outbound traffic while paused (automatic toke
   const provider = new KingdeeFopDataProvider({ get: key => config[key] }, request)
   await expect(provider.resolvePermissions({ tenantId: 'test', userId: '100' }, { role: 'admin', departmentId: null, employeeId: null })).rejects.toMatchObject({ code: 'fop_queries_paused' })
   await expect(provider.getConnectionContext()).rejects.toMatchObject({ code: 'fop_queries_paused' })
-  await expect(provider.listBindingEmployees()).rejects.toMatchObject({ code: 'fop_queries_paused' })
+  await expect(provider.listBindingEmployees()).rejects.toMatchObject({ code: 'fop_employee_directory_not_synced' })
   expect(request).not.toHaveBeenCalled()
 })
 

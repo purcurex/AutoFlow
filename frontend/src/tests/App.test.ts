@@ -6,6 +6,7 @@ describe('App', () => {
   it('mounts the router shell', () => {
     const wrapper = mount(App, {
       global: {
+        mocks: { $route: { meta: {} } },
         stubs: {
           RouterView: { template: '<main data-test="router-view" />' }
         }

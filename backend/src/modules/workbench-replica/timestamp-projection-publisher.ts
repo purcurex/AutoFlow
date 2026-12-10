@@ -19,6 +19,7 @@ import { buildCollectedBusinessChain } from './collected-business-chain'
 import type { TimestampScope } from './timestamp-sync'
 import { readStockConsumptionSnapshot } from './collected-stock-consumptions'
 import { advanceLocalReadVersion } from './local-read-version'
+import { canonicalPayloadDigest } from './canonical-payload-digest'
 
 type Row=Record<string,any>
 const kinds:Record<string,string>=TIMESTAMP_PROJECTION_KINDS
@@ -26,7 +27,7 @@ const text=(v:unknown):string|null=>typeof v==='string'&&v.trim()?v.trim():null
 const json=(v:unknown)=>JSON.stringify(v)
 const ref=(r:Row,key:string,part='id')=>text(r?.[key+'_'+part]??r?.[key]?.[part])
 const key=(kind:string,id:string)=>kind+':'+id
-const canonical=(v:any):string=>v&&typeof v==='object'?(Array.isArray(v)?'['+v.map(canonical).join(',')+']':'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}'):JSON.stringify(v)
+const canonical=(value:unknown)=>value===undefined?undefined:canonicalPayloadDigest(value)
 const quantity=(v:unknown):number|null=>{try{if(v===null||v===undefined||v==='')return null;const d=new Decimal(String(v)),n=d.toNumber();return d.isFinite()&&d.gte(0)&&n<=Number.MAX_SAFE_INTEGER&&new Decimal(String(n)).eq(d)?n:null}catch{return null}}
 const time=(v:any)=>v instanceof Date?v.toISOString():String(v)
 
@@ -105,13 +106,37 @@ async function blockedOnly(q:QueryRunner,scope:TimestampScope,tasks:Row[]){
 
 export async function readProjectionRows(q:QueryRunner,batchId:string,table:'hz_fop_collected_orders'|'hz_fop_collected_entities'|'hz_fop_collected_analytics_facts',consume:(row:Row)=>unknown){
  // Use the current transaction snapshot and cap each driver result, including on legacy recovery.
- await q.query(`DECLARE hz_projection_rows NO SCROLL CURSOR FOR SELECT * FROM ${table} WHERE batch_id=$1${table==='hz_fop_collected_entities'?" AND entity_type<>'api_bill_relations'":''}`, [batchId])
+ // Full search text and exception columns are not inputs to association building.
+ // Fetch persisted order columns again only for the bounded page being written.
+ const columns=table==='hz_fop_collected_orders'?'source_id,order_number,owner_employee_id,customer_id,warehouse_code,raw,display'
+  :table==='hz_fop_collected_entities'?'entity_type,source_id,owner_employee_id,raw,display,captured_at':'*'
+ await q.query(`DECLARE hz_projection_rows NO SCROLL CURSOR FOR SELECT ${columns} FROM ${table} WHERE batch_id=$1${table==='hz_fop_collected_entities'?" AND entity_type<>'api_bill_relations'":''}`, [batchId])
  for(;;){
   const page:Row[]=await q.query('FETCH FORWARD 200 FROM hz_projection_rows')
   for(const row of page)await consume(row)
   if(page.length<200)break
  }
  await q.query('CLOSE hz_projection_rows')
+}
+
+/** Read at most one page of pending payloads while retaining only lightweight task identities. */
+export async function* readPendingProjectionTasks(q:QueryRunner,batchId:string,tasks:Row[]){
+ for(let start=0;start<tasks.length;start+=200){
+  const page=tasks.slice(start,start+200)
+  const rows:Array<Row|undefined>=await q.query(`SELECT p.entity_code,p.source_id,p.run_id,p.removed,p.current_raw,d.captured_at
+   FROM unnest($2::text[],$3::text[]) WITH ORDINALITY AS wanted(entity_code,source_id,position)
+   JOIN hz_fop_timestamp_projection_tasks p ON p.entity_code=wanted.entity_code AND p.source_id=wanted.source_id
+   JOIN hz_fop_timestamp_documents d ON d.batch_id=p.batch_id AND d.entity_code=p.entity_code AND d.source_id=p.source_id
+   WHERE p.batch_id=$1 AND p.state='pending' ORDER BY wanted.position`,
+  [batchId,page.map(t=>t.entity_code),page.map(t=>t.source_id)])
+  if(rows.length!==page.length)throw Error('timestamp_projection_tasks_changed')
+  for(let index=0;index<rows.length;index++){
+   const task=rows[index]!
+   // Remove consumed payloads from the page even if normalization awaits SQL later.
+   rows[index]=undefined
+   yield task
+  }
+ }
 }
 
 function dispatchDisplay(raw:Row){
@@ -260,7 +285,7 @@ export async function publishTimestampProjections(q:QueryRunner,scope:TimestampS
  const required=['hz_fop_collected_analytics_facts','hz_fop_collected_chains','hz_fop_source_documents','hz_fop_document_relations']
  for(const name of required){const [{present}]=await q.query('SELECT to_regclass($1) IS NOT NULL AS present',[name]);if(!present)return {available:false,applied:0,blocked:[{reason:'timestamp_projection_schema_missing',table:name}],rebuildChain:false}}
  const [batch]=await q.query('SELECT * FROM hz_fop_collected_batches WHERE id=$1 FOR UPDATE',[scope.batchId])
- const tasks:Row[]=await q.query("SELECT p.entity_code,p.source_id,p.run_id,p.removed,p.current_raw,d.captured_at FROM hz_fop_timestamp_projection_tasks p JOIN hz_fop_timestamp_documents d USING(batch_id,entity_code,source_id) WHERE p.batch_id=$1 AND p.state='pending' ORDER BY CASE p.entity_code WHEN 'hzkj_orders' THEN 0 WHEN 'hzkj_alloc_bill' THEN 1 WHEN 'hzkj_deliver_bill' THEN 2 ELSE 3 END,p.source_id",[scope.batchId])
+ const tasks:Row[]=await q.query("SELECT p.entity_code,p.source_id FROM hz_fop_timestamp_projection_tasks p JOIN hz_fop_timestamp_documents d USING(batch_id,entity_code,source_id) WHERE p.batch_id=$1 AND p.state='pending' ORDER BY CASE p.entity_code WHEN 'hzkj_orders' THEN 0 WHEN 'hzkj_alloc_bill' THEN 1 WHEN 'hzkj_deliver_bill' THEN 2 ELSE 3 END,p.source_id",[scope.batchId])
  // Empty captures with no pending work do not scan/rebuild the entire collected graph.
  if(!tasks.length&&!batch.metadata?.timestampOwnershipPending)return {available:true,applied:0,blocked:[],rebuildChain:false,remaining:0,publishedEntities:[]}
  if(await releasePublishedOwnershipFence(q,scope.batchId))return {available:true,applied:0,
@@ -268,7 +293,9 @@ export async function publishTimestampProjections(q:QueryRunner,scope:TimestampS
   rebuildChain:false,remaining:tasks.length,publishedEntities:[]}
 
  if(tasks.length<=200&&!batch.metadata?.timestampOwnershipPending){
-  const blocked=await blockedOnly(q,scope,tasks)
+  const page:Row[]=[]
+  for await(const task of readPendingProjectionTasks(q,scope.batchId,tasks))page.push(task)
+  const blocked=await blockedOnly(q,scope,page)
   if(blocked){
    await recordBlocked(q,scope.batchId,blocked)
    return {available:true,applied:0,blocked,rebuildChain:false,remaining:tasks.length,publishedEntities:[]}
@@ -281,8 +308,10 @@ export async function publishTimestampProjections(q:QueryRunner,scope:TimestampS
  const changedOrderNumbers=new Set<string>(),changedDispatchNumbers=new Set<string>()
  const rememberNumber=(set:Set<string>,number:unknown)=>{const n=text(number);if(n)set.add(n)}
  const block=(task:Row,reason:string)=>blocked.push({entityCode:task.entity_code,sourceId:task.source_id,reason})
- for(const [index,task] of tasks.entries()){
-  if(index%1000===0)progress?.({phase:'normalize_projection',processed:index,total:tasks.length})
+ let processedTasks=0
+ for await(const task of readPendingProjectionTasks(q,scope.batchId,tasks)){
+  if(processedTasks%1000===0)progress?.({phase:'normalize_projection',processed:processedTasks,total:tasks.length})
+  processedTasks++
   const kind=kinds[task.entity_code]
   if(!kind)continue
   const previous=kind==='fulfillment'?orders.get(task.source_id)?.raw:entities.get(key(kind,task.source_id))?.raw
@@ -303,7 +332,7 @@ export async function publishTimestampProjections(q:QueryRunner,scope:TimestampS
    if(kind==='dispatch'){rememberNumber(changedDispatchNumbers,prior?.raw.billno);rememberNumber(changedDispatchNumbers,raw.billno)}
    entities.set(k,{batch_id:scope.batchId,entity_type:kind,source_id:task.source_id,raw,display:{},owner_employee_id:null,captured_at:time(task.captured_at)});touchedEntities.add(k)
   }
-  accepted.push(task)
+  accepted.push({entity_code:task.entity_code,source_id:task.source_id,run_id:task.run_id,captured_at:task.captured_at})
  }
  const byNumber=new Map<string,Row|null>()
  for(const row of orders.values())byNumber.set(row.order_number,byNumber.has(row.order_number)?null:row)
@@ -354,7 +383,7 @@ export async function publishTimestampProjections(q:QueryRunner,scope:TimestampS
  }
  // Build a local graph once to re-evaluate ownership of existing dependent displays and analysis rows.
  const acceptedKeys=new Set(accepted.map(t=>key(kinds[t.entity_code],t.source_id)))
- const collector=collectChainInputs(batch)
+ const collector=collectChainInputs(batch,{provenanceOnly:true})
  for(const order of orders.values())collector.addOrders([order])
  for(const entity of entities.values())collector.addEntities([entity])
  // Keep only selected source facts in the graph; do not retain a second full analytics payload set.
@@ -363,6 +392,10 @@ export async function publishTimestampProjections(q:QueryRunner,scope:TimestampS
  })
  const inputs=collector.finish()
  const graph=buildCollectedBusinessChain({connectionId:'projection',companyId:'projection',sourceCompanyId:scope.companyId,datasetId:'projection'},inputs.ordered,inputs.receiptLinks)
+ inputs.ordered.length=0
+ // Ownership validation uses documents, issues and relations; line payload wrappers
+ // have served their purpose and must not survive during projection SQL writes.
+ graph.lines.length=0
  const docById=new Map(graph.documents.map(d=>[d.id,d])),roots=new Map<string,Set<string>>()
  for(const relation of graph.relations){if(docById.get(relation.rootId)?.kind!=='fulfillment')continue;const d=docById.get(relation.toId)!;const k=key(d.kind,d.sourceId);if(!roots.has(k))roots.set(k,new Set());roots.get(k)!.add(relation.rootSourceId)}
  const graphDocuments=new Map(graph.documents.map(d=>[key(d.kind,d.sourceId),d]))
@@ -441,14 +474,21 @@ export async function publishTimestampProjections(q:QueryRunner,scope:TimestampS
   }
  }
  // Exception projection is owned by the database commit trigger, after all parent/entity facts are written.
- const changedOrders:Row[]=[]
- for(const id of touchedOrders){const row=orders.get(id);if(row)changedOrders.push({...publishedColumns(row),batch_id:scope.batchId})}
- await batchUpsert(q,'hz_fop_collected_orders',['batch_id','source_id'],changedOrders,progress)
+ const changedOrderIds=[...touchedOrders].filter(id=>orders.has(id))
+ for(let start=0;start<changedOrderIds.length;start+=100){
+  const ids=changedOrderIds.slice(start,start+100)
+  const prior:Row[]=await q.query('SELECT * FROM hz_fop_collected_orders WHERE batch_id=$1 AND source_id=ANY($2::text[])',[scope.batchId,ids])
+  const byId=new Map(prior.map(row=>[row.source_id,row]))
+  await batchUpsert(q,'hz_fop_collected_orders',['batch_id','source_id'],ids.map(id=>({...publishedColumns({...byId.get(id),...orders.get(id)}),batch_id:scope.batchId})),event=>progress?.({...event,processed:start+event.processed,total:changedOrderIds.length}))
+ }
  for(const id of deletedDemand)await q.query("DELETE FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type='purchase_demand' AND source_id=$2 AND raw->>'source'='native_parent_lines_and_linked_purchase_lines'",[scope.batchId,id])
- await batchUpsert(q,'hz_fop_collected_entities',['batch_id','entity_type','source_id'],[...touchedEntities].map(k=>{
-  const e=entities.get(k)!
-  return {batch_id:scope.batchId,entity_type:e.entity_type,source_id:e.source_id,owner_employee_id:e.owner_employee_id,search_text:json(e.display).toLowerCase(),display:e.display,raw:e.raw,captured_at:e.captured_at}
- }),progress)
+ const changedEntityKeys=[...touchedEntities]
+ for(let start=0;start<changedEntityKeys.length;start+=100){
+  await batchUpsert(q,'hz_fop_collected_entities',['batch_id','entity_type','source_id'],changedEntityKeys.slice(start,start+100).map(k=>{
+   const e=entities.get(k)!
+   return {batch_id:scope.batchId,entity_type:e.entity_type,source_id:e.source_id,owner_employee_id:e.owner_employee_id,search_text:json(e.display).toLowerCase(),display:e.display,raw:e.raw,captured_at:e.captured_at}
+  }),event=>progress?.({...event,processed:start+event.processed,total:changedEntityKeys.length}))
+ }
  // Parent revalidation can resolve or quarantine an RMA; keep capture diagnostics in the same transaction.
  if(batch.metadata?.entityCaptures?.rma&&[...touchedEntities].some(k=>entities.get(k)?.entity_type==='rma')){
   const rmas=[...entities.values()].filter(e=>e.entity_type==='rma')

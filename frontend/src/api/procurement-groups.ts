@@ -1,3 +1,4 @@
+import { workbenchListQuery } from '@/utils/workbench-list-cache'
 import type { WorkbenchDataAvailability, WorkbenchReplicaSnapshot } from './workbench-replica'
 import api from './index'
 export interface PurchaseHeader {
@@ -38,7 +39,7 @@ export interface PurchasePage {
  items: PurchaseGroup[]; total: number; page: number; pageSize: number; refreshedAt: string; source: 'mock' | 'fop'; departments: { id: string; name: string }[]; totals: { groupCount: number | null; purchaseCount: number | null; orderCount: number; uncreatedCount: number | null; pendingQuantity: number | null } }
 export interface PurchaseDetails { group: PurchaseGroup; items: PurchaseGroupRow[]; total: number; page: number; pageSize: number }
 const base = '/autoflow/integrations/fop/purchase-groups'
-export const getPurchaseGroups = (params: PurchaseQuery, signal?: AbortSignal) => api.get<PurchasePage, PurchasePage>(base, { params, ...(signal ? { signal } : {}) })
+export const getPurchaseGroups = (params: PurchaseQuery, signal?: AbortSignal) => workbenchListQuery(base, params, (signal, headers) => api.get<PurchasePage, PurchasePage>(base, { params, headers, ...(signal ? { signal } : {}) }), signal)
 export const getPurchaseGroupDetails = (id: string, params: PurchaseQuery, signal?: AbortSignal) => api.get<PurchaseDetails, PurchaseDetails>(`${base}/${encodeURIComponent(id)}`, { params, ...(signal ? { signal } : {}) })
 export const exportPurchaseGroups = async (body: PurchaseFilters & ({ mode: 'filtered' } | { mode: 'selected'; groupIds: string[] }), signal?: AbortSignal) => {
   try { return await api.post<Blob, Blob>(`${base}/export`, body, { responseType: 'blob', timeout: 30000, signal }) }

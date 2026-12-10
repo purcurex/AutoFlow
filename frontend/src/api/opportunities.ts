@@ -25,8 +25,10 @@ export interface Opportunity extends OpportunityFields {
 }
 export interface OpportunityQuery { sortBy?: 'registeredOn' | 'lastFollowedOn'; sortDirection?: 'asc' | 'desc'; search?: string; stage?: string; country?: string; ownerId?: string; from?: string; to?: string; page?: number; pageSize?: number }
 export interface OpportunityList { items: Opportunity[]; total: number; page: number; pageSize: number; owners: { id: string; name: string }[] }
-export interface FopCustomer {id:string;sourceId:string;name:string;number:string;ownerName:string|null;sourceOwnerName:string|null;ownerUserId:string|null;countryName:string|null;canBind:boolean;opportunityCount:number;opportunities:{id:string;number:string;stage:string|null}[];stores:{hzkj_shop_id:string;hzkj_shop_name:string;hzkj_shop_number:string}[]}
+export interface FopCustomer {countryCode?:string|null;registeredAt?:string|null;capturedAt?:string|null;enabled?:string|null;sourceStatus?:string|null;id:string;sourceId:string;name:string;number:string;ownerName:string|null;sourceOwnerName:string|null;ownerUserId:string|null;countryName:string|null;canBind:boolean;opportunityCount:number;opportunities:{id:string;number:string;stage:string|null}[];stores:{hzkj_shop_id:string;hzkj_shop_name:string;hzkj_shop_number:string}[]}
 export const opportunitiesApi = {
+  customer: (id:string) => api.get<never,FopCustomer>(`/opportunities/customers/${encodeURIComponent(id)}`),
+  customersForLeads: (leadIds:string[]) => api.get<never,{items:{leadId:string;customer:FopCustomer}[]}>('/opportunities/customers/for-leads',{params:{leadIds:leadIds.join(',')}}),
   customers: (params:{search?:string;page?:number}) => api.get<never,{items:FopCustomer[];total:number;page:number;pageSize:number}>('/opportunities/customers',{params}),
   fromCustomer: (id:string) => api.post<never,Opportunity>(`/opportunities/from-customer/${encodeURIComponent(id)}`),
   bindCustomer: (id:string,body:{customerId:string;version:number;reason:string;storeId?:string}) => api.post<never,Opportunity>(`/opportunities/${encodeURIComponent(id)}/customer`,body),

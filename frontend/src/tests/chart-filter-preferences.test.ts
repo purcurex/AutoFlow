@@ -29,15 +29,19 @@ afterEach(()=>{for(const w of wrappers.splice(0))w.unmount();setMobileQueryMode(
 describe('account chart filter preferences',()=>{
  it.each(['registrations','department_receipts','salesperson_receipts','order_volume','customer_orders'])('restores %s before its first query after logout',async id=>{
   const w=chart(id);await flushPromises()
-  await w.get('[aria-label="业务部门"]').setValue('d2')
+  if(id==='department_receipts'){
+   expect(w.find('[aria-label="业务部门"]').exists()).toBe(false)
+   expect(w.find('[aria-label="仓库"]').exists()).toBe(false)
+   await w.get('[aria-label="展示维度"]').setValue('month');await flushPromises()
+  }else await w.get('[aria-label="业务部门"]').setValue('d2')
   const dates=w.findAll('input[type=date]');await dates[0]!.setValue('2026-10-03');await dates[1]!.setValue('2026-10-18')
-  if(id!=='registrations')await w.get('[aria-label="仓库"]').setValue('HZ')
+  if(id!=='registrations'&&id!=='department_receipts')await w.get('[aria-label="仓库"]').setValue('HZ')
   if(id==='order_volume'){await w.get('[aria-label="订单类型"]').setValue('stock');await w.findAll('.analysis-controls select')[1]!.setValue('quantity')}
-  const dimension=id==='department_receipts'?'department':'person';await w.get('[aria-label="展示维度"]').setValue(dimension)
+  const dimension=id==='department_receipts'?'month':'person';await w.get('[aria-label="展示维度"]').setValue(dimension)
   await w.get('form').trigger('submit');await flushPromises()
   await logout();login('user-a');mocks.analytics.mockClear()
   const restored=chart(id);await flushPromises()
-  expect(mocks.analytics.mock.calls[0]![0]).toMatchObject({chartId:id,from:'2026-10-03',to:'2026-10-18',departmentId:'d2',...(id==='registrations'?{}:{warehouseCode:'HZ'}),...(id==='order_volume'?{entityType:'stock'}:{})})
+  expect(mocks.analytics.mock.calls[0]![0]).toMatchObject({chartId:id,from:'2026-10-03',to:'2026-10-18',departmentId:id==='department_receipts'?undefined:'d2',...(['registrations','department_receipts'].includes(id)?{warehouseCode:undefined}:{warehouseCode:'HZ'}),...(id==='order_volume'?{entityType:'stock'}:{})})
   expect((restored.get('[aria-label="展示维度"]').element as HTMLSelectElement).value).toBe(dimension)
   if(id==='order_volume')expect((restored.findAll('.analysis-controls select')[1]!.element as HTMLSelectElement).value).toBe('quantity')
  })

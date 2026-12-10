@@ -79,3 +79,10 @@ it.each(['0','1','no','6','',null,'unknown'])('excludes pre-payment, cancelled a
 it.each(['2','3','4','5'])('retains approved post-payment status %s when procurement demand remains', status=>{
  expect(project(parent([line('11','0')],{hzkj_orderstatus:status}),[]).procurementQueueFlags.pending).toBe(true)
 })
+it('publishes the earliest verified procurement payment and never substitutes other dates',()=>{
+ const p=parent([line('11','2')]); const paid=purchase({hzkj_pay_time:'2026-11-02T08:00:00+08:00'})
+ expect(project(p,[paid,purchase({hzkj_pay_time:'2026-11-01T08:00:00+08:00'})])).toHaveProperty('procurementPaidAt','2026-11-01T00:00:00.000Z')
+ for(const bad of [purchase(),purchase({hzkj_pay_time:'invalid'}),purchase({hzkj_pay_time:'2026-11-01T08:00:00+08:00',hzkj_pay_status:'0'}),purchase({hzkj_pay_time:'2026-11-01T08:00:00+08:00'},'unresolved')])expect(project(p,[paid,bad])).toHaveProperty('procurementPaidAt',null)
+ expect(project(p,[])).toHaveProperty('procurementPaidAt',null)
+ expect(project(p,[paid,purchase({hzkj_cancelstatus:'B'})])).toHaveProperty('procurementPaidAt','2026-11-02T00:00:00.000Z')
+})

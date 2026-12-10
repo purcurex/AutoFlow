@@ -1,3 +1,4 @@
+import { workbenchListQuery } from '@/utils/workbench-list-cache'
 import type { WorkbenchDataAvailability, WorkbenchReplicaSnapshot } from './workbench-replica'
 import api from './index'
 import type { FopOrder, FopOrderTotals } from './fop-orders'
@@ -18,7 +19,7 @@ export function hasRmaTypeConflict(cases: readonly (Pick<RmaCase, 'type'> & Part
   return active.some(item => item.type === 'refund') && active.some(item => item.type === 'return_refund' || item.type === 'reshipment')
 }
 const filters = (q: RmaFilters) => ({ type: q.type, flowStatus: q.flowStatus, search: q.search, departmentId: q.departmentId, ownerId: q.ownerId, warehouseCode: q.warehouseCode })
-export function getRmaOrders(query: RmaQuery, signal?: AbortSignal): Promise<RmaPage> { return api.get('/autoflow/integrations/fop/rma-orders', { params: { ...filters(query), ...(query.refresh?{refresh:true}:{}), page: query.page, pageSize: query.pageSize }, signal }) }
+export function getRmaOrders(query: RmaQuery, signal?: AbortSignal): Promise<RmaPage> { return workbenchListQuery('/autoflow/integrations/fop/rma-orders', query, (signal, headers) => api.get('/autoflow/integrations/fop/rma-orders', { params: { ...filters(query), ...(query.refresh?{refresh:true}:{}), page: query.page, pageSize: query.pageSize }, signal, headers }), signal) }
 export function getRmaOrder(caseId: string, signal?: AbortSignal): Promise<Omit<RmaPage, 'items'> & { item: RmaOrder }> { return api.get(`/autoflow/integrations/fop/rma-orders/${encodeURIComponent(caseId)}`, { signal }) }
 export async function exportRmaOrders(query: RmaFilters, mode: 'selected' | 'filtered', caseIds: string[], signal?: AbortSignal): Promise<Blob> {
   try { return await api.post('/autoflow/integrations/fop/rma-orders/export', { ...filters(query), mode, ...(mode === 'selected' ? { caseIds } : {}) }, { responseType: 'blob', timeout: 30000, signal }) }

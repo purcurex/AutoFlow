@@ -11,22 +11,23 @@ export function collectedChainInputs(batch:Row,orders:Row[],entities:Row[],analy
  return inputs.finish()
 }
 
-export function collectChainInputs(batch:Row){
+export function collectChainInputs(batch:Row,options:{provenanceOnly?:boolean}={}){
  const inputs=new Map<string,ChainInput>(),conflicts=new Map<string,number>(),orderOriginals=new Map<string,Row>();let receiptLinks:Record<string,string>={}
  const repairCandidates:Row[]=[]
+ const display=(value:Row|undefined)=>options.provenanceOnly?(value?.lineOutboundCapture?{lineOutboundCapture:value.lineOutboundCapture}:undefined):value
  const put=(v:ChainInput)=>{if(!chainKinds[v.kind]||!chainText(v.raw.id))return;const key=v.kind+':'+v.raw.id,prior=inputs.get(key);if(!prior||v.raw.timestampProjection?.version===1&&prior.raw.timestampProjection?.version!==1||v.raw.timestampProjection?.version===prior.raw.timestampProjection?.version&&Date.parse(v.capturedAt)>Date.parse(prior.capturedAt))inputs.set(key,v)}
  function addOrders(orders:Row[]){
  for(const o of orders){const {native_allocation,native_procurement,...original}=o.raw
   if(o.display?.lineOutboundCapture){orderOriginals.set(original.id,original);repairCandidates.push(o)}
-  put({kind:'fulfillment',raw:original,capturedAt:timestamp(original.timestampProjection?.capturedAt??batch.source_as_of),display:o.display})
+  put({kind:'fulfillment',raw:original,capturedAt:timestamp(original.timestampProjection?.capturedAt??batch.source_as_of),display:display(o.display)})
   // shipping retains the native allocation-family timestamp even after a later standalone allocation capture.
-  for(const [raw,key]of [[native_allocation,'shipping'],[native_procurement,'procurement']]as const){const at=batch.metadata?.entityCaptures?.[key]?.capturedAt;if(raw&&at&&original.timestampProjection?.version!==1)put({kind:'fulfillment',raw,capturedAt:timestamp(at),display:o.display})}
+  for(const [raw,key]of [[native_allocation,'shipping'],[native_procurement,'procurement']]as const){const at=batch.metadata?.entityCaptures?.[key]?.capturedAt;if(raw&&at&&original.timestampProjection?.version!==1)put({kind:'fulfillment',raw,capturedAt:timestamp(at),display:display(o.display)})}
  }
  }
  function addEntities(entities:Row[]){
  for(const e of entities){if(e.entity_type==='native_links'&&e.source_id==='receiptLinks'){receiptLinks={...e.raw.values};for(const key of e.raw.conflicts??[])delete receiptLinks[key];continue}
   const at=timestamp(e.captured_at);if(e.raw.versions){conflicts.set(e.entity_type+':'+e.source_id,Date.parse(at));continue}
-  put({kind:e.entity_type,raw:e.raw,capturedAt:at,display:e.display})
+  put({kind:e.entity_type,raw:e.raw,capturedAt:at,display:display(e.display)})
  }
  }
  function addAnalytics(analytics:Row[]){
@@ -51,7 +52,11 @@ export function collectChainInputs(batch:Row){
   const repaired=supplementOutboundLineFacts(prior,source,{companyId:batch.company_id,capturedAt:capture.capturedAt,operation:capture.source})
   inputs.set('fulfillment:'+raw.id,{...selected,raw:repaired.raw,display:{...selected.display,lineOutboundCapture:capture}})
  }
- return {ordered:[...inputs.values()].sort((a,b)=>(a.kind+':'+a.raw.id).localeCompare(b.kind+':'+b.raw.id)),receiptLinks,unresolvedConflicts}
+ const ordered=[...inputs.values()].sort((a,b)=>(a.kind+':'+a.raw.id).localeCompare(b.kind+':'+b.raw.id))
+ // Ownership transfers to the result. In particular, do not retain rejected
+ // legacy snapshots through repair candidates while the graph is being built.
+ inputs.clear();conflicts.clear();orderOriginals.clear();repairCandidates.length=0
+ return {ordered,receiptLinks,unresolvedConflicts}
  }
  return {addOrders,addEntities,addAnalytics,finish}
 }

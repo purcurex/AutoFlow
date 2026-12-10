@@ -128,3 +128,27 @@ it('clears cached snapshots if permissions change during failed-refresh revalida
  const {peekAnalyticsQuery}=await import('@/utils/analytics-cache')
  expect(peekAnalyticsQuery('/scope-change',{})).toBeUndefined()
 })
+
+it('refreshes only a changed published resource and keeps unrelated chart aggregates',async()=>{
+ let freight='f1',registrations='r1',version='v1'
+ get.mockImplementation(async()=>({cacheable:true,version,authorizationVersion:'auth',dataVersions:{freight,registrations,performance:'p1',dashboard:'d1'}}))
+ const f=vi.fn(async()=>({value:'freight'})),r=vi.fn(async()=>({value:'registrations'})),p=vi.fn(async()=>({value:'performance'}))
+ const load=()=>Promise.all([analyticsQuery('/workbench/analytics/freight:dimensions-v5-country12',{},f),analyticsQuery('/workbench/analytics/dashboard',{chartId:'registrations'},r),analyticsQuery('/workbench/analytics/dashboard',{chartId:'customer_orders'},p)])
+ await load();freight='f2';version='v2';await load()
+ expect(f).toHaveBeenCalledTimes(2);expect(r).toHaveBeenCalledTimes(1);expect(p).toHaveBeenCalledTimes(1)
+ registrations='r2';version='v3';await load()
+ expect(f).toHaveBeenCalledTimes(2);expect(r).toHaveBeenCalledTimes(2);expect(p).toHaveBeenCalledTimes(1)
+})
+
+it('does not join an old in-flight aggregate after its resource version changes',async()=>{
+ let version='p1';get.mockImplementation(async()=>({cacheable:true,version,authorizationVersion:'auth',dataVersions:{performance:version}}))
+ let finish!:(v:unknown)=>void
+ const fetch=vi.fn().mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve})).mockResolvedValue({value:'new'})
+ const old=analyticsQuery('/workbench/analytics/dashboard',{chartId:'customer_orders'},fetch)
+ await vi.waitFor(()=>expect(fetch).toHaveBeenCalledTimes(1))
+ version='p2'
+ const current=analyticsQuery('/workbench/analytics/dashboard',{chartId:'customer_orders'},fetch)
+ await vi.waitFor(()=>expect(fetch).toHaveBeenCalledTimes(2))
+ expect(await current).toEqual({value:'new'});finish({value:'old'});await old
+ expect(await analyticsQuery('/workbench/analytics/dashboard',{chartId:'customer_orders'},fetch)).toEqual({value:'new'})
+})

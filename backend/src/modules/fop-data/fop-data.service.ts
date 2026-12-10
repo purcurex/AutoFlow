@@ -392,7 +392,7 @@ export class FopDataService {
   }
 
   async getChartAccess(userId: string) {
-    if (this.provider.usesSharedProxy) {
+    if (this.provider.source === 'fop' || this.provider.usesSharedProxy) {
       const { user, business } = await this.localAccess(userId)
       return { source: this.provider.source, businessScope: business, charts: resolveChartAccess(user) }
     }
@@ -496,9 +496,7 @@ export class FopDataService {
   }
 
   async requireResourcePermission(userId: string): Promise<never> {
-    const current = await this.scope(userId)
-    if (!current.binding) throw new ForbiddenException({ code: 'fop_binding_required', message: 'Bind this employee account to an FOP user first' })
-    if (!await this.providerCall(async () => this.provider.isConfigured())) throw new ServiceUnavailableException({ code: 'fop_not_configured', message: 'FOP data integration is not configured' })
+    await this.localAccess(userId)
     // Product-cost and catalog permissions need their own upstream resource contract.
     // An order allowlist (including an administrator's) cannot grant these capabilities.
     throw new ForbiddenException({ code: 'fop_permission_denied', message: 'FOP resource permissions are not configured for this operation' })
@@ -624,7 +622,7 @@ export class FopDataService {
   }
 
   async getDataAccess(userId: string) {
-    if (this.provider.usesSharedProxy) {
+    if (this.provider.source === 'fop' || this.provider.usesSharedProxy) {
       const { user, business } = await this.localAccess(userId)
       return { binding: user.fopTenantId && user.fopUserId ? { tenantId: user.fopTenantId, userId: user.fopUserId } : null,
         businessScope: business, status: business.role === 'none' ? 'denied' : 'ready', source: this.provider.source, mode: 'live' }

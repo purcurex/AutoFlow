@@ -1,5 +1,5 @@
 import { getWorkbenchQueryVersion, requestCollectedSync } from '@/api/workbench-replica'
-vi.mock('@/api/workbench-replica',()=>({getWorkbenchQueryVersion:vi.fn().mockResolvedValue({available:false,pollAfterMs:5000}),getCollectedSyncStatus:vi.fn().mockResolvedValue({allowed:false,enabled:false,job:null}),requestCollectedSync:vi.fn(),getCollectedSyncJob:vi.fn()}))
+vi.mock('@/api/workbench-replica',()=>({getWorkbenchQueryVersion:vi.fn().mockResolvedValue({available:false,pollAfterMs:60000}),getCollectedSyncStatus:vi.fn().mockResolvedValue({allowed:false,enabled:false,job:null}),requestCollectedSync:vi.fn(),getCollectedSyncJob:vi.fn()}))
 import { clearDashboardSnapshots } from '@/utils/dashboard-snapshot'
 import { clearDashboardExceptionCache } from '@/utils/dashboard-exception-cache'
 import { getFopOrders } from '@/api/fop-orders'
@@ -53,30 +53,32 @@ describe('FOP Dashboard interactions', () => {
   })
 
   afterEach(() => vi.useRealTimers())
-  beforeEach(() => { vi.mocked(getWorkbenchQueryVersion).mockReset().mockResolvedValue({available:false,pollAfterMs:5000}); vi.mocked(requestCollectedSync).mockClear(); clearDashboardSnapshots(); vi.mocked(getFopDashboardCharts).mockReset().mockResolvedValue(dashboardFixture(structuredClone(sample))); clearDashboardExceptionCache(); vi.mocked(getFopOrders).mockReset().mockResolvedValue({total:1,items:[{id:"authorized",orderNumber:"AUTHORIZED-ORDER",exception:{type:"allocation_exception",reason:"需要跟进配货"}}]} as never); vi.mocked(getFopDataAccess).mockClear(); vi.mocked(getFopDashboard).mockReset().mockResolvedValue(dashboardFixture(structuredClone(sample))) })
+  beforeEach(() => { vi.mocked(getWorkbenchQueryVersion).mockReset().mockResolvedValue({available:false,pollAfterMs:60000}); vi.mocked(requestCollectedSync).mockClear(); clearDashboardSnapshots(); vi.mocked(getFopDashboardCharts).mockReset().mockResolvedValue(dashboardFixture(structuredClone(sample))); clearDashboardExceptionCache(); vi.mocked(getFopOrders).mockReset().mockResolvedValue({total:1,items:[{id:"authorized",orderNumber:"AUTHORIZED-ORDER",exception:{type:"allocation_exception",reason:"需要跟进配货"}}]} as never); vi.mocked(getFopDataAccess).mockClear(); vi.mocked(getFopDashboard).mockReset().mockResolvedValue(dashboardFixture(structuredClone(sample))) })
   it('refreshes pending card totals and exceptions when a local publication changes, without starting FOP collection',async()=>{
     vi.useFakeTimers(); vi.spyOn(document,'visibilityState','get').mockReturnValue('visible')
     const replica={readMode:'local' as const,dataMode:'collected' as const,datasetId:'b',revision:'r1',sourceSyncedAt:null}
     vi.mocked(getFopDashboard).mockResolvedValue({...dashboardFixture(sample),localAnalytics:true,replica} as any)
-    vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({available:true,version:'v1',revision:'r1',publishing:false,pollAfterMs:5000})
+    vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({available:true,version:'v1',revision:'r1',publishing:false,pollAfterMs:60000})
     const wrapper=mountView();await flushPromises()
     expect(wrapper.findAll('.summary-card')[0]!.find('strong').text()).toBe('1')
     vi.mocked(getFopDashboard).mockResolvedValue({...dashboardFixture(sample),localAnalytics:true,replica:{...replica,revision:'r2'},queues:{...sample.queues,review:0,dispatch:4}} as any)
-    vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({available:true,version:'v2',revision:'r2',publishing:true,pollAfterMs:5000})
-    await vi.advanceTimersByTimeAsync(5000);expect(getFopDashboard).toHaveBeenCalledTimes(1)
-    vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({available:true,version:'v2',revision:'r2',publishing:false,pollAfterMs:5000})
-    await vi.advanceTimersByTimeAsync(5000);await flushPromises()
+    vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({available:true,version:'v2',revision:'r2',publishing:true,pollAfterMs:60000})
+    await vi.advanceTimersByTimeAsync(60000);expect(getFopDashboard).toHaveBeenCalledTimes(1)
+    vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({available:true,version:'v2',revision:'r2',publishing:false,pollAfterMs:60000})
+    await vi.advanceTimersByTimeAsync(60000);await flushPromises()
     expect(getFopDashboard).toHaveBeenCalledTimes(2)
     expect(vi.mocked(getFopDashboard).mock.lastCall?.[3]).toEqual({force:true})
     expect(wrapper.findAll('.summary-card')[0]!.find('strong').text()).toBe('0')
-    expect(getFopOrders).toHaveBeenCalledTimes(2)
+    // Initial load, two 60-second exception refreshes, then publication remount.
+    expect(getFopOrders).toHaveBeenCalledTimes(4)
+    expect(vi.mocked(getFopOrders).mock.lastCall?.[0]).toMatchObject({queue:'exceptions',page:1})
     await vi.advanceTimersByTimeAsync(10000);expect(getFopDashboard).toHaveBeenCalledTimes(2)
     expect(requestCollectedSync).not.toHaveBeenCalled();wrapper.unmount();vi.restoreAllMocks()
   })
   it('shows authorized charts during a cold-start count outage and recovers without another login', async () => {
     vi.useFakeTimers(); vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
     const replica = { readMode: 'local' as const, dataMode: 'collected' as const, datasetId: 'b', revision: 'r1', sourceSyncedAt: null }
-    vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({ available: true, version: 'v1', revision: 'r1', publishing: false, pollAfterMs: 5000 })
+    vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({ available: true, version: 'v1', revision: 'r1', publishing: false, pollAfterMs: 60000 })
     vi.mocked(getFopDashboard).mockResolvedValueOnce({ ...dashboardFixture(sample), localAnalytics: true, replica, pendingUnavailable: true, retryAfterMs: 60000,
       queues: { review: null, dispatch: null, procurement: null, allocation: null, shipping: null },
       queueStates: { review: 'unavailable', dispatch: 'unavailable', procurement: 'unavailable', allocation: 'unavailable', shipping: 'unavailable' }, tasks: [] })
@@ -98,7 +100,7 @@ describe('FOP Dashboard interactions', () => {
     const replica = { readMode: 'local' as const, dataMode: 'collected' as const, datasetId: 'b', revision: 'r1', sourceSyncedAt: null }
     const cached = { ...dashboardFixture(sample), localAnalytics: true, replica }
     vi.mocked(getFopDashboard).mockResolvedValue(cached)
-    vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({ available: true, version: 'v1', revision: 'r1', publishing: false, pollAfterMs: 5000 })
+    vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({ available: true, version: 'v1', revision: 'r1', publishing: false, pollAfterMs: 60000 })
     const wrapper = mountView(); await flushPromises()
     try {
       vi.mocked(getFopDashboard).mockResolvedValue({ ...cached, queryStale: true })
@@ -108,7 +110,7 @@ describe('FOP Dashboard interactions', () => {
         expect(wrapper.find('.error-message').exists()).toBe(false)
       }
       vi.mocked(getFopDashboard).mockResolvedValue({ ...cached, queues: { ...sample.queues, review: 177 } })
-      await vi.advanceTimersByTimeAsync(15000); await flushPromises()
+      await vi.advanceTimersByTimeAsync(60000); await flushPromises()
       expect(wrapper.get('.summary-card strong').text()).toBe('177')
       expect(wrapper.find('.error-message').exists()).toBe(false)
       expect(requestCollectedSync).not.toHaveBeenCalled()

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { workbenchPageSize } from '@/utils/workbench-pagination'
 import { copyText } from '@/utils/copyText'
 import { useLocalQueryDisplay } from '@/composables/useLocalQueryDisplay'
 import LocalQueryNotice from '@/components/autoflow/LocalQueryNotice.vue'
@@ -29,12 +30,17 @@ const zh = computed(() => String(locale.value).startsWith('zh')), text = (cn: st
 const scalar = (key: string) => typeof route.query[key] === 'string' ? route.query[key] as string : ''
 const result = ref<RmaPage>(), loading = ref(false), error = ref(''), exporting = ref(false), exportError = ref(''), copyStatus = ref(''), selected = ref<string[]>([]), search = ref(scalar('search'))
 const unavailable = computed(() => isUncollectedPage(result.value))
-const query = computed<RmaQuery>(() => ({ type: Object.hasOwn(rmaTypeLabels, scalar('rmaType')) ? scalar('rmaType') as RmaType : undefined, flowStatus: scalar('flowStatus') === 'closed' || scalar('flowStatus') === 'all' ? scalar('flowStatus') as 'closed' | 'all' : 'active', search: scalar('search') || undefined, departmentId: scalar('departmentId') || undefined, ownerId: scalar('ownerId') || undefined, warehouseCode: ['HZ', 'SZ'].includes(scalar('warehouseCode')) ? scalar('warehouseCode') as 'HZ' | 'SZ' : undefined, page: Math.max(1, Math.floor(Number(scalar('page')) || 1)), pageSize: [20, 50, 100, 200, 500, 1000, 2000].includes(Number(scalar('pageSize'))) ? Number(scalar('pageSize')) : 1000 }))
+const query = computed<RmaQuery>(() => ({ type: Object.hasOwn(rmaTypeLabels, scalar('rmaType')) ? scalar('rmaType') as RmaType : undefined, flowStatus: scalar('flowStatus') === 'closed' || scalar('flowStatus') === 'all' ? scalar('flowStatus') as 'closed' | 'all' : 'active', search: scalar('search') || undefined, departmentId: scalar('departmentId') || undefined, ownerId: scalar('ownerId') || undefined, warehouseCode: ['HZ', 'SZ'].includes(scalar('warehouseCode')) ? scalar('warehouseCode') as 'HZ' | 'SZ' : undefined, page: Math.max(1, Math.floor(Number(scalar('page')) || 1)), pageSize: workbenchPageSize(scalar('pageSize')) }))
 const { defaultDepartmentLabel, departmentOptions, defaultDepartmentValue } = useWorkbenchDepartment(computed(() => Object.fromEntries((result.value?.departments ?? []).map(row => [row.id, row.name]))))
 const pages = computed(() => Math.max(1, Math.ceil((result.value?.total ?? 0) / query.value.pageSize)))
 let ticket = 0, exportTicket = 0, disposed = false, controller: AbortController | undefined, exportController: AbortController | undefined
 async function navigate(changes: Record<string, string | number | undefined>) { await router.replace({ query: { ...route.query, ...changes } }) }
-function reloadReplica() { selected.value = []; void load(true) }
+function submitSearch() {
+  const value = search.value.trim() || undefined
+  if (value === query.value.search && query.value.page === 1) return load(true)
+  return navigate({ search: value, page: 1 })
+}
+function reloadReplica() { selected.value = []; void load() }
 const localDisplay=useLocalQueryDisplay(result,()=>query.value)
 const retryAfterMs=localDisplay.retryAfterMs
 async function load(refresh = false) {
@@ -48,7 +54,7 @@ async function load(refresh = false) {
     if (disposed || id !== ticket || !isCurrentSession(session)) return
     if (page.items.some(row => hasRmaTypeConflict(row.rmaCases))) throw { code: 'rma_type_conflict' }
     if (query.value.page > Math.max(1, Math.ceil(page.total / query.value.pageSize))) { await navigate({ page: 1 }); return }
-    localDisplay.success(); result.value = page; selected.value = selected.value.filter(id => page.items.some(row => row.id === id)); emit('filter-labels', page.departments)
+    localDisplay.accept(page); selected.value = selected.value.filter(id => page.items.some(row => row.id === id)); emit('filter-labels', page.departments)
   } catch (cause) { if (!disposed && id === ticket && isCurrentSession(session)) { localDisplay.failure(cause); selected.value = []; error.value = fopAccessError(cause, zh.value) } }
   finally { if (!disposed && id === ticket) loading.value = false }
 }
@@ -72,7 +78,7 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
   <section class="rma-orders">
     <WorkbenchTaskHeading :retry-after-ms="retryAfterMs" :data-availability="result?.dataAvailability" :replica="result?.replica" :sync-disabled="loading || exporting" @replica-synced="reloadReplica" :title="text('RMA售后清单', 'RMA after-sales')" :description="text('按售后单展示仅退款、退货退款及补发货，相关操作在 FOP 完成。', 'Track refund-only, return-refund and reshipment cases; process in FOP.')"></WorkbenchTaskHeading><LocalQueryNotice :visible="!!error && !!result" />
     <div class="rma-panel">
-      <form class="workbench-filter-toolbar" @submit.prevent="navigate({ search: search.trim() || undefined, page: 1 })">
+      <form class="workbench-filter-toolbar" @submit.prevent="submitSearch">
           <div class="workbench-inline-actions"><WorkbenchRefreshControl :busy="loading" :disabled="loading || exporting || !!error" :refreshed-at="result?.refreshedAt" @refresh="load(true)" /></div><div class="workbench-filter-main">
         <div class="workbench-filter-search"><label class="workbench-search-field"><Search :size="15" /><input v-model="search" :aria-label="text('搜索RMA售后', 'Search RMA')" :placeholder="text('订单 / 售后单 / 客户 / 业务员 / SKU / 原因', 'Order / RMA / customer / salesperson / SKU / reason')" @input="!search && navigate({ search: undefined, page: 1 })"></label><button type="submit" class="workbench-button workbench-primary" :disabled="exporting">{{ text('查询', 'Search') }}</button></div>
 

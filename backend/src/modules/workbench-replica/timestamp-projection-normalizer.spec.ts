@@ -130,3 +130,11 @@ it('does not treat an empty optional source number as clearing an omitted author
  const incoming={...previous,hzkj_billentry:[{id:'81',hzkj_srcbillnumber:null}]}
  expect(()=>normalizeTimestampProjectionRaw('hzkj_purorderbill',incoming,company,previous)).toThrow('missing_purchase_sales_reference')
 })
+
+it('preserves purchase contact fields through incremental replacement including explicit clears',()=>{
+ const first={id:'91',billno:'CG91',org_id:company,hzkj_billentry:[],hzkj_sellers_ww:'Seller',hzkj_sellers_phone:'1234'}
+ const current=normalizeTimestampProjectionRaw('hzkj_purorderbill',first,company)
+ expect(current).toMatchObject({hzkj_sellers_ww:'Seller',hzkj_sellers_phone:'1234'})
+ const cleared=normalizeTimestampProjectionRaw('hzkj_purorderbill',{...first,hzkj_sellers_ww:'',hzkj_sellers_phone:null},company,current)
+ expect(cleared.hzkj_sellers_ww).toBe('');expect(cleared.hzkj_sellers_phone).toBeNull()
+})

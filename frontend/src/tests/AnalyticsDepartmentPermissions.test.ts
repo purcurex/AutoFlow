@@ -29,6 +29,14 @@ it.each(['department_receipts','salesperson_receipts','order_volume'] as const)(
  mocks.get.mockResolvedValue({...data,departments:departments.slice(0,3)})
  const w=mount(LocalDashboardAnalytics,{props:{chartId,title:'统计'}});await flushPromises()
  expect(mocks.get.mock.calls[0][0].departmentId).toBeUndefined()
+ if(chartId==='department_receipts'){
+  expect(w.find('select[aria-label="业务部门"]').exists()).toBe(false)
+  expect(w.find('select[aria-label="仓库"]').exists()).toBe(false)
+  expect(w.get('select[aria-label="展示维度"]').findAll('option').map(o=>o.attributes('value'))).toEqual(['department','warehouse','month'])
+  await w.get('form').trigger('submit');await flushPromises()
+  expect(mocks.get.mock.calls.every(([query])=>query.departmentId===undefined&&query.warehouseCode===undefined)).toBe(true)
+  w.unmount();return
+ }
  const select=w.get('select[aria-label="业务部门"]')
  expect(select.findAll('option').map(o=>o.text())).toEqual(['营销中心','业务一部','业务二部'])
  expect((select.element as HTMLSelectElement).value).toBe('marketing')
@@ -56,8 +64,13 @@ it('keeps manager marketing and granted peer summary choices, hiding ungranted d
  mocks.access.value={...mocks.access.value,businessRole:'department_manager'}
  for(const chartId of ['registrations','department_receipts','salesperson_receipts','order_volume','customer_orders'] as const){
   const w=mount(LocalDashboardAnalytics,{props:{chartId,title:'统计'}});await flushPromises()
-  expect(w.get('select[aria-label="业务部门"]').findAll('option').map(o=>o.text())).toEqual(departments.map(d=>d.name))
-  expect((w.get('select[aria-label="业务部门"]').element as HTMLSelectElement).value).toBe('marketing')
+  if(chartId==='department_receipts'){
+   expect(w.find('select[aria-label="业务部门"]').exists()).toBe(false)
+   expect(mocks.get.mock.lastCall?.[0].departmentId).toBeUndefined()
+  }else{
+   expect(w.get('select[aria-label="业务部门"]').findAll('option').map(o=>o.text())).toEqual(departments.map(d=>d.name))
+   expect((w.get('select[aria-label="业务部门"]').element as HTMLSelectElement).value).toBe('marketing')
+  }
   w.unmount()
  }
  mocks.get.mockResolvedValue({...data,departments:departments.slice(0,3)})
@@ -72,8 +85,7 @@ it.each(['registrations','department_receipts','salesperson_receipts','order_vol
  const select=w.get('select[aria-label="展示维度"]')
  const dimensions=select.findAll('option').map(o=>o.attributes('value'))
  expect(dimensions).not.toContain('person');expect(dimensions).not.toContain('customer')
- if(chartId==='department_receipts'){expect((select.element as HTMLSelectElement).value).toBe('month');await select.setValue('department')}
- else if(chartId==='registrations')await select.setValue('department')
+ if(chartId==='registrations')await select.setValue('department')
  else expect((select.element as HTMLSelectElement).value).toBe('department')
  const option=w.findComponent({name:'EChart'}).props('option')
  expect(option.xAxis.data).toEqual(['业务一部'])

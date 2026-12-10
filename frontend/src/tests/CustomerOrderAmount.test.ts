@@ -1,5 +1,5 @@
 import { mount, flushPromises } from '@vue/test-utils'
-import { afterEach, expect, it, vi } from 'vitest'
+import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import LocalDashboardAnalytics from '@/components/charts/LocalDashboardAnalytics.vue'
 import { comparisonChart } from '@/utils/analytics-comparison'
 import type { AnalyticsRow, LocalAnalyticsResult } from '@/api/local-dashboard-analytics'
@@ -11,7 +11,9 @@ vi.mock('@/components/charts/EChart.vue', () => ({ default: { name: 'EChart', pr
 vi.mock('@/components/charts/AnalyticsTrendDialog.vue', () => ({ default: { name: 'AnalyticsTrendDialog', props: ['metric', 'metricLabel', 'query'], template: '<div />' } }))
 const row = (id: string, amount: string, orderCount: number): AnalyticsRow => ({ dimension: 'customer', id, label: id, currency: 'USD', amount, orderCount, quantity: '1', customerOwnerName: 'Alex', customerDepartmentName: '业务一部' })
 const data = (): LocalAnalyticsResult => ({ source: 'local', chartId: 'customer_orders', asOf: '2026-11-25T00:00:00Z', summaryOnly: false, rows: [row('many', '50.25', 40), row('valuable', '1000.00', 2)], orderCount: 42, amountsByCurrency: [{ currency: 'USD', amount: '1050.25', orderCount: 42 }], currencies: ['USD'], departments: [], warehouses: [], missingCurrencyCount: 0, missingAmountCount: 0, missingPaidAtCount: 0 })
-afterEach(() => vi.clearAllMocks())
+beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date('2026-12-06T02:00:00Z')) })
+afterEach(() => { vi.clearAllMocks(); vi.useRealTimers() })
+const values = (points: (number | { value: number })[]) => points.map(point => typeof point === 'number' ? point : point.value)
 
 it('ranks customer bars by dollars and keeps order counts as supporting data', async () => {
   get.mockResolvedValue(data())
@@ -35,12 +37,21 @@ it('ranks customer bars by dollars and keeps order counts as supporting data', a
 })
 
 it.each(['person', 'month'])('uses amounts for the %s dimension and dollar ticks', async dimension => {
-  get.mockResolvedValue({ ...data(), rows: data().rows.map(r => ({ ...r, dimension })) })
+  get.mockResolvedValue({ ...data(), rows: data().rows.map((r, i) => ({ ...r, dimension, ...(dimension === 'month' ? { id: ['2026-10', '2026-11'][i], label: ['2026-10', '2026-11'][i] } : {}) })) })
   const w = mount(LocalDashboardAnalytics, { props: { chartId: 'customer_orders', title: '客户订单分析' } })
   await flushPromises()
   await w.get('[aria-label="展示维度"]').setValue(dimension)
+  if (dimension === 'month') {
+    await flushPromises()
+    const dates = w.findAll('input[type=date]')
+    await dates[0]!.setValue('2026-10-01'); await dates[1]!.setValue('2026-11-30')
+    await w.get('form').trigger('submit'); await flushPromises()
+    expect(get.mock.lastCall?.[0]).toMatchObject({ from: '2026-10-01', to: '2026-11-30' })
+  }
   const chart = w.findComponent({ name: 'EChart' }).props('option')
-  expect(chart.series[0].data).toEqual(dimension === 'month' ? [50.25, 1000] : [1000, 50.25])
+  expect(values(chart.series[0].data)).toEqual(dimension === 'month' ? [50.25, 1000] : [1000, 50.25])
+  expect(chart.xAxis.data).toEqual(dimension === 'month' ? ['2026-10', '2026-11'] : ['valuable', 'many'])
+  if (dimension === 'person') expect(chart.series[0].data[0]).toMatchObject({ value: 1000, itemStyle: { color: expect.any(String) } })
   expect(chart.yAxis.axisLabel.formatter(50.25)).toBe('$50.25')
   expect(chart.tooltip.formatter([{ dataIndex: 0, seriesIndex: 0, value: dimension === 'month' ? 50.25 : 1000 }])).toContain('笔')
   w.unmount()
@@ -64,9 +75,9 @@ it.each(['department_receipts','salesperson_receipts','customer_orders'] as cons
  const w=mount(LocalDashboardAnalytics,{props:{chartId,title:'收款业绩'}});await flushPromises()
  if(chartId==='department_receipts')await w.get('select[aria-label="展示维度"]').setValue('department')
  const option=w.findComponent({name:'EChart'}).props('option')
- expect(option.series[0].data).toEqual([150])
+ expect(values(option.series[0].data)).toEqual([150])
  const tip=option.tooltip.formatter([{dataIndex:0,seriesIndex:0,value:150}])
  expect(tip.split('\n')[0]).toBe('one：$150.00')
- expect(tip).toContain('订单金额：$100.00');expect(tip).toContain('备货金额：$50.00')
+ expect(tip).toContain(`${chartId==='department_receipts'?'订单':'订单金额'}：$100.00`);expect(tip).toContain(`${chartId==='department_receipts'?'备货':'备货金额'}：$50.00`)
  expect(w.get('.income-total').text()).toContain('收款合计$150.00');w.unmount()
 })

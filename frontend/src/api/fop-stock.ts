@@ -1,3 +1,4 @@
+import { workbenchListQuery } from '@/utils/workbench-list-cache'
 import type { WorkbenchDataAvailability, WorkbenchReplicaSnapshot } from './workbench-replica'
 import api from './index'
 import type { FopOrderItem } from './fop-orders'
@@ -52,7 +53,7 @@ export interface StockInventory extends StockOwner {
 }
 export interface StockInventoryPage { owners?:{id:string;name:string;englishName?:string|null}[]; items: StockInventory[]; customerId: string | null; total: number; page: number; pageSize: number; source: 'mock' | 'fop'; refreshedAt: string }
 const base = '/autoflow/integrations/fop'
-export const getStockOrders = (params: StockQuery, signal?: AbortSignal) => api.get<StockPage, StockPage>(`${base}/stock-orders`, { params, signal })
+export const getStockOrders = (params: StockQuery, signal?: AbortSignal) => workbenchListQuery(`${base}/stock-orders`, params, (signal, headers) => api.get<StockPage, StockPage>(`${base}/stock-orders`, { params, signal, headers }), signal)
 export const getStockCustomers = (params: StockScope) => api.get<{ items: StockCustomer[]; total: number }, { items: StockCustomer[]; total: number }>(`${base}/stock-customers`, { params })
 export const getStockInventory = (params: StockScope & { orderSource?: 'stock' | 'fulfillment'; workbenchRole?: 'sales'|'dispatch'|'procurement'|'allocation'|'warehouse'; orderIds?: string[]; queue?: 'all' | 'procurement'; customerId?: string; customerSearch?: string; page: number; pageSize: number }) => api.get<StockInventoryPage, StockInventoryPage>(`${base}/stock-inventory`, { params, paramsSerializer: { indexes: null } })
 export async function exportStockOrders(query: StockFilters & ({ mode: 'selected'; orderIds: string[] } | { mode: 'filtered' }), signal?: AbortSignal): Promise<Blob> {

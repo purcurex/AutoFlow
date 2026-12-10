@@ -56,18 +56,17 @@ describe('workbench query routing', () => {
     const controller = new FulfillmentOrdersController(data as any, {} as any, local as any)
     expect(await controller.getAllocationInventory(req, {} as any)).toEqual({ marker: 'real-dedicated' })
     expect(await controller.getStockInventory(req, {} as any)).toEqual({ marker: 'real-dedicated' })
-    expect(await controller.getStockCustomers(req, {} as any)).toEqual({ marker: 'real-dedicated' })
+    expect(await controller.getStockCustomers(req, {} as any)).toEqual({ marker: 'mock' })
     local.mock = true
     expect(await controller.getAllocationInventory(req, {} as any)).toEqual({ marker: 'mock' })
     expect(await controller.getStockInventory(req, {} as any)).toEqual({ marker: 'mock' })
   })
-  it.each([undefined, { enabled: false }])('uses dedicated contacts without reviving historical supplier traversal when the local replica is missing/disabled', async local => {
-    const old = jest.fn(() => { throw new Error('historical supplier traversal accessed') })
-    const dedicated = jest.fn(async () => ({ marker: 'real-dedicated-contacts' }))
-    const controller = new FulfillmentOrdersController({ getSupplierFollowUps: old, getRealtimeSupplierContacts: dedicated } as any, {} as any, local as any)
-    expect(await controller.getSupplierFollowUps(req, 'o1', {} as any)).toEqual({ marker: 'real-dedicated-contacts' })
-    expect(dedicated).toHaveBeenCalledWith('account', { context: 'fulfillment', orderId: 'o1', queue: 'procurement_shipping' })
-    expect(old).not.toHaveBeenCalled()
+  it.each([undefined, { enabled: false }])('never queries remote contacts without a local dataset', async local => {
+    const remote=jest.fn(()=>{throw Error('remote contacts reached')})
+    const controller=new FulfillmentOrdersController({getRealtimeSupplierContacts:remote,getRealtimeSupplierChat:remote} as any,{} as any,local as any)
+    expect(()=>controller.getSupplierFollowUps(req,'o1',{} as any)).toThrow('本地')
+    expect(()=>controller.getSupplierChat(req,'o1','p1',{contactVersion:'v1'} as any)).toThrow('本地')
+    expect(remote).not.toHaveBeenCalled()
   })
   it('blocks exports without a local dataset instead of falling through to old live exports', async () => {
     const old = jest.fn(() => { throw new Error('old live export reached') })
@@ -86,4 +85,29 @@ it('never falls back to FOP dashboard analytics when local collection is unavail
  const controller=new FulfillmentOrdersController({getDashboard:upstream} as any,{} as any,{enabled:true,mock:false} as any)
  expect(()=>controller.getDashboard(req,{} as any)).toThrow('Local dashboard')
  expect(upstream).not.toHaveBeenCalled()
+})
+it('routes stock supplier queries and launch to the collected local reader',async()=>{
+ const upstream=jest.fn(()=>{throw Error('upstream reached')}),supplierContacts=jest.fn().mockResolvedValue({source:'fop',items:[]})
+ const controller=new FulfillmentOrdersController(new Proxy({},{get:()=>upstream}) as any,{} as any,{enabled:true,mock:false} as any,{enabled:true,supplierContacts} as any)
+ await controller.getStockSupplierFollowUps(req,'s1')
+ await controller.getStockSupplierChat(req,'s1','p1',{contactVersion:'a'.repeat(64)})
+ expect(supplierContacts).toHaveBeenNthCalledWith(1,'account',{context:'stock',orderId:'s1',queue:'procurement_shipping'})
+ expect(supplierContacts).toHaveBeenNthCalledWith(2,'account',{context:'stock',orderId:'s1',queue:'procurement_shipping'},{purchaseOrderId:'p1',contactVersion:'a'.repeat(64)})
+ expect(upstream).not.toHaveBeenCalled()
+})
+
+it('retires historical remote analytics routes before touching any provider',async()=>{
+ const remote=jest.fn(()=>{throw Error('FOP reached')})
+ const controller=new FulfillmentOrdersController(new Proxy({},{get:()=>remote}) as any,{} as any,{enabled:true,mock:false} as any)
+ for(const method of ['getOrderVolume','searchCustomers','getVolumeOrders','getReceipts','getVolumeReceipts','getFreight','getFreightDetails','getSalesPerformance','getSalesPerformanceDetails']){
+  await expect((controller as any)[method](req,{})).rejects.toMatchObject({status:410,response:{code:'legacy_analytics_retired'}})
+ }
+ expect(remote).not.toHaveBeenCalled()
+})
+it('reads the stock customer selector from the published local catalogue',async()=>{
+ const remote=jest.fn(()=>{throw Error('remote customer query')})
+ const collected:any={enabled:true,stockCustomers:jest.fn(async()=>({items:[{id:'c1',name:'Client',code:'C1'}],total:1}))}
+ const controller=new FulfillmentOrdersController({getStockCustomers:remote} as any,{} as any,undefined,collected)
+ expect((await controller.getStockCustomers(req,{search:'Client'})).total).toBe(1)
+ expect(collected.stockCustomers).toHaveBeenCalledWith('account',{search:'Client'});expect(remote).not.toHaveBeenCalled()
 })

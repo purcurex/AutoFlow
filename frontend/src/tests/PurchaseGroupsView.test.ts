@@ -1,4 +1,4 @@
-vi.mock('@/api/workbench-replica', () => ({ getWorkbenchReplicaStatus: vi.fn().mockResolvedValue({ readMode: 'live' }), requestWorkbenchReplicaSync: vi.fn(), getWorkbenchReplicaJob: vi.fn() }))
+vi.mock('@/api/workbench-replica', () => ({ getWorkbenchQueryVersion: vi.fn().mockResolvedValue({available:false,pollAfterMs:5000}), getWorkbenchReplicaStatus: vi.fn().mockResolvedValue({ readMode: 'live' }), requestWorkbenchReplicaSync: vi.fn(), getWorkbenchReplicaJob: vi.fn() }))
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createRouter, createMemoryHistory } from 'vue-router'
@@ -41,7 +41,7 @@ it('renders merged header with only linked source items and lazily paginates sou
   expect(vi.mocked(api.get).mock.calls).toHaveLength(1)
   await wrapper.get('.group-expand').trigger('click'); await flushPromises()
   expect(wrapper.text()).toContain('CG20261030000006'); expect(wrapper.text()).toContain('Supplier One'); expect(wrapper.text()).toContain('Visible Customer'); expect(wrapper.text()).toContain('LINKED-SKU')
-  expect(api.get).toHaveBeenCalledWith(expect.stringContaining('purchase-groups'), expect.objectContaining({ params: expect.objectContaining({ page: 1, pageSize: 1000 }) }))
+  expect(api.get).toHaveBeenCalledWith(expect.stringContaining('purchase-groups'), expect.objectContaining({ params: expect.objectContaining({ page: 1, pageSize: 100 }) }))
   await wrapper.get('.detail-pagination').findAll('button')[1].trigger('click'); await flushPromises()
   expect(api.get).toHaveBeenLastCalledWith(expect.stringContaining('purchase%3Ap1'), expect.objectContaining({ params: expect.objectContaining({ page: 2, pageSize: 20 }) }))
   await wrapper.get('.group-expand').trigger('click'); expect(wrapper.find('tbody').exists()).toBe(false)

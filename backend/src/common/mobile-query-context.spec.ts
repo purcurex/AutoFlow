@@ -6,8 +6,10 @@ const manager:any={id:'m',role:'user',businessRole:'department_manager',dataDisp
 it('narrows manager lists, charts and CRM without changing the PC preference',async()=>{
  await mobileQueryContext.run(true,async()=>{
   expect(effectiveBusinessScope(manager).role).toBe('salesperson')
-  expect(resolveChartAccess(manager).filter(x=>x.visible).every(x=>x.dataScope==='self')).toBe(true)
-  expect(resolveChartAccess(manager).every(x=>x.summaryDepartments.length===0&&!x.summaryOnly)).toBe(true)
+  const charts=resolveChartAccess(manager)
+  // Department totals are public to business users; customer/order details remain personal.
+  expect(charts.find(x=>x.chartId==='department_receipts')).toMatchObject({visible:true,dataScope:'none',summaryOnly:true,summaryDepartments:['sales1','sales2','sales3','sales4'],canViewDetails:false,canExport:false})
+  expect(charts.filter(x=>x.visible&&x.chartId!=='department_receipts').every(x=>x.dataScope==='self'&&x.summaryDepartments.length===0&&!x.summaryOnly)).toBe(true)
   const db:any={getRepository:()=>({findOne:async()=>manager})}
   expect((await readBusinessOwners(db,'m')).ids).toEqual(['m'])
  })
