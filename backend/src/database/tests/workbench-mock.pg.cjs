@@ -67,9 +67,10 @@ const {MockWorkbenchCapabilities}=require('../../modules/workbench-replica/mock-
   assert.equal((await local.getOrders(admin.id,{queue:'review',search:search.items[0].orderNumber,page:1,pageSize:20})).total,0)
   assert.ok((await local.getPurchaseGroups(admin.id,{queue:'procurement',page:1,pageSize:20})).total>0,'Procurement projections remain consistent after sales approval')
   const allocation=(await local.getOrders(admin.id,{queue:'allocation_review',page:1,pageSize:20})).items[0]
-  const allocationPreview=await instant.preview(admin.id,{queue:'allocation_review',orderIds:[allocation.id]},admin.session_version);assert.ok(allocationPreview.items[0].eligible)
-  const allocationResult=await instant.submit(admin.id,{queue:'allocation_review',requestId:require('node:crypto').randomUUID(),items:[{orderId:allocation.id,version:allocationPreview.items[0].version}]},admin.session_version)
-  assert.equal(allocationResult.items[0].status,'approved')
+  const allocationBefore=await local.getOrders(admin.id,{queue:'allocation_review',page:1,pageSize:20})
+  await assert.rejects(()=>instant.preview(admin.id,{queue:'allocation_review',orderIds:[allocation.id]},admin.session_version),/配货单审核已移除/)
+  await assert.rejects(()=>instant.submit(admin.id,{queue:'allocation_review',requestId:require('node:crypto').randomUUID(),items:[{orderId:allocation.id,version:'f'.repeat(64)}]},admin.session_version),/配货单审核已移除/)
+  assert.deepEqual((await local.getOrders(admin.id,{queue:'allocation_review',page:1,pageSize:20})).items,allocationBefore.items)
   const remaining=(await local.getOrders(admin.id,{queue:'review',page:1,pageSize:20})).items.slice(0,3)
   const batchPreview=await instant.preview(admin.id,{queue:'review',orderIds:remaining.map(row=>row.id)},admin.session_version)
   const entries=batchPreview.items.map(row=>({orderId:row.orderId,version:row.version}))

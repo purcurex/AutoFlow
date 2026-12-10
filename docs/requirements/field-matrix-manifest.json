@@ -97,7 +97,7 @@
     },
     {
       "path": "backend/src/modules/workbench-replica/collected-workbench.service.ts",
-      "sha256": "6b2bed0be7f3bf3baecd34241cf6437db5759ff662ad2d77621ec514d2a777cd"
+      "sha256": "e5cc8e957f511bff0e4e0d54db411cfa7d6a33ce7fe76550844d167abb4c8c55"
     },
     {
       "path": "backend/src/modules/workbench-replica/dashboard-analytics-query.ts",
@@ -137,7 +137,7 @@
     },
     {
       "path": "frontend/src/views/autoflow/FopOrdersView.vue",
-      "sha256": "603f6623439f87a8ae098d06352252212ca99c3e393d3a406e034d936d896de2"
+      "sha256": "dce3c4b28985ec98182c9479ee9e61c773d943d665a3486835bb1e4e807d48ca"
     },
     {
       "path": "frontend/src/views/autoflow/PurchaseGroupsView.vue",

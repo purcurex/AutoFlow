@@ -14,7 +14,7 @@ import * as downloads from '@/utils/export'
 import { invalidateSession } from '@/utils/session'
 import OrderApprovalDialog from '@/components/autoflow/OrderApprovalDialog.vue'
 import WorkbenchTaskHeading from '@/components/autoflow/WorkbenchTaskHeading.vue'
-import { previewOrderApproval } from '@/api/fop-approvals'
+import { previewOrderApproval, submitOrderApproval } from '@/api/fop-approvals'
 import AllocationInventoryDialog from '@/components/autoflow/AllocationInventoryDialog.vue'
 vi.mock('@/api/allocation-inventory', () => ({ getAllocationInventory: vi.fn(async () => ({ items: [], total: 0, page: 1, pageSize: 50, asOf: '2026-10-28T01:00:00Z', source: 'mock' })) }))
 vi.mock('@/api/fop-stock', () => ({ getStockInventory: vi.fn(async () => ({ items: [], total: 0, page: 1, pageSize: 50, refreshedAt: '2026-12-06T00:00:00Z', source: 'fop' })) }))
@@ -518,19 +518,22 @@ describe('fulfillment order list', () => {
     expect(router.currentRoute.value.query.taskStatus).toBe('dispatch_incomplete')
   })
   it('shows allocation numbers and dispatch filters without an approval action', async () => {
+    vi.mocked(previewOrderApproval).mockClear()
+    vi.mocked(submitOrderApproval).mockClear()
     const source = mockFopOrders.find(o => orders.matchesFopQueue(o, 'allocation_review'))!
     const items = [
       { ...source, id: 'ready', allocationDocument: { id: 'ao1', number: 'AO261028000404', rawBillStatus: 'B' as const }, dispatchDocuments: [{ id: 'fy1', number: 'FY-001', status: 'approved' as const }] },
       { ...source, id: 'waiting', allocationDocument: { id: 'ao2', number: 'AO261028000405', rawBillStatus: 'B' as const }, dispatchDocuments: [] },
     ]
     vi.spyOn(orders, 'getFopOrders').mockResolvedValue({ source: 'mock', items, total: 2, page: 1, pageSize: 50, departments: [], refreshedAt: new Date().toISOString(), totals: { orderCount: 2, itemQuantity: 2, amountsByCurrency: [] } })
-    vi.mocked(previewOrderApproval).mockResolvedValue({ source: 'mock', queue: 'allocation_review', items: [] })
     const { wrapper } = await setup('?queue=allocation_review', 'allocation')
     expect(wrapper.get('select[aria-label="发运单状态筛选"]').findAll('option').map(o => o.text())).toEqual(['全部状态', '未完成', '已完成'])
     expect(wrapper.findAll('.order-identity .allocation-reference-number').map(c => c.text())).toEqual(['AO261028000404', 'AO261028000405'])
     await wrapper.findAll('tbody input.order-checkbox')[0]!.setValue(true)
     expect(wrapper.find('[data-testid="open-approval"]').exists()).toBe(false)
     expect(wrapper.findComponent(OrderApprovalDialog).exists()).toBe(false)
+    expect(previewOrderApproval).not.toHaveBeenCalled()
+    expect(submitOrderApproval).not.toHaveBeenCalled()
   })
   it.each([
     ['taskStatus=dispatch_missing', 'taskStatus', 'dispatch_preparation'],

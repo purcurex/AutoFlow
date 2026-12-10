@@ -86,7 +86,7 @@ export class MockWorkbenchCapabilities {
     return {source:'mock',asOf:new Date().toISOString(),items:items.slice((page-1)*pageSize,page*pageSize),total:items.length,page,pageSize}
   }
   private async target(userId:string,queue:ApprovalQueue,orderId:string){
-    if(!['review','allocation_review'].includes(queue))throw new BadRequestException('Invalid approval queue')
+    if(queue!=='review')throw new BadRequestException('配货单审核已移除，请在 FOP 操作')
     const [source]=await this.db.query('SELECT document_number,source_version FROM hz_fop_source_documents WHERE entity_code=$1 AND source_id=$2 AND deleted_at IS NULL',['hzkj_orders',orderId])
     if(!source)throw new ForbiddenException('Order is outside the current scope')
     let response=await this.local.getOrders(userId,{queue,search:source.document_number,page:1,pageSize:100})
@@ -94,9 +94,9 @@ export class MockWorkbenchCapabilities {
     const inQueue=!!order
     if(!order){response=await this.local.getOrders(userId,{queue,completed:true,timeRange:'all' as any,search:source.document_number,page:1,pageSize:100});order=(response.items as FopOrder[]).find(row=>row.id===orderId)}
     if(!order)throw new ForbiddenException('Order is outside the current scope')
-    const [document]=await this.db.query(`SELECT sd.* FROM hz_fop_source_documents sd WHERE ${queue==='review' ? "sd.entity_code='hzkj_orders' AND sd.source_id=$1" : "sd.id=(SELECT r.to_document_id FROM hz_fop_document_relations r JOIN hz_fop_source_documents original ON original.id=r.from_document_id WHERE original.source_id=$1 AND original.entity_code='hzkj_orders' AND r.relation_type='allocation' AND r.resolution_state='resolved' AND r.removed_at IS NULL)"}`,[orderId])
+    const [document]=await this.db.query("SELECT sd.* FROM hz_fop_source_documents sd WHERE sd.entity_code='hzkj_orders' AND sd.source_id=$1",[orderId])
     if(!document)throw new ConflictException('The linked approval document is missing')
-    const eligible=!!(inQueue&&document.raw_bill_status==='B'&&order.paymentStatus==='paid'&&!order.cancelled&&order.shipmentInterceptStatus!=='intercepted'&&(queue==='review'||order.fulfillmentProgress.stockReadiness==='ready'&&order.dispatchDocuments?.every(d=>d.status==='approved')&&!!order.dispatchDocuments?.length))
+    const eligible=!!(inQueue&&document.raw_bill_status==='B'&&order.paymentStatus==='paid'&&!order.cancelled&&order.shipmentInterceptStatus!=='intercepted')
     const target:ApprovalTarget={tenantId:'local-mock',orderId,id:document.source_id,number:document.document_number,entity:document.entity_code,version:hash([document.source_version,source.source_version]),status:document.raw_bill_status,eligible,reason:eligible?null:'单据已审核或审核条件不满足'}
     return {order,document,target,inQueue,originalVersion:source.source_version}
   }
@@ -105,6 +105,7 @@ export class MockWorkbenchCapabilities {
     if(!user||user.account_disabled||Number(user.session_version??0)!==version)throw new UnauthorizedException('Session expired')
   }
   async preview(userId:string,query:ApprovalPreviewDto,sessionVersion=0){
+    if(query.queue!=='review')throw new BadRequestException('配货单审核已移除，请在 FOP 操作')
     await this.session(userId,sessionVersion)
     const items=[]
     for(const id of query.orderIds){const {order,target}=await this.target(userId,query.queue,id);items.push({orderId:id,orderNumber:order.orderNumber,version:approvalVersion([target]),eligible:target.eligible,documents:[{id:target.id,number:target.number,status:target.status,eligible:target.eligible,reason:target.reason}]})}
@@ -120,6 +121,7 @@ export class MockWorkbenchCapabilities {
     return hash([accounts,nodes,employees,bindings,grants,companies])
   }
   async submit(userId:string,query:ApprovalSubmitDto,sessionVersion=0):Promise<{source:'mock';requestId:string;items:ApprovalRowResult[];completedAt:string}>{
+    if(query.queue!=='review')throw new BadRequestException('配货单审核已移除，请在 FOP 操作')
     await this.session(userId,sessionVersion)
     if(!query.items.length)throw new BadRequestException('Select at least one order')
     const fingerprint=hash(query),authorization=await this.authorization(this.db)
@@ -138,18 +140,16 @@ export class MockWorkbenchCapabilities {
         const {order,document,target,selected}=context
         const [locked]=await m.query('SELECT raw_bill_status,source_version FROM hz_fop_source_documents WHERE id=$1 FOR UPDATE',[document.id])
         const [currentOrder]=await m.query("SELECT o.*,sd.source_version AS original_version FROM hz_fop_workbench_orders o JOIN hz_fop_source_documents sd ON sd.id=o.document_id WHERE sd.source_id=$1 AND sd.entity_code='hzkj_orders' AND sd.deleted_at IS NULL FOR UPDATE OF o,sd",[order.id])
-        const dispatches:Row[]=query.queue==='allocation_review'?await m.query("SELECT ds.raw_bill_status FROM hz_fop_document_relations r JOIN hz_fop_source_documents ds ON ds.id=r.to_document_id WHERE r.from_document_id=$1 AND r.relation_type='dispatch' AND r.resolution_state='resolved' AND r.removed_at IS NULL AND ds.deleted_at IS NULL FOR SHARE OF r,ds",[currentOrder?.document_id]):[]
-        const currentEligible=currentOrder&&currentOrder.customer_payment_state==='paid'&&!currentOrder.cancelled&&currentOrder.intercept_status!=='intercepted'&&currentOrder.original_version===context.originalVersion&&(query.queue==='review'?currentOrder.order_review_state==='pending':currentOrder.order_review_state==='approved'&&currentOrder.stock_readiness_state==='ready'&&currentOrder.allocation_review_state==='pending'&&currentOrder.outbound_state==='pending'&&dispatches.length>0&&dispatches.every(d=>d.raw_bill_status==='C'))
+        const currentEligible=currentOrder&&currentOrder.customer_payment_state==='paid'&&!currentOrder.cancelled&&currentOrder.intercept_status!=='intercepted'&&currentOrder.original_version===context.originalVersion&&currentOrder.order_review_state==='pending'
         let status:ApprovalStatus='blocked',message='单据版本或审核条件已变化，请刷新'
         if(locked.raw_bill_status==='C'){status='already_approved';message='已审核'}
         else if(locked.raw_bill_status==='B'&&target.eligible&&currentEligible&&approvalVersion([target])===selected.version&&locked.source_version===document.source_version){
           const [current]=await m.query('SELECT account_disabled,session_version FROM users WHERE id=$1 FOR SHARE',[userId]);if(!current||current.account_disabled||Number(current.session_version??0)!==sessionVersion)throw new UnauthorizedException('Session expired')
           await m.query("UPDATE hz_fop_source_documents SET raw_bill_status='C',source_audited_at=now(),source_modified_at=now(),source_version=source_version+1 WHERE id=$1",[document.id])
           const [original]=await m.query("SELECT id FROM hz_fop_source_documents WHERE entity_code='hzkj_orders' AND source_id=$1",[order.id])
-          const field=query.queue==='review'?'order_review_state':'allocation_review_state',completed=query.queue==='review'?'sales_completed':'allocation_completed'
-          await m.query(`UPDATE hz_fop_workbench_orders SET ${field}='approved',published_at=now(),projection_revision=projection_revision+1 WHERE document_id=$1`,[original.id])
+          const completed='sales_completed'
+          await m.query(`UPDATE hz_fop_workbench_orders SET order_review_state='approved',published_at=now(),projection_revision=projection_revision+1 WHERE document_id=$1`,[original.id])
           await m.query('UPDATE hz_fop_workbench_memberships SET classification_state=CASE WHEN queue_code=$2 THEN \'non_member\' WHEN queue_code=$3 THEN \'member\' ELSE classification_state END,phase_completed_at=CASE WHEN queue_code=$3 THEN now() ELSE phase_completed_at END,projection_revision=projection_revision+1,published_at=now() WHERE order_document_id=$1',[original.id,query.queue,completed])
-          if(query.queue==='allocation_review')await m.query("UPDATE hz_fop_workbench_memberships SET classification_state='member' WHERE order_document_id=$1 AND queue_code='shipping'",[original.id])
           await m.query('UPDATE hz_fop_workbench_order_lines SET projection_revision=projection_revision+1 WHERE order_document_id=$1',[original.id])
           for(const table of ['hz_fop_workbench_procurement_demands','hz_fop_workbench_purchase_allocations','hz_fop_projection_dependencies'])await m.query(`UPDATE ${table} SET projection_revision=projection_revision+1 WHERE order_document_id=$1`,[original.id])
           await m.query("UPDATE hz_fop_datasets SET applied_watermarks=jsonb_set(applied_watermarks,'{_local,projectionRevision}',to_jsonb((COALESCE(applied_watermarks->'_local'->>'projectionRevision','0')::bigint+1)::text)) WHERE id=$1",[document.dataset_id])

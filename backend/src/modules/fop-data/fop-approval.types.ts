@@ -1,6 +1,9 @@
 import { createHash } from 'crypto'
-export type ApprovalQueue = 'review' | 'allocation_review'
-export const approvalEntity = (queue: ApprovalQueue) => queue === 'review' ? 'hzkj_orders' : 'hzkj_alloc_bill'
+export type ApprovalQueue = 'review'
+export const approvalEntity = (queue: ApprovalQueue) => {
+  if (queue !== 'review') throw new Error('配货单审核已移除，请在 FOP 操作')
+  return 'hzkj_orders' as const
+}
 export interface ApprovalTarget {
   tenantId: string; orderId: string; id: string; number: string
   entity: string; version: string; status: 'A' | 'B' | 'C'

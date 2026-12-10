@@ -7,7 +7,6 @@ import { FOP_DATA_PROVIDER, FopDataProvider, FopPermissionDeniedError, FopIntegr
 import { FopDataService } from './fop-data.service'
 import { ApprovalPreviewDto, ApprovalSubmitDto } from './fop-approval.dto'
 import { ApprovalQueue, ApprovalTarget, ApprovalRowResult, approvalEntity, approvalVersion } from './fop-approval.types'
-import { getDispatchCompletionStatus } from './workbench-status'
 import { persistApprovalReadback } from './fop-approval-readback'
 
 @Injectable()
@@ -27,21 +26,15 @@ export class FopApprovalService {
     targets = latest.targets ?? targets
     const validText = (value: unknown) => typeof value === 'string' && !!value.trim() && value.length <= 500
     if (!Array.isArray(targets) || targets.length !== 1 || new Set(targets.map(d => d?.id)).size !== targets.length
-      || queue === 'review' && (targets.length !== 1 || targets[0].id !== orderId)
+      || targets[0]?.id !== orderId
       || targets.some(d => !d || d.tenantId !== context.identity.tenantId || d.orderId !== orderId || d.entity !== approvalEntity(queue)
         || !validText(d.id) || !validText(d.number) || !validText(d.version) || !['A', 'B', 'C'].includes(d.status) || typeof d.eligible !== 'boolean'
         || (d.reason !== null && !validText(d.reason)))) throw new ServiceUnavailableException('无法确认关联审核单据，请刷新或联系管理员')
-    if (queue === 'allocation_review' && (!latest.order.allocationDocument
-      || targets[0].id !== latest.order.allocationDocument.id || targets[0].number !== latest.order.allocationDocument.number)) {
-      throw new ServiceUnavailableException('Cannot confirm the unique allocation document')
-    }
-    const dispatchComplete = queue !== 'allocation_review' || getDispatchCompletionStatus(latest.order.dispatchDocuments) === 'dispatch_complete'
-    return { ...latest, targets: dispatchComplete ? targets : targets.map(target => ({ ...target, eligible: false, reason: '请先完成发运单制作' })) }
+    return { ...latest, targets }
   }
   async preview(userId: string, query: ApprovalPreviewDto, sessionVersion = 0) {
     if (query.queue !== 'review') throw new BadRequestException('配货单审核已移除，请在 FOP 操作')
     if(this.local?.enabled&&this.local.mock&&this.db)return new MockWorkbenchCapabilities(this.db,this.local).preview(userId,query,sessionVersion)
-    if (!['review', 'allocation_review'].includes(query.queue)) throw new BadRequestException('Invalid approval queue')
     const started = Date.now()
     const items = []
     for (const orderId of query.orderIds) {
@@ -55,7 +48,6 @@ export class FopApprovalService {
   async submit(userId: string, query: ApprovalSubmitDto, sessionVersion = 0) {
     if (query.queue !== 'review') throw new BadRequestException('配货单审核已移除，请在 FOP 操作')
     if(this.local?.enabled&&this.local.mock&&this.db)return new MockWorkbenchCapabilities(this.db,this.local).submit(userId,query,sessionVersion)
-    if (!['review', 'allocation_review'].includes(query.queue)) throw new BadRequestException('Invalid approval queue')
     const started = Date.now()
     const items: ApprovalRowResult[] = []
     let unconfirmed = false

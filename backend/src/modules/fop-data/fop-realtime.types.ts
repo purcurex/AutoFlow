@@ -11,7 +11,7 @@ export interface FopRealtimeScope {
 }
 export interface FopRealtimeApprovalContext {
   identity: FopIdentity
-  order: Pick<FopOrder, 'id' | 'orderNumber' | 'allocationDocument' | 'dispatchDocuments'>
+  order: Pick<FopOrder, 'id' | 'orderNumber'>
   inQueue: boolean
   targets: ApprovalTarget[]
   currentScope: FopRealtimeScope

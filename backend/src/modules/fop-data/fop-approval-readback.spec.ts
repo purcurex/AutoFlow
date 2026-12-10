@@ -17,16 +17,9 @@ it('only merges source-confirmed state, preserving existing business fields',asy
 it.each([{documentId:'other'},{orderId:'other'},{companyId:'other'},{page:{items:[{...source,billstatus:'B'}]}}])('does not persist an unconfirmed proof %j',async change=>{
  const db:any={transaction:jest.fn()};await expect(persistApprovalReadback(db,{...proof,...change})).rejects.toThrow();expect(db.transaction).not.toHaveBeenCalled()
 })
-it('unlinks only superseded allocations for this parent, preserving raw history and newer facts',async()=>{
- const query=jest.fn().mockResolvedValueOnce([{id:'batch'}]).mockResolvedValueOnce([{batch_id:'batch',owner_employee_id:'88',raw:{billno:'TO1'},display:{}}]).mockResolvedValue([])
- const db:any={transaction:async(fn:any)=>fn({query})}
+it.each(['2001','1001'])('rejects legacy allocation readback %s before opening a write transaction',async documentId=>{
+ const db:any={transaction:jest.fn()}
  const allocation={id:'2001',billno:'AO1',billstatus:'C',organizationId:'100000',hzkj_order_id:'1001',hzkj_order_no:'TO1',hzkj_alloc_status:'completed'}
- await persistApprovalReadback(db,{...proof,entity:'hzkj_alloc_bill',documentId:'2001',page:{items:[source],facts:{allocations:[allocation],dispatches:[]}}})
- const unlink=query.mock.calls.find(c=>c[0].includes("'superseded_by_readback'"))!
- expect(unlink).toBeDefined()
- expect(unlink[0]).toContain("entity_type='allocation'")
- expect(unlink[0]).toContain("display->>'sourceOrderId'=$2")
- expect(unlink[0]).toContain('captured_at<=$4')
- expect(unlink[0]).not.toContain('raw=')
- expect(unlink[1]).toEqual(['batch','1001',['2001'],proof.capturedAt])
+ await expect(persistApprovalReadback(db,{...proof,entity:'hzkj_alloc_bill',documentId,page:{items:[source],facts:{allocations:[allocation],dispatches:[]}}})).rejects.toThrow('Unconfirmed approval readback')
+ expect(db.transaction).not.toHaveBeenCalled()
 })

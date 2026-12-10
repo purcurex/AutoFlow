@@ -6,7 +6,7 @@ import { previewOrderApproval, submitOrderApproval } from '@/api/fop-approvals'
 import { invalidateSession } from '@/utils/session'
 vi.mock('@/api/fop-approvals', () => ({ previewOrderApproval: vi.fn(), submitOrderApproval: vi.fn() }))
 const item = { orderId: 'o', orderNumber: 'SO-1', version: 'a'.repeat(64), eligible: true, documents: [{ id: 'd', number: 'AO261028000404', status: 'B', eligible: true, reason: null }] }
-function setup(queue: 'review' | 'allocation_review' = 'review') { return mount(OrderApprovalDialog, { props: { queue, orderIds: ['o'] }, global: { plugins: [createI18n({ legacy: false, locale: 'zh-CN' })], stubs: { OrganizationModal: { template: '<section><slot /><slot name="footer" /></section>' } } } }) }
+function setup(queue: 'review' = 'review') { return mount(OrderApprovalDialog, { props: { queue, orderIds: ['o'] }, global: { plugins: [createI18n({ legacy: false, locale: 'zh-CN' })], stubs: { OrganizationModal: { template: '<section><slot /><slot name="footer" /></section>' } } } }) }
 describe('approval confirmation', () => {
   it('surfaces the FOP rejection as an alert and never labels a rejected order successful', async () => {
     vi.mocked(submitOrderApproval).mockResolvedValue({source:'fop',requestId:'r',completedAt:'',items:[{orderId:'o',orderNumber:'SO-1',status:'failed',message:'未完成审核',documents:[{id:'d',number:'SO-1',status:'failed',message:'详细地址未识别到有效门牌号；Google校验超时',warning:null}]}]})
@@ -83,7 +83,7 @@ describe('approval confirmation', () => {
 })
 
 it('does not contact approval APIs for a retired allocation dialog',async()=>{
- vi.clearAllMocks();const w=setup('allocation_review');await flushPromises()
+ vi.clearAllMocks();const w=setup('allocation_review' as any);await flushPromises()
  expect(previewOrderApproval).not.toHaveBeenCalled()
  expect(w.text()).toContain('配货单审核请在 FOP')
  w.unmount()

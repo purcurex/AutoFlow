@@ -38,7 +38,7 @@ export class KingdeeNativeApprovalAdapter {
     return page
   }
   async context(identity: Readonly<FopIdentity>, scope: FopRealtimeScope, queue: ApprovalQueue, orderId: string): Promise<FopRealtimeApprovalContext> {
-    if (!/^[1-9]\d{0,18}$/.test(orderId) || !['review', 'allocation_review'].includes(queue)) throw new FopPermissionDeniedError('Invalid approval target')
+    if (!/^[1-9]\d{0,18}$/.test(orderId)) throw new FopPermissionDeniedError('Invalid approval target')
     if (queue !== 'review') throw new FopPermissionDeniedError('Allocation approval is not supported')
     if (scope.business.role === 'department_manager' && (!scope.business.departmentId || !Array.isArray(scope.employeeFilter.employeeIds))) throw new FopPermissionDeniedError('Verified department employee scope required')
     const query = this.query(identity, scope, queue)
@@ -67,14 +67,13 @@ export class KingdeeNativeApprovalAdapter {
     const target: ApprovalTarget = { tenantId: identity.tenantId, orderId, id: orderId, number, entity: approvalEntity(queue), status: d.billstatus,
         version: createHash('sha256').update(JSON.stringify(d)).digest('hex'), eligible: inQueue && d.billstatus === 'B',
         reason: d.billstatus === 'A' ? '请先在 FOP 提交履约订单' : !inQueue && d.billstatus !== 'C' ? '订单须已支付且处于待审核状态' : null }
-    return { identity: { ...identity }, currentScope: scope, inQueue, targets: [target], sourcePage: page, order: { id: orderId, orderNumber: number, allocationDocument: null, dispatchDocuments: null } }
+    return { identity: { ...identity }, currentScope: scope, inQueue, targets: [target], sourcePage: page, order: { id: orderId, orderNumber: number } }
   }
 
   async approve(identity: Readonly<FopIdentity>, command: ApprovalCommand): Promise<ApprovalOutcome> {
     if (command.entity !== 'hzkj_orders') throw new FopPermissionDeniedError('Allocation approval is not supported')
     if (!command.currentScope || command.actorAccountId !== command.currentScope.actorAccountId || command.tenantId !== identity.tenantId
-      || command.operation !== 'audit' || command.status !== 'B' || command.eligible !== true || !/^[a-f0-9]{64}$/.test(command.idempotencyKey)
-      || !['hzkj_orders', 'hzkj_alloc_bill'].includes(command.entity)) throw new FopPermissionDeniedError('Invalid audit command')
+      || command.operation !== 'audit' || command.status !== 'B' || command.eligible !== true || !/^[a-f0-9]{64}$/.test(command.idempotencyKey)) throw new FopPermissionDeniedError('Invalid audit command')
     const queue: ApprovalQueue = 'review'
     const current = await this.context(identity, command.currentScope, queue, command.orderId)
     if (current.targets[0].status === 'C') return outcome('already_approved', '单据已审核，无需重复操作')
@@ -87,7 +86,7 @@ export class KingdeeNativeApprovalAdapter {
       if (error instanceof FopPermissionDeniedError) throw error
       return outcome('unknown', '审核响应未确认，请在 FOP 核对，勿重复提交')
     }
-    if (queue === 'review') {
+    {
       const r = Array.isArray(receipt.result) && receipt.result.length === 1 ? obj(receipt.result[0]) : null
       if (!r || r.id !== command.id || r.number !== command.number || Number(receipt.totalCount) !== 1) return outcome('unknown', '审核回执与目标不一致，请在 FOP 核对')
       if (r.billStatus === false && Number(receipt.failCount) === 1 && Number(receipt.successCount) === 0) return outcome('failed', receipt.operationMessage || (Array.isArray(r.errors) ? r.errors.map((e: any) => typeof e === 'string' ? e : e.message ?? e.msg ?? '').filter(Boolean).join('；') : '')?.slice(0, 1000) || 'FOP 校验未通过，请在 FOP 查看原因')

@@ -720,9 +720,9 @@ export class FopDataService {
   }
 
   async approvalContext(userId: string, queue: ApprovalQueue, orderId: string, sessionVersion = 0): Promise<Omit<FopRealtimeApprovalContext, 'targets' | 'currentScope'> & Partial<Pick<FopRealtimeApprovalContext, 'targets' | 'currentScope'>>> {
-    if (queue !== 'review') throw new BadRequestException('Allocation approval is not supported')
+    if (queue !== 'review') throw new BadRequestException('配货单审核已移除，请在 FOP 操作')
     if (this.provider.source === 'fop') {
-      const context = await this.realtimeContext(userId, [queue === 'review' ? 'sales' : 'allocation'], {}, true)
+      const context = await this.realtimeContext(userId, ['sales'], {}, true)
       const assertSession = async () => { const account = await this.users.findById(userId); if (!account || account.accountDisabled || (account.sessionVersion ?? 0) !== sessionVersion) throw new UnauthorizedException('Account disabled or session expired') }
       await assertSession()
       const result = await this.providerCall(() => this.provider.readApprovalContext(context.identity, context.currentScope, queue, orderId))
@@ -730,7 +730,7 @@ export class FopDataService {
       if (!sameIdentity(result?.identity, context.identity) || result.order?.id !== orderId || JSON.stringify(result.currentScope) !== JSON.stringify(context.currentScope)) throw new ForbiddenException('Current approval identity or scope mismatch')
       return result
     }
-    const scoped = await this.scopedOrders(userId, queue === 'review' ? 'sales' : 'allocation')
+    const scoped = await this.scopedOrders(userId, 'sales')
     const account = await this.users.findById(userId)
     if (!account || account.accountDisabled || (account.sessionVersion ?? 0) !== sessionVersion) throw new UnauthorizedException('Account disabled or session expired')
     const order = scoped.orders.find(row => row.id === orderId)

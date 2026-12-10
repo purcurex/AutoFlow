@@ -119,7 +119,7 @@ describe('dedicated realtime FOP boundaries (offline only)', () => {
     expect(request).not.toHaveBeenCalled()
   })
   it('uses the dedicated approval context and refuses an unrelated action grant', async () => {
-    const result = { action: 'review', actionAllowed: true, inQueue: true, order: { id: 'o1', orderNumber: 'TO1', allocationDocument: null, dispatchDocuments: [] },
+    const result = { action: 'review', actionAllowed: true, inQueue: true, order: { id: 'o1', orderNumber: 'TO1' },
       targets: [{ tenantId: 'tenant', orderId: 'o1', id: 'o1', number: 'TO1', entity: 'hzkj_orders', version: 'v1', status: 'B', eligible: true, reason: null }] }
     const { provider, request } = setup(envelope('approval_context', result))
     expect(await provider.readApprovalContext(identity, currentScope, 'review', 'o1')).toMatchObject({ inQueue: true, order: { orderNumber: 'TO1' }, targets: [{ version: 'v1' }] })

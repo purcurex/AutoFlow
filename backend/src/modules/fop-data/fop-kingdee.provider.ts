@@ -124,8 +124,6 @@ export class KingdeeFopDataProvider extends FopDataProvider {
     const origin = new URL(this.config.get('FOP_KINGDEE_TOKEN_URL')!).origin
     const routes: Record<string, string> = {
       FOP_APPROVAL_ORDER_LIST_URL: '/kapi/v2/hzkj/hzkj_ordercenter/hzkj_orders/queryOrderList',
-      FOP_APPROVAL_ALLOCATION_LIST_URL: '/kapi/v2/hzkj/hzkj_ordercenter/hzkj_alloc_bill/queryAllocation',
-      FOP_APPROVAL_DISPATCH_LIST_URL: '/kapi/v2/hzkj/hzkj_logistics/hzkj_deliver_bill/queryDispatch',
     }
     const transport = new KingdeeFopDataProvider({ get: key => routes[key] ? origin + routes[key] : this.config.get(key) }, this.request, this.resolveBinding)
     return this.nativeApprovalInstance = new KingdeeNativeApprovalAdapter(this.organizationIds, this.config.get('FOP_KINGDEE_APPROVAL_ORG_NUMBER') || '',

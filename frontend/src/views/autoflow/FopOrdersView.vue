@@ -551,7 +551,7 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
           </div>
         </div>
         <WorkbenchListActions :selected-count="selectedOrders.length" @clear="selectedOrders = []">
-          <button v-if="approvalQueue && !isMobilePath(route.path)" type="button" class="workbench-button workbench-primary" data-testid="open-approval" :disabled="busy || !online || !hasApprovableSelection || !data || !!approvalOrderIds" :title="queue === 'allocation_review' ? text('审核发运单制作已完成的配货单', 'Approve allocations with completed dispatch preparation') : undefined" @click="openApproval">{{ text('审核', 'Approve') }}</button>
+          <button v-if="approvalQueue && !isMobilePath(route.path)" type="button" class="workbench-button workbench-primary" data-testid="open-approval" :disabled="busy || !online || !hasApprovableSelection || !data || !!approvalOrderIds" @click="openApproval">{{ text('审核', 'Approve') }}</button>
           <button type="button" class="workbench-button" data-testid="open-inventory" :disabled="busy || !online || !data" @click="inventoryOrderIds = [...selectedOrders]"><PackageSearch :size="15" />{{ text('查询即时库存', 'Current inventory') }}</button>
           <button type="button" class="workbench-button" :disabled="busy || !online" data-testid="open-reserved-inventory" @click="reservedInventoryOrderIds=[...selectedOrders]; reservedInventoryOpen=true"><PackageSearch :size="15"/>{{text('查询备货库存','Reserved inventory')}}</button>
           <ProductExpansionButton :expanded="allProductsExpanded" :disabled="busy || !hasExpandableProducts" @toggle="toggleAllProducts" />

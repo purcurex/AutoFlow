@@ -1,3 +1,4 @@
+import { VERSIONED_QUERY_CACHE_RETENTION_MS, localQueryCacheRetention } from './local-query-cache-policy'
 import {LocalDirectoryCache} from './local-directory-cache'
 import {localQueryRevision} from './local-query-revisions'
 import { localResourceVersions, localResourceVersion, type ReadResource } from './local-resource-version'
@@ -129,9 +130,9 @@ export class CollectedWorkbenchService {
  private readonly warehouseReads=new ExceptionPageCache<Row[]>(()=>Date.now(),30_000)
  private readonly salesReads=new ExceptionPageCache<Row[]>(()=>Date.now(),30_000)
  private readonly exceptionPages=new ExceptionPageCache<Row>(()=>Date.now(),30_000)
- private readonly analyticsReads=new ExceptionPageCache<Row[]>(()=>Date.now(),30*60_000,64)
- private readonly analyticsTrendReads=new ExceptionPageCache<Row[]>(()=>Date.now(),30*60_000,64)
- private readonly customerContributionReads=new ExceptionPageCache<Row[]>(()=>Date.now(),30*60_000,64)
+ private readonly analyticsReads=new ExceptionPageCache<Row[]>(()=>Date.now(),VERSIONED_QUERY_CACHE_RETENTION_MS,64)
+ private readonly analyticsTrendReads=new ExceptionPageCache<Row[]>(()=>Date.now(),VERSIONED_QUERY_CACHE_RETENTION_MS,64)
+ private readonly customerContributionReads=new ExceptionPageCache<Row[]>(()=>Date.now(),VERSIONED_QUERY_CACHE_RETENTION_MS,64)
  private nativeInventory?: KingdeeFopDataProvider
  async supplierContacts(userId:string,query:FopSupplierContext,launch?:{contactVersion:string;purchaseOrderId?:string}):Promise<any>{
   const role:WorkbenchRole=query.context==='purchase_return'?query.workbenchRole:'procurement'
@@ -287,7 +288,7 @@ export class CollectedWorkbenchService {
  private resourceSignature(c:Awaited<ReturnType<CollectedWorkbenchService['context']>>,resource:ReadResource){return JSON.stringify([c.authorizationSignature??c.signature,localResourceVersion(c.batch,resource)])}
  private listReader(userId:string,role:WorkbenchRole,c:Awaited<ReturnType<CollectedWorkbenchService['context']>>,query:Row){
   const cache=role==='warehouse'?this.warehouseReads:role==='procurement'?this.procurementReads:this.salesReads
-  return {query:(sql:string,params:any[]=[])=>cache.read(JSON.stringify([role,userId,this.resourceSignature(c,'fulfillment'),sql,params]),()=>this.db.query(sql,params),query.refresh===true,/\bnow\s*\(|\bcurrent_(?:date|timestamp)\b/i.test(sql)?30_000:30*60_000)}
+  return {query:(sql:string,params:any[]=[])=>cache.read(JSON.stringify([role,userId,this.resourceSignature(c,'fulfillment'),sql,params]),()=>this.db.query(sql,params),query.refresh===true,localQueryCacheRetention(sql))}
  }
  private async productDisplay<T extends Row>(batchId:string,records:T[],field='items',reader:{query:(sql:string,params:any[])=>Promise<Row[]>}=this.db):Promise<T[]>{
   const sets=await collectedProductLines(reader,batchId,records.map(record=>record[field]??[]))
@@ -798,7 +799,7 @@ export class CollectedWorkbenchService {
   all=all.filter(g=>query.purchaseStage==='unknown'?g.stage==='unknown'||g.association?.state==='conflict':g.association?.state!=='conflict'&&(query.completed?g.stage==='shipped':query.queue==='procurement_shipping'?['supplier_pending','supplier_partial'].includes(g.stage):['uncreated','dispatch_preparation','payment_pending'].includes(g.stage)))
   if(query.purchaseStage&&query.purchaseStage!=='unknown')all=all.filter(g=>g.stage===query.purchaseStage)
   return [{all,unclassifiedCount}]
-  },query.refresh===true,30*60_000)
+  },query.refresh===true,VERSIONED_QUERY_CACHE_RETENTION_MS)
   let all:Row[]=grouped.all
   const unclassifiedCount=grouped.unclassifiedCount
   if(query.search?.trim()){const term=query.search.trim().toLowerCase();all=all.filter(g=>[g.purchase?.number,g.purchase?.platformOrderNumber,g.purchase?.supplier?.name,g.purchase?.supplier?.phone,...g.rows.flatMap((r:Row)=>[r.orderNumber,r.customerName,r.storeName,r.ownerName,...r.lines.map((l:Row)=>l.sku)])].some(v=>typeof v==='string'&&v.toLowerCase().includes(term)))}

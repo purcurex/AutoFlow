@@ -63,7 +63,7 @@ it('allows an explicitly zero sample without a receipt but never treats missing 
 })
 it('rejects allocation preflight before making any API call',async()=>{
  const {adapter,call}=setup()
- await expect(adapter.context(identity,scope,'allocation_review','1001')).rejects.toThrow()
+ await expect(adapter.context(identity,scope,'allocation_review' as any,'1001')).rejects.toThrow()
  expect(call).not.toHaveBeenCalled()
 })
 

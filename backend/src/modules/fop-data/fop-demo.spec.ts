@@ -264,8 +264,8 @@ describe('isolated mock FOP dataset', () => {
     const targets = jest.spyOn(provider, 'approvalTargets')
     const execute = jest.spyOn(provider, 'approveDocument')
     const rejected = { status: 400, message: '配货单审核已移除，请在 FOP 操作' }
-    await expect(approval.preview('alice', { queue, orderIds: [item.id] })).rejects.toMatchObject(rejected)
-    await expect(approval.submit('alice', { queue, requestId: '12345678-1234-4234-8234-123456789abc', items: [{ orderId: item.id, version: 'f'.repeat(64) }] })).rejects.toMatchObject(rejected)
+    await expect(approval.preview('alice', { queue, orderIds: [item.id] } as any)).rejects.toMatchObject(rejected)
+    await expect(approval.submit('alice', { queue, requestId: '12345678-1234-4234-8234-123456789abc', items: [{ orderId: item.id, version: 'f'.repeat(64) }] } as any)).rejects.toMatchObject(rejected)
     expect(context).not.toHaveBeenCalled()
     expect(targets).not.toHaveBeenCalled()
     expect(execute).not.toHaveBeenCalled()

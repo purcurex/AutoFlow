@@ -292,7 +292,7 @@ it('coalesces identical trend reads and reuses their SQL result while rechecking
  expect(db.query).toHaveBeenCalledTimes(1)
  expect(contextSpy).toHaveBeenCalledTimes(6)
 })
-it('invalidates trend cache by account, query, resource revision, authorization and thirty-minute expiry',async()=>{
+it('invalidates trend cache by account, query, resource revision, authorization and four-hour retention expiry',async()=>{
  const now=jest.spyOn(Date,'now').mockReturnValue(1000)
  try{
  const {service,db,context}=setup()
@@ -308,9 +308,9 @@ it('invalidates trend cache by account, query, resource revision, authorization 
  await service.dashboardTrend('u',args);expect(db.query).toHaveBeenCalledTimes(3)
  context.batch.metadata.readPublication.resourceRevisions.performance=2
  await service.dashboardTrend('u',args);expect(db.query).toHaveBeenCalledTimes(4)
- now.mockReturnValue(1000+30*60_000-1);await service.dashboardTrend('u',args)
+ now.mockReturnValue(1000+4*60*60_000-1);await service.dashboardTrend('u',args)
  expect(db.query).toHaveBeenCalledTimes(4)
- now.mockReturnValue(1000+30*60_000);await service.dashboardTrend('u',args)
+ now.mockReturnValue(1000+4*60*60_000);await service.dashboardTrend('u',args)
  expect(db.query).toHaveBeenCalledTimes(5)
  context.authorizationSignature='changed-scope';await service.dashboardTrend('u',args)
  expect(db.query).toHaveBeenCalledTimes(6)
@@ -406,7 +406,7 @@ it('contribution target metadata only advertises customer-detail grants',async()
  expect((await service.dashboardAnalytics('u',{...query,chartId:'customer_orders'})).customerContributionTargets).toEqual([])
 })
 
-it('reuses customer ranking for thirty minutes, coalesces reads and invalidates by resource revision',async()=>{
+it('reuses customer ranking for four hours, coalesces reads and invalidates by resource revision',async()=>{
  const now=jest.spyOn(Date,'now').mockReturnValue(1000)
  try{
   const {service,db,context,contextSpy}=setup()
@@ -423,9 +423,9 @@ it('reuses customer ranking for thirty minutes, coalesces reads and invalidates 
   await service.customerContribution('u',args);expect(db.query).toHaveBeenCalledTimes(1)
   context.batch.metadata.readPublication.resourceRevisions.performance=2
   await service.customerContribution('u',args);expect(db.query).toHaveBeenCalledTimes(2)
-  now.mockReturnValue(121000+30*60_000-1);await service.customerContribution('u',args)
+  now.mockReturnValue(121000+4*60*60_000-1);await service.customerContribution('u',args)
   expect(db.query).toHaveBeenCalledTimes(2)
-  now.mockReturnValue(121000+30*60_000);await service.customerContribution('u',args)
+  now.mockReturnValue(121000+4*60*60_000);await service.customerContribution('u',args)
   expect(db.query).toHaveBeenCalledTimes(3)
  }finally{now.mockRestore()}
 })

@@ -79,22 +79,23 @@ export class DemoFopDataProvider extends FopDataProvider {
   private documentKey(tenantId: string, entity: string, id: string) { return JSON.stringify([tenantId, entity, id]) }
   private allocationId(order: FopOrderCandidate) { return `${order.id}:alloc:1` }
   async approvalTargets(identity: Readonly<FopIdentity>, queue: ApprovalQueue, orderId: string): Promise<ApprovalTarget[]> {
+    if (queue !== 'review') throw new FopPermissionDeniedError('Allocation approval is not supported')
     const permission = await this.resolvePermissions(identity)
-    if (queue !== 'review' || !permission.allowedOrderIds.includes(orderId)) throw new FopPermissionDeniedError('Approval denied')
+    if (!permission.allowedOrderIds.includes(orderId)) throw new FopPermissionDeniedError('Approval denied')
     const order = (await this.orders(identity)).find(o => o.id === orderId)
     if (!order) return []
     const entity = approvalEntity(queue)
-    const documents = queue === 'review' ? [{ id: order.id, number: order.orderNumber }] : order.allocationDocument ? [order.allocationDocument] : []
+    const documents = [{ id: order.id, number: order.orderNumber }]
     const paid = order.paymentStatus === 'paid' && !order.cancelled
-    const dispatchReady = !!order.dispatchDocuments?.length && order.dispatchDocuments.every(d => d.status === 'approved')
     return documents.map(({ id, number }) => {
-      const approved = this.approved.has(this.documentKey(identity.tenantId, entity, id)) || (queue === 'review' ? order.reviewStatus === 'approved' : order.fulfillmentProgress.allocationReview === 'approved')
-      const eligible = paid && !approved && (queue === 'review' || order.reviewStatus === 'approved' && order.fulfillmentProgress.stockReadiness === 'ready' && dispatchReady && order.fulfillmentProgress.outbound !== 'completed')
-      return { tenantId: identity.tenantId, orderId, id, number, entity, version: approved ? '2' : '1', status: approved ? 'C' : 'B', eligible, reason: approved ? '已审核' : !paid ? '订单未支付或已取消' : !eligible ? '配货尚未齐套或单据状态不符' : null }
+      const approved = this.approved.has(this.documentKey(identity.tenantId, entity, id)) || order.reviewStatus === 'approved'
+      const eligible = paid && !approved
+      return { tenantId: identity.tenantId, orderId, id, number, entity, version: approved ? '2' : '1', status: approved ? 'C' : 'B', eligible, reason: approved ? '已审核' : !paid ? '订单未支付或已取消' : null }
     })
   }
   async approveDocument(identity: Readonly<FopIdentity>, command: ApprovalCommand): Promise<ApprovalOutcome> {
-    const queue = command.entity === 'hzkj_orders' ? 'review' : 'allocation_review'
+    if (command.entity !== 'hzkj_orders') throw new FopPermissionDeniedError('Allocation approval is not supported')
+    const queue = 'review' as const
     const targets = await this.approvalTargets(identity, queue, command.orderId)
     const target = targets.find(d => d.id === command.id && d.entity === command.entity)
     if (!target) throw new FopPermissionDeniedError('Document denied')
@@ -135,7 +136,7 @@ export class DemoFopDataProvider extends FopDataProvider {
       return node ? [{ code: d.id, departmentId: node.id, departmentPathIds: departmentPath(workspace, node.id) }] : []
     })
     const organizationSummaries = (['registrations', 'department_receipts', 'order_volume'] as const).map(chartId => ({ chartId, departments }))
-    return { allowedRmaCaseIds: demoRmaCases(identity, await this.orders(identity), this.paymentDemoAnchor).map(row => row.id), allowedPurchaseReturnIds: demoPurchaseReturns(identity, await this.orders(identity)).map(row => row.id), allocationInventoryScopes: demoAllocationScopes(await this.orders(identity)), approvalActions: ['review', 'allocation_review'], organizationSummaries, subject: { ...identity }, allowedOrderIds: (await this.orders(identity)).map(order => order.id), allowedStockOrderIds: demoStockOrders(await this.orders(identity)).map(row => row.id), allowedStockInventoryIds: demoStockInventory(await this.orders(identity)).map(row => row.id), allowedPurchaseOrderIds: [...demoStockOrders(await this.orders(identity), new Date(this.paymentDemoAnchor)).flatMap(order => demoStockSupplierFollowUps(order).map(row => row.purchaseOrderId)), ...(await this.orders(identity)).flatMap(order => demoSupplierFollowUps(order).map(row => row.purchaseOrderId)), ...demoPurchaseLinks(identity, await this.orders(identity)).orders.flatMap(o => o.obligations?.flatMap(link => link.purchase ? [link.purchase.id] : []) ?? [])], allowedReceiptIds: (await this.receipts(identity)).map(receipt => receipt.id), allowedFreightIds: demoFreight(identity, await this.orders(identity)).map(row => row.id), allowedProfitIds: demoProfits(identity, await this.orders(identity)).map(row => row.id), analyticsScopes: ['rates', 'registrations', 'receipts', 'freight', 'sales_profit'] }
+    return { allowedRmaCaseIds: demoRmaCases(identity, await this.orders(identity), this.paymentDemoAnchor).map(row => row.id), allowedPurchaseReturnIds: demoPurchaseReturns(identity, await this.orders(identity)).map(row => row.id), allocationInventoryScopes: demoAllocationScopes(await this.orders(identity)), approvalActions: ['review'], organizationSummaries, subject: { ...identity }, allowedOrderIds: (await this.orders(identity)).map(order => order.id), allowedStockOrderIds: demoStockOrders(await this.orders(identity)).map(row => row.id), allowedStockInventoryIds: demoStockInventory(await this.orders(identity)).map(row => row.id), allowedPurchaseOrderIds: [...demoStockOrders(await this.orders(identity), new Date(this.paymentDemoAnchor)).flatMap(order => demoStockSupplierFollowUps(order).map(row => row.purchaseOrderId)), ...(await this.orders(identity)).flatMap(order => demoSupplierFollowUps(order).map(row => row.purchaseOrderId)), ...demoPurchaseLinks(identity, await this.orders(identity)).orders.flatMap(o => o.obligations?.flatMap(link => link.purchase ? [link.purchase.id] : []) ?? [])], allowedReceiptIds: (await this.receipts(identity)).map(receipt => receipt.id), allowedFreightIds: demoFreight(identity, await this.orders(identity)).map(row => row.id), allowedProfitIds: demoProfits(identity, await this.orders(identity)).map(row => row.id), analyticsScopes: ['rates', 'registrations', 'receipts', 'freight', 'sales_profit'] }
   }
   async listRmaCases(identity: Readonly<FopIdentity>, permission: Readonly<FopPermissionGrant>) {
     this.assertIdentity(identity, permission)
@@ -451,7 +452,6 @@ export class DemoFopDataProvider extends FopDataProvider {
           order.fulfillmentProgress.allocationReview = 'pending'
         }
       }
-      if (this.approved.has(this.documentKey(identity.tenantId, 'hzkj_alloc_bill', this.allocationId(order)))) order.fulfillmentProgress.allocationReview = 'approved'
       order.allocationDocument = order.fulfillmentProgress.allocationCreated
         ? { id: this.allocationId(order), number: `AO${businessDate(order.createdAt).slice(2).replaceAll('-', '')}${String(allocationIndex + 1).padStart(6, '0')}` } : null
     }

@@ -46,6 +46,7 @@ export class KingdeeRealtimeAdapter {
   }
 
   async approval(identity: Readonly<FopIdentity>, currentScope: FopRealtimeScope, queue: ApprovalQueue, orderId: string): Promise<FopRealtimeApprovalContext> {
+    if (queue !== 'review') throw new FopPermissionDeniedError('Allocation approval is not supported')
     const result = await this.read('FOP_KINGDEE_APPROVAL_CONTEXT_URL', 'fop_approval_not_configured', identity, currentScope, 'approval_context', { queue, orderId })
     const order = obj(result.order)
     if (order.id !== orderId || typeof result.inQueue !== 'boolean' || result.action !== queue || result.actionAllowed !== true || !Array.isArray(result.targets) || result.targets.length !== 1) throw new FopPermissionDeniedError('Approval action not authorized')
@@ -54,16 +55,14 @@ export class KingdeeRealtimeAdapter {
       if (row.tenantId !== identity.tenantId || row.orderId !== orderId || row.entity !== approvalEntity(queue) || !['A', 'B', 'C'].includes(String(row.status)) || typeof row.eligible !== 'boolean' || row.reason !== null && typeof row.reason !== 'string') throw new Error('Invalid realtime approval target')
       return { tenantId: identity.tenantId, orderId, entity: approvalEntity(queue), id: text(row.id), number: text(row.number), version: text(row.version), status: row.status as 'A' | 'B' | 'C', eligible: row.eligible, reason: row.reason as string | null }
     })
-    const allocation = order.allocationDocument == null ? null : obj(order.allocationDocument)
-    if (order.dispatchDocuments !== null && !Array.isArray(order.dispatchDocuments)) throw new Error('Missing current dispatch facts')
-    const documents = order.dispatchDocuments === null ? null : (order.dispatchDocuments as unknown[]).map(value => { const row = obj(value); if (!['draft', 'submitted', 'approved', 'unknown'].includes(String(row.status))) throw new Error('Invalid dispatch fact'); return { id: text(row.id), number: text(row.number), status: row.status as 'draft' | 'submitted' | 'approved' | 'unknown' } })
     return { identity: { ...identity }, currentScope, inQueue: result.inQueue,
-      order: { id: orderId, orderNumber: text(order.orderNumber), allocationDocument: allocation ? { id: text(allocation.id), number: text(allocation.number) } : null, dispatchDocuments: documents }, targets }
+      order: { id: orderId, orderNumber: text(order.orderNumber) }, targets }
   }
 
   async approve(identity: Readonly<FopIdentity>, command: ApprovalCommand): Promise<ApprovalOutcome> {
+    if (command.entity !== 'hzkj_orders') throw new FopPermissionDeniedError('Allocation approval is not supported')
     if (!command.currentScope || command.currentScope.actorAccountId !== command.actorAccountId || command.tenantId !== identity.tenantId
-      || command.operation !== 'audit' || !['hzkj_orders', 'hzkj_alloc_bill'].includes(command.entity) || !/^[a-f0-9]{64}$/.test(command.idempotencyKey)
+      || command.operation !== 'audit' || !/^[a-f0-9]{64}$/.test(command.idempotencyKey)
       || command.status !== 'B' || command.eligible !== true) throw new FopPermissionDeniedError('Missing current operation scope')
     const result = await this.read('FOP_KINGDEE_OPERATION_URL', 'fop_approval_not_configured', identity, command.currentScope, 'approval_operation', command, true)
     if (result.atomicChecks !== true || result.idempotencyKey !== command.idempotencyKey || result.requestId !== command.requestId || result.documentId !== command.id

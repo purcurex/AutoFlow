@@ -13,7 +13,7 @@ function setup(){
 }
 it('rejects retired allocation preview and submit before any provider or database operation',async()=>{
  const {service,data,provider,request}=setup()
- await expect(service.preview('a',{queue:'allocation_review',orderIds:['o']})).rejects.toMatchObject({status:400})
+ await expect(service.preview('a',{queue:'allocation_review',orderIds:['o']} as any)).rejects.toMatchObject({status:400})
  await expect(service.submit('a',{...request,queue:'allocation_review'})).rejects.toMatchObject({status:400})
  expect(data.approvalContext).not.toHaveBeenCalled();expect(provider.approveDocument).not.toHaveBeenCalled()
 })
