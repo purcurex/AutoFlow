@@ -297,12 +297,13 @@ async function main() {
   const { nextReplicaSync, dueReplicaSync } = runtime('workbench-replica/replica-schedule')
   const { TimestampPostgresStore, flushTimestampProjections } = runtime('workbench-replica/timestamp-postgres')
   const { publishReadSnapshot } = runtime('workbench-replica/published-read-store')
+  const { notifyTimestampSyncFailure } = runtime('workbench-replica/timestamp-sync-notification')
   const { TimestampPagedSync } = runtime('workbench-replica/timestamp-paged-sync')
   const { TimestampPagedSource } = runtime('workbench-replica/timestamp-paged-source')
   const { pruneTimestampPages } = runtime('workbench-replica/timestamp-maintenance')
   const { KingdeeFopDataProvider } = runtime('fop-data/fop-kingdee.provider')
   const { DataSource } = require('typeorm')
-  let stopped = false, wake,lastBlockedReport
+  let stopped = false, wake,lastBlockedReport,lastUnexpectedAlertAt = 0
   const stop = () => { stopped = true; wake?.() }
   process.once('SIGTERM', stop); process.once('SIGINT', stop)
   const parentPid = process.env.WORKBENCH_SCHEDULE_PARENT_PID
@@ -379,9 +380,25 @@ async function main() {
           },
         })
         if (!['not_due', 'paused', 'locked'].includes(report.status) || args[0] === '--execute') console.log(JSON.stringify(report))
+        if (args[0] === '--watch' && config.NODE_ENV === 'production' && report.status === 'failed') {
+          const notified = await notifyTimestampSyncFailure(config.WORKBENCH_SYNC_WECOM_WEBHOOK, report.errorCode)
+          if (notified === 'failed') console.warn('timestamp_sync_wecom_notification_failed')
+        }
         if(args[0]==='--execute'&&report.status==='failed')process.exitCode=1
       }
-    } catch (error) { console.error(safeCode(error)); if (args[0] === '--execute') process.exitCode = 1 }
+    } catch (error) {
+      const code = safeCode(error)
+      console.error(code)
+      if (args[0] === '--execute') process.exitCode = 1
+      if (args[0] === '--watch' && !stopped && parentAlive() && Date.now() - lastUnexpectedAlertAt >= 30 * MINUTE) {
+        const config = readScheduledConfig()
+        if (config.NODE_ENV === 'production') {
+          lastUnexpectedAlertAt = Date.now()
+          const notified = await notifyTimestampSyncFailure(config.WORKBENCH_SYNC_WECOM_WEBHOOK, code)
+          if (notified === 'failed') console.warn('timestamp_sync_wecom_notification_failed')
+        }
+      }
+    }
     finally { if (db?.isInitialized) await db.destroy() }
     if (args[0] !== '--watch' || stopped || !parentAlive()) break
     await new Promise(r => { const timer = setTimeout(() => { wake = undefined; r() }, 15000); wake = () => { clearTimeout(timer); wake = undefined; r() } })

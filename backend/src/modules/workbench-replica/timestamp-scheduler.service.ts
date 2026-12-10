@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config'
 import { spawn, execFileSync, ChildProcess } from 'node:child_process'
 import { existsSync, realpathSync } from 'node:fs'
 import { resolve, relative, isAbsolute, join } from 'node:path'
+import { notifyTimestampSyncFailure } from './timestamp-sync-notification'
 
 /** Collected-mode worker owns the durable schedule; Nest owns only its process lifetime. */
 @Injectable()
@@ -40,8 +41,24 @@ export class TimestampSchedulerService implements OnModuleInit, OnModuleDestroy 
       const child = spawn(process.execPath, [`--max-old-space-size=${heap}`, actualScript, '--watch'], { cwd: actualRoot, stdio: ['ignore','inherit','inherit'], detached: false,
         env: { ...workerEnv, WORKBENCH_SCHEDULE_PARENT_PID: String(process.pid) } })
       this.child = child
-      child.once('error', () => { this.logger.error('Timestamp scheduler process unavailable'); if (this.child === child) this.child = undefined; this.scheduleRestart() })
-      child.once('exit', () => { if (this.child === child) this.child = undefined; this.scheduleRestart() })
+      const workerStopped = (reason: string) => {
+        if (this.child !== child) return
+        this.child = undefined
+        if (!this.stopping && production) {
+          void notifyTimestampSyncFailure(this.config.get<string>('WORKBENCH_SYNC_WECOM_WEBHOOK'), reason)
+            .then(result => {
+              if (result === 'failed') this.logger.warn('Timestamp sync WeCom notification failed')
+            })
+        }
+        this.scheduleRestart()
+      }
+      child.once('error', () => {
+        this.logger.error('Timestamp scheduler process unavailable')
+        workerStopped('timestamp_worker_spawn_failed')
+      })
+      child.once('exit', (code, signal) => {
+        workerStopped(signal ? `timestamp_worker_${signal}` : `timestamp_worker_exit_${code}`)
+      })
     } catch {
       if(this.config.get('NODE_ENV')==='production'||this.config.get('WORKBENCH_TIMESTAMP_ENVIRONMENT')==='production'||this.config.get('WORKBENCH_TIMESTAMP_WORKER_ENVIRONMENT')==='production')throw Error('timestamp_production_preflight_failed')
       this.logger.error('Timestamp scheduler path/configuration unavailable; no upstream calls started')
