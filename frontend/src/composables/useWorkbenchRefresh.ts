@@ -1,19 +1,21 @@
 import { isMobileQueryMode } from '@/mobile/query-mode'
-import { createRequestId } from '@/utils/request-id'
+import { sharedWorkbenchSync } from './sharedWorkbenchSync'
 import { computed, onActivated, onDeactivated, onBeforeUnmount, onMounted, provide, ref, watch, type ComputedRef, type InjectionKey } from 'vue'
-import { getWorkbenchQueryVersion, getCollectedSyncStatus, requestCollectedSync, getCollectedSyncJob, type CollectedSyncJob, type WorkbenchReplicaSnapshot } from '@/api/workbench-replica'
+import { getWorkbenchQueryVersion, type WorkbenchReplicaSnapshot } from '@/api/workbench-replica'
 import { captureSession, isCurrentSession, onSessionReset } from '@/utils/session'
 import { clearWorkbenchAccess } from '@/composables/useWorkbenchAccess'
-export interface WorkbenchRefreshActions { request:()=>Promise<void>; syncing:ComputedRef<boolean>; notice:ComputedRef<string>; error:ComputedRef<boolean>; automatic:ComputedRef<boolean> }
+export interface WorkbenchRefreshActions { request:()=>Promise<boolean>; syncing:ComputedRef<boolean>; notice:ComputedRef<string>; error:ComputedRef<boolean>; automatic:ComputedRef<boolean> }
 export const workbenchRefreshActions:InjectionKey<WorkbenchRefreshActions>=Symbol('workbenchRefreshActions')
 type List={replica:ComputedRef<WorkbenchReplicaSnapshot|undefined>;disabled:ComputedRef<boolean>;retryAfterMs?:ComputedRef<number|undefined>;reload:()=>void}
 /** Poll only the local version; source collection is exclusively an explicit authorized user action. */
 export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false){
- const job=ref<CollectedSyncJob>(),submitting=ref(false),notice=ref(''),error=ref(false),automatic=ref(false)
+ const {job}=sharedWorkbenchSync
+ const automatic=ref(false),versionError=ref(false)
  const active=computed(()=>job.value?.state==='pending'||job.value?.state==='running')
- let jobChecking=false,inactive=false,startupChecks=0
+ let inactive=false,startupChecks=0
+ let lastJobId:string|undefined
  let startupTimer:ReturnType<typeof setTimeout>|undefined
- let disposed=false,checking=false,timer:ReturnType<typeof setTimeout>|undefined,failures=0,version:string|undefined,pending:string|undefined,attempted:string|undefined,publishing=false,requestKey:string|undefined
+ let disposed=false,checking=false,timer:ReturnType<typeof setTimeout>|undefined,failures=0,version:string|undefined,pending:string|undefined,attempted:string|undefined,publishing=false
  const controller=new AbortController(),session=captureSession()
  const minPollMs=isMobileQueryMode()?90000:60000
  let pollMs=minPollMs
@@ -28,23 +30,14 @@ export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false)
   else if(pending===attempted||!list.replica.value)return
   attempted=pending;pending=undefined;reloadRevision=list.replica.value?.revision;awaitingReload=true;list.reload()
  }
- // Job success is telemetry; only a published local revision invalidates queries.
- function accept(next:CollectedSyncJob){
-  job.value=next
+ // Short startup confirmations are telemetry only, never another sync submission.
+ watch(()=>job.value,next=>{
   clearTimeout(startupTimer)
-  if(next.state==='pending'&&startupChecks<3&&valid()&&visible()){
-   startupChecks++
-   startupTimer=setTimeout(()=>void pollJob(),2000)
+  if(next?.id!==lastJobId){lastJobId=next?.id;startupChecks=0}
+  if(next?.state==='pending'&&startupChecks<3&&valid()&&visible()){
+   startupChecks++;startupTimer=setTimeout(()=>void pollJob(),2000)
   }
-  if(next.state==='cancelled'){
-   error.value=false;notice.value='not_started'
-   return
-  }
-  if(next.state==='succeeded'||next.state==='failed'){
-   error.value=next.state==='failed'
-   notice.value=error.value?'sync_failed':'synced'
-  }else{error.value=false;notice.value=next.state==='pending'?'starting':'syncing'}
- }
+ },{immediate:true})
  function schedule(){clearTimeout(timer);if(valid()&&visible())timer=setTimeout(()=>void check(),Math.min(300000,pollMs*2**Math.min(failures,4)))}
  async function check(){
   if(!valid()||!visible()||checking)return
@@ -66,40 +59,28 @@ export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false)
 
    if(!valid())return
    failures=0
-   if(notice.value==='connection_retry'){if(job.value)accept(job.value);else{notice.value='';error.value=false}}
+   versionError.value=false
    flush();void pollJob()
   }catch(cause){
    if(!valid())return
    failures++;const status=(cause as {statusCode?:number;response?:{status?:number}})?.statusCode??(cause as {response?:{status?:number}})?.response?.status
    if(status===401||status===403){clearWorkbenchAccess();controller.abort();automatic.value=false;return}
-   notice.value='connection_retry';error.value=true
+   versionError.value=true
   }finally{checking=false;schedule()}
  }
  // Sync telemetry must never hold up local publication reads, even if it hangs or is denied.
  async function pollJob(){
-  if(!valid()||jobChecking||!job.value)return
-  if(!active.value)return
-  jobChecking=true;const polledId=job.value.id
-  try{
-   const next=await getCollectedSyncJob(polledId,controller.signal)
-   if(valid()&&job.value?.id===polledId){accept(next);flush()}
-  }catch{
-   if(valid()&&job.value?.id===polledId){notice.value='sync_unavailable';error.value=true}
-  }finally{jobChecking=false}
+  if(!valid()||!active.value)return
+  await sharedWorkbenchSync.poll();if(valid())flush()
  }
  async function request(){
-  if(!valid()||submitting.value)return
-  submitting.value=true;error.value=false;startupChecks=0
-  try{
-   const status=await getCollectedSyncStatus(controller.signal);if(!valid())return
-   if(!status.allowed||!status.enabled){notice.value='sync_unavailable';error.value=true;return}
-   requestKey??=createRequestId();const next=await requestCollectedSync(requestKey,controller.signal);if(!valid())return;accept(next);requestKey=undefined
-   flush();schedule()
-  }catch{if(valid()){error.value=true;notice.value='submit_failed'}}
-  finally{if(!disposed&&isCurrentSession(session))submitting.value=false}
+  if(!valid()||sharedWorkbenchSync.syncing.value)return false
+  const accepted=await sharedWorkbenchSync.request()
+  if(valid()){if(accepted){flush();schedule()}return accepted}
+  return false
  }
  function wake(){clearTimeout(timer);if(visible())void check()}
- const off=onSessionReset(()=>{controller.abort();clearTimeout(timer);clearTimeout(startupTimer);job.value=undefined;pending=undefined;notice.value='';automatic.value=false;submitting.value=false})
+ const off=onSessionReset(()=>{controller.abort();clearTimeout(timer);clearTimeout(startupTimer);pending=undefined;versionError.value=false;automatic.value=false})
  watch(list.disabled,(busy,wasBusy)=>{
   if(wasBusy&&!busy&&awaitingReload){
    // Retry on the next local check if the query failed and retained the old rows.
@@ -114,10 +95,10 @@ export function useWorkbenchRefresh(list:List,interacting:()=>boolean=()=>false)
  onMounted(()=>{
   document.addEventListener('visibilitychange',wake);window.addEventListener('online',wake);window.addEventListener('offline',wake)
   void check()
-  void (async()=>{try{const status=await getCollectedSyncStatus(controller.signal);if(valid()&&!job.value&&!submitting.value&&status?.allowed&&status.job)accept(status.job)}catch{/* Local lists remain usable when sync status is unavailable. */}})()
+  void sharedWorkbenchSync.observe()
  })
  onBeforeUnmount(()=>{disposed=true;controller.abort();clearTimeout(timer);clearTimeout(startupTimer);off();document.removeEventListener('visibilitychange',wake);window.removeEventListener('online',wake);window.removeEventListener('offline',wake)})
- const actions={request,syncing:computed(()=>active.value||submitting.value),notice:computed(()=>notice.value),error:computed(()=>error.value),automatic:computed(()=>automatic.value)}
+ const actions={request,syncing:sharedWorkbenchSync.syncing,notice:computed(()=>sharedWorkbenchSync.notice.value||(versionError.value?'connection_retry':'')),error:computed(()=>sharedWorkbenchSync.error.value||versionError.value),automatic:computed(()=>automatic.value)}
  provide(workbenchRefreshActions,actions)
  return actions
 }

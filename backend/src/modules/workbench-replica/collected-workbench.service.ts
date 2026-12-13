@@ -1,3 +1,4 @@
+import { mergeInventory } from './combined-inventory'
 import { VERSIONED_QUERY_CACHE_RETENTION_MS, localQueryCacheRetention } from './local-query-cache-policy'
 import {LocalDirectoryCache} from './local-directory-cache'
 import {localQueryRevision} from './local-query-revisions'
@@ -22,7 +23,7 @@ import { localSupplierSource } from './local-supplier-source'
 import { NativeSupplierContacts } from '../fop-data/native-supplier-contact'
 import type { FopSupplierContext } from '../fop-data/fop-realtime.types'
 import { KingdeeFopDataProvider } from '../fop-data/fop-kingdee.provider'
-import { inventoryPages, reservedInventoryRow, customerInventoryPages, inventoryMaterial } from '../fop-data/native-inventory'
+import { inventoryPages, reservedInventoryRow, selectedInventoryPages, customerInventoryPages, inventoryMaterial } from '../fop-data/native-inventory'
 import { persistedExceptionDisplaySql } from './persisted-exception-read'
 import { stockExceptionDisplay, canViewUnassignedStockExceptions } from './collected-stock-exceptions'
 import { usesReservedStock } from '../fop-data/procurement-demand'
@@ -133,6 +134,7 @@ export class CollectedWorkbenchService {
  private readonly analyticsReads=new ExceptionPageCache<Row[]>(()=>Date.now(),VERSIONED_QUERY_CACHE_RETENTION_MS,64)
  private readonly analyticsTrendReads=new ExceptionPageCache<Row[]>(()=>Date.now(),VERSIONED_QUERY_CACHE_RETENTION_MS,64)
  private readonly customerContributionReads=new ExceptionPageCache<Row[]>(()=>Date.now(),VERSIONED_QUERY_CACHE_RETENTION_MS,64)
+ private inventoryReads=new Map<string,Promise<unknown>>()
  private nativeInventory?: KingdeeFopDataProvider
  async supplierContacts(userId:string,query:FopSupplierContext,launch?:{contactVersion:string;purchaseOrderId?:string}):Promise<any>{
   const role:WorkbenchRole=query.context==='purchase_return'?query.workbenchRole:'procurement'
@@ -225,7 +227,36 @@ export class CollectedWorkbenchService {
   if(items.length>100)throw new ServiceUnavailableException({code:'fop_reserved_customers_search_required',message:'匹配客户超过100条，请输入更完整的客户名称或编码。'})
   return {items,total:items.length}
  }
- async inventory(userId:string,query:Row,kind:'reserved'|'current'){
+ async combinedInventory(userId:string,query:Row){
+  if(!query.orderIds?.length&&!query.search?.trim()&&!query.customerSearch?.trim())throw new BadRequestException('Enter a customer or SKU')
+  const role=query.workbenchRole??(query.queue==='procurement'?'procurement':'sales')
+  const initial=await this.context(userId,role,query)
+  const currentQuery={orderSource:query.orderSource,orderIds:query.orderIds,workbenchRole:role,warehouseCode:query.warehouseCode,customerSearch:query.customerSearch,search:query.search,mode:query.orderIds?.length?'selected':'search'}
+  const responses=await Promise.allSettled([
+   this.inventory(userId,{...query,workbenchRole:role},'reserved',true),
+   query.orderIds?.length||query.search?.trim()?this.inventory(userId,currentQuery,'current',true):Promise.reject(new BadRequestException({code:'inventory_sku_required'})),
+  ])
+  for(const r of responses)if(r.status==='rejected'&&[401,403].includes(r.reason?.getStatus?.()))throw r.reason
+  const latest=await this.context(userId,role,query)
+  if(initial.signature!==latest.signature)throw new ForbiddenException('Inventory permission changed')
+  const result=(i:number)=>responses[i].status==='fulfilled'?(responses[i] as PromiseFulfilledResult<any>).value:undefined
+  const failure=(i:number)=>responses[i].status==='rejected'?((responses[i] as PromiseRejectedResult).reason?.getResponse?.()?.code??'inventory_query_failed'):null
+  const reserved=result(0),current=result(1)
+  // The source returns names only. Resolve against the whole company, not just visible stock rows.
+  const identities:Row[]=reserved?.items?.length||current?.items?.length?await this.db.query("SELECT source_id,raw->>'number' code,raw->>'name' name FROM hz_fop_collected_customer_registrations WHERE batch_id=$1 AND company_id=$2",[initial.batch.id,initial.batch.company_id]):[]
+  const resolvedCurrent=(current?.items??[]).map((r:Row)=>{
+   if(!r.customer||r.customer.id)return r
+   const matches=identities.filter(c=>c.name===r.customer.name)
+   return {...r,customer:{...r.customer,id:matches.length===1?matches[0].source_id:'unresolved:'+r.id}}
+  })
+  const items=mergeInventory(reserved?.items??[],resolvedCurrent).map(row=>{
+   if(row.pool==='public'||row.pool==='unknown')return row
+   const customers=identities.filter(c=>c.source_id===row.customerId)
+   return customers.length===1?{...row,customerName:customers[0].name||row.customerName,customerCode:customers[0].code||row.customerCode}:row
+  })
+  return {items,total:items.length,owners:reserved?.owners??[],refreshedAt:new Date().toISOString(),reservedAt:reserved?.asOf??null,currentAt:current?.asOf??null,errors:{reserved:failure(0),current:failure(1)},source:'fop'}
+ }
+ async inventory(userId:string,query:Row,kind:'reserved'|'current',complete=false){
   const role:WorkbenchRole=query.workbenchRole??(kind==='current'?(query.queue==='shipping'?'warehouse':'allocation'):(query.queue==='procurement'?'procurement':'sales'))
   const c=await this.context(userId,role,query)
   if(this.config.get('FOP_MANUAL_INVENTORY_ENABLED')!=='true')throw new ServiceUnavailableException({code:'fop_feature_not_configured',message:'库存查询暂不可用'})
@@ -243,7 +274,13 @@ export class CollectedWorkbenchService {
   if(query.customerId&&!customers.has(query.customerId))throw new ForbiddenException('Customer outside current scope')
   this.nativeInventory??=new KingdeeFopDataProvider(this.config)
   let requests=0
-  const read=(k:'reserved'|'current',body:unknown)=>{if(++requests>20)throw new BadRequestException({code:'fop_inventory_result_too_large',message:'请缩小库存查询范围'});return this.nativeInventory!.queryManualInventory(k,body)}
+  const read=(k:'reserved'|'current',body:unknown)=>{
+   if(++requests>20)throw new BadRequestException({code:'fop_inventory_result_too_large',message:'请缩小库存查询范围'})
+   const key=JSON.stringify([c.batch.company_id,k,body])
+   let pending=this.inventoryReads.get(key)
+   if(!pending){pending=this.nativeInventory!.queryManualInventory(k,body).finally(()=>this.inventoryReads.delete(key));this.inventoryReads.set(key,pending)}
+   return pending
+  }
   const orgNumber=this.config.get<string>('FOP_KINGDEE_INVENTORY_ORG_NUMBER')
   if(!orgNumber)throw new ServiceUnavailableException('Inventory company is not configured')
   let items:Row[]
@@ -260,8 +297,8 @@ export class CollectedWorkbenchService {
     const skus=new Set<string>(selected?selected.flatMap(r=>query.orderSource==='stock'?(r.display.items??[]).map((l:Row)=>l.sku).filter(Boolean):(r.raw.hzkj_orders_billentry??[]).map((l:Row)=>l.hzkj_local_sku?.number??l.hzkj_local_sku_number).filter(Boolean)):[query.search.trim()])
     if(selected&&!skus.size)throw new BadRequestException('Selected orders have no SKU')
     if(skus.size>20)throw new BadRequestException({code:'fop_inventory_result_too_large',message:'请减少所选商品后查询库存'})
-    items=[]
-    for(const sku of skus)items.push(...await customerInventoryPages(read,sku,!!selected))
+    items=selected?await selectedInventoryPages(read,[...skus]):await customerInventoryPages(read,query.search.trim(),false)
+    if(selected&&query.search?.trim())items=items.filter(r=>[r.sku,r.name].some(v=>String(v??'').toLowerCase().includes(query.search.trim().toLowerCase())))
     if(query.customerSearch)items=items.filter(r=>(r.customer?.name??'公共库存').toLowerCase().includes(query.customerSearch.trim().toLowerCase()))
     if(query.warehouseCode){
      const names:Record<string,string[]>={HZ:['HangZhou','杭州仓','杭州'],SZ:['ShenZhen','深圳仓','深圳']}
@@ -283,7 +320,7 @@ export class CollectedWorkbenchService {
   if(kind==='reserved'&&query.warehouseCode)items=items.filter(r=>warehouseCodes(query.warehouseCode).includes(r.warehouseCode))
   items.sort((a,b)=>String(a.customerId??'').localeCompare(String(b.customerId??''))||a.sku.localeCompare(b.sku)||String(a.warehouseCode??a.warehouse??'').localeCompare(String(b.warehouseCode??b.warehouse??''))||a.id.localeCompare(b.id))
   const page=query.page??1,pageSize=query.pageSize??50,asOf=new Date().toISOString()
-  return {items:items.slice((page-1)*pageSize,page*pageSize),total:items.length,page,pageSize,source:'fop',asOf,refreshedAt:asOf,customerId:query.customerId??null,owners:members.map(m=>({id:m.employeeId,name:m.name,englishName:m.englishName}))}
+  return {items:complete?items:items.slice((page-1)*pageSize,page*pageSize),total:items.length,page,pageSize,source:'fop',asOf,refreshedAt:asOf,customerId:query.customerId??null,owners:members.map(m=>({id:m.employeeId,name:m.name,englishName:m.englishName}))}
  }
  private resourceSignature(c:Awaited<ReturnType<CollectedWorkbenchService['context']>>,resource:ReadResource){return JSON.stringify([c.authorizationSignature??c.signature,localResourceVersion(c.batch,resource)])}
  private listReader(userId:string,role:WorkbenchRole,c:Awaited<ReturnType<CollectedWorkbenchService['context']>>,query:Row){

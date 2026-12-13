@@ -137,6 +137,7 @@ export interface StoreLead {
   leadType?: 'manual' | 'import' | 'automatic'
   registeredOn?: string
   contactedOn?: string | null
+  departmentName?: string | null
   ownerName?: string
   registrarName?: string
   city?: string
@@ -462,11 +463,12 @@ export const autoflowApi = {
   getLeads(status?: LeadStatus, page = 1, pageSize = 100): Promise<PaginatedResult<StoreLead>> {
     return api.get('/autoflow/leads', { params: { status, page, pageSize } })
   },
-  listRegisteredLeads(params: {page:number;pageSize:number;search?:string;status?:string;leadType?:string;sortBy?:'registeredOn'|'contactedOn';sortDirection?:'asc'|'desc'}): Promise<PaginatedResult<StoreLead>> {
+  listRegisteredLeads(params: {page:number;pageSize:number;search?:string;department?:string;status?:string;leadType?:string;sortBy?:'registeredOn'|'contactedOn';sortDirection?:'asc'|'desc'}): Promise<PaginatedResult<StoreLead>> {
     return api.get('/autoflow/leads', {params})
   },
   registerLead(data: RegisterLeadInput): Promise<StoreLead> { return api.post('/autoflow/leads', data) },
   importLeads(file: File): Promise<LeadImportResult> { const data=new FormData();data.append('file',file);return api.post('/autoflow/leads/import',data,{headers:{'Content-Type':'multipart/form-data'},timeout:120000}) },
+  registrationContext: () => api.get<never, {userId:string;ownerName:string;departmentName:string|null}>('/autoflow/leads/registration-context'),
   leadImportTemplate(): Promise<Blob> {return api.get('/autoflow/leads/import-template',{responseType:'blob'})},
   getLead(id: string): Promise<StoreLead> {
     return api.get(`/autoflow/leads/${id}`)

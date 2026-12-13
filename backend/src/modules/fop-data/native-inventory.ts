@@ -57,3 +57,17 @@ export async function customerInventoryPages(read: InventoryRead, materialCode: 
  }
  throw Error('Inventory result too large; narrow customer or SKU')
 }
+
+/** Independent SKUs may overlap; cursor pages within each SKU remain sequential. */
+export async function selectedInventoryPages(read:InventoryRead, skus:string[]) {
+ const results:Row[][]=new Array(skus.length);let next=0,failed=false,failure:unknown
+ await Promise.all(Array.from({length:Math.min(3,skus.length)},async()=>{
+  while(!failed){
+   const index=next++;if(index>=skus.length)return
+   try{results[index]=await customerInventoryPages(read,skus[index],true)}
+   catch(error){failed=true;failure=error}
+  }
+ }))
+ if(failed)throw failure
+ return results.flat()
+}

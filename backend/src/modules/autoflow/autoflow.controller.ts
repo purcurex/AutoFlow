@@ -154,6 +154,9 @@ export class AutoflowController {
     return this.autoflowService.registerLead(req.user!.userId, body)
   }
 
+  @Get('leads/registration-context')
+  registrationContext(@Request() req: ExpressRequest) { return this.autoflowService.registrationContext(req.user!.userId) }
+
   @Get('leads/import-template')
   async leadImportTemplate() {
     return new StreamableFile(await leadTemplate(), {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',disposition:'attachment; filename="lead-registration.xlsx"'})

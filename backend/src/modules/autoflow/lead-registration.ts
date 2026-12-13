@@ -13,6 +13,10 @@ export async function leadTemplate() {
  for(let row=2;row<=1001;row++)sheet.getCell(row,6).dataValidation={type:'list',allowBlank:true,showErrorMessage:true,errorStyle:'stop',errorTitle:'产品分类无效',error:'请选择列表中的产品分类',formulae:['"'+LEAD_PRODUCT_CATEGORIES.map(c=>c.name).join(',')+'"']}
  sheet.getColumn('whatsapp').numFmt='@';
  sheet.getColumn('registeredOn').numFmt='yyyy-mm-dd';sheet.getColumn('contactedOn').numFmt='yyyy-mm-dd';
+ const help=book.addWorksheet('填写说明');help.getColumn(1).width=100;
+ help.addRow(['线索导入说明']);help.addRow(['业务员、业务部门由实际导入时的登录账号及本地员工归属自动确定，无需填写；自行添加的归属列不生效。']);
+ help.addRow(['登记人记录实际导入账号。模板可共用，下载模板的账号不会决定导入归属。']);
+ help.getColumn(1).alignment={wrapText:true,vertical:'middle'};help.getRow(1).font={bold:true};help.getRow(2).height=44;
  return Buffer.from(await book.xlsx.writeBuffer())
 }
 export async function readLeadWorkbook(buffer: Buffer) {

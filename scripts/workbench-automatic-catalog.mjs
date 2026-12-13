@@ -94,7 +94,7 @@ export async function runAutomaticCatalogues({config,db,batchId,prepared,enabled
  }
  if(fatal)throw fatal
  }
- if(enabled()&&!getSourceBlock())reports.push(await compensateDispatches({config,db,batchId,query:prepared.query,enabled:()=>enabled()&&!getSourceBlock()}))
+ if(enabled()&&!getSourceBlock())reports.push(await compensateDispatches({config,db,batchId,query:prepared.query,manual,enabled:()=>enabled()&&!getSourceBlock()}))
  // Rebuild once per catalogue cycle, including dirty sources left by interrupted publication.
  const [{count}]=await db.query('SELECT count(*)::int count FROM hz_fop_relation_dirty_sources WHERE batch_id=$1',[batchId]);
  if(changed||count||b.metadata?.catalogPartialPublication){

@@ -3,6 +3,15 @@ import { i18n } from './index'
 
 /** UI-owned labels only; business names and user content remain unchanged. */
 const english: Record<string, string> = {
+  "未设置": "Not set",
+  "已绑定 FOP 客户": "Linked to FOP customer",
+  "编码待补齐": "Code pending",
+  "关联待核查": "Link needs review",
+  "客户编码 / 客户名称": "Customer code / name",
+  "搜索客户名称 / 业务员 / 编码": "Customer / salesperson / code",
+  "客户名称 / 业务员 / 店铺 / 国家 / 产品分类": "Customer / salesperson / store / country / category",
+  "搜索客户名称 / 业务员 / 单号": "Customer / salesperson / number",
+  "全部业务部门": "All sales departments",
   "注册时间": "Registered at",
   "最近同步": "Last synced",
   "刷新": "Refresh",

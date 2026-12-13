@@ -7,7 +7,7 @@ const api = vi.hoisted(() => ({ options: vi.fn(), list: vi.fn(), get: vi.fn(), c
 vi.mock('@/api/opportunities', async importOriginal => ({ ...await importOriginal<any>(), opportunitiesApi: api }))
 vi.mock('@/mocks/crm', () => ({ crmMockOpportunitiesApi: api, isCrmMockId: () => false }))
 vi.mock('@/components/layout', () => ({ AppLayout: { template: '<main><slot /></main>' } }))
-const options = { stages: [{ value: 'first', label: '初步接触' }, { value: 'negotiation', label: '洽谈中' }], dailyVolumes: [{ value: 'ten', label: '1-10' }, { value: 'twenty', label: '11-20' }, { value: 'fifty', label: '20-50' }, { value: 'more', label: '50以上' }], countries: [{ value: 'US', label: '美国' }], currency: 'USD' }
+const options = { operator:{userId:'current',ownerName:'王明',departmentName:'业务一部'}, stages: [{ value: 'first', label: '初步接触' }, { value: 'negotiation', label: '洽谈中' }], dailyVolumes: [{ value: 'ten', label: '1-10' }, { value: 'twenty', label: '11-20' }, { value: 'fifty', label: '20-50' }, { value: 'more', label: '50以上' }], countries: [{ value: 'US', label: '美国' }], currency: 'USD' }
 const row = { id: 'o1', number: 'SJ001', customerName: '客户甲', ownerName: '业务员甲', ownerUserId: 'u1', status: 'draft', stage: 'first', dailyVolume: 'ten', monthlyAmount: null, currency: 'USD', country: 'US', registeredOn: '2026-11-18', version: 2, canEdit: true, canDelete: true, followUps: [] }
 async function setup(kind: 'list' | 'detail' | 'button', path = '/opportunities') {
  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }] })
@@ -17,6 +17,21 @@ async function setup(kind: 'list' | 'detail' | 'button', path = '/opportunities'
  await flushPromises(); return { wrapper, router }
 }
 beforeEach(() => { vi.clearAllMocks(); api.customers.mockResolvedValue({items:[],total:0,page:1,pageSize:30}); api.options.mockResolvedValue(options); api.list.mockResolvedValue({ items: [row], total: 1, page: 1, pageSize: 20, owners: [{ id: 'u1', name: '业务员甲' }] }); api.get.mockResolvedValue(row) })
+it.each(['list','detail'] as const)('shows FOP customer code with an accessible bound mark in %s',async(kind)=>{
+ const bound={...row,number:'SJ20261207LEGACY',customerId:'c1',customerNumber:'HZ000539',localCustomerCode:'SJ000001',customerBindingStatus:'bound'}
+ api.get.mockResolvedValue(bound);api.list.mockResolvedValue({items:[bound],total:1,owners:[]})
+ const {wrapper:w}=await setup(kind,kind==='detail'?'/opportunities/o1':'/opportunities')
+ expect(w.get('[data-test="customer-code"]').text()).toContain('HZ000539')
+ expect(w.get('[aria-label="已绑定 FOP 客户"]').text()).toBe('✓')
+ expect(w.text()).not.toContain('SJ20261207LEGACY');w.unmount()
+})
+it('shows the persisted local code without a bound mark before binding',async()=>{
+ api.get.mockResolvedValue({...row,number:'SJ20261207LEGACY',localCustomerCode:'SJ000493',customerBindingStatus:'unbound'})
+ const {wrapper:w}=await setup('detail','/opportunities/o1')
+ expect(w.get('[data-test="customer-code"]').text()).toContain('SJ000493')
+ expect(w.find('[aria-label="已绑定 FOP 客户"]').exists()).toBe(false)
+ expect(w.text()).not.toContain('SJ20261207LEGACY');w.unmount()
+})
 describe('opportunity workflows', () => {
  it('explains an existing lead conversion without misreporting it as a stale form',()=>{expect(opportunityError({statusCode:409,message:'该线索已生成商机，请打开原商机变更客户关联'})).toBe('该线索已生成商机，请打开原商机变更客户关联')})
  it('preserves empty optional text as strings while keeping unknown amounts null', () => { expect(opportunityPayload({ customerName: ' 客户甲 ', monthlyAmount: '', mainProducts: null, city: null, businessScope: null, whatsapp: null, storeUrl: null, currentFollowUp: null, nextFollowUpPlan: null, problemFeedback: null } as any)).toEqual(expect.objectContaining({ customerName: '客户甲', monthlyAmount: null, mainProducts: '', city: '', businessScope: '', whatsapp: '', storeUrl: '', currentFollowUp: '', nextFollowUpPlan: '', problemFeedback: '' })) })
@@ -92,4 +107,25 @@ it('cancels detail-to-detail navigation before changing the address when unsaved
  expect((w.get('[name="customerName"]').element as HTMLInputElement).value).toBe('Unsaved customer')
  expect(api.get).toHaveBeenCalledTimes(1)
  w.unmount();confirm.mockRestore()
+})
+
+it('shows logged in ownership for new opportunities and preserves existing ownership on edit',async()=>{
+ const {wrapper}=await setup('detail','/opportunities/new')
+ expect((wrapper.get('[aria-label="业务员"]').element as HTMLInputElement).value).toBe('王明')
+ expect((wrapper.get('[aria-label="业务部门"]').element as HTMLInputElement).value).toBe('业务一部')
+ expect(wrapper.get('[aria-label="业务员"]').attributes('readonly')).toBeDefined();wrapper.unmount()
+ const {wrapper:edit}=await setup('detail','/opportunities/o1')
+ expect((edit.get('[aria-label="业务员"]').element as HTMLInputElement).value).toBe('业务员甲');edit.unmount()
+})
+
+it('replaces salesperson selection with four departments and preserves filters for export',async()=>{
+ const {wrapper:w}=await setup('list')
+ expect(w.find('select[aria-label="业务员"]').exists()).toBe(false)
+ const department=w.get('select[aria-label="业务部门"]')
+ expect(department.findAll('option').map(o=>o.text())).toEqual(['营销中心','业务一部','业务二部','业务三部','业务四部'])
+ await department.setValue('业务二部');await flushPromises()
+ await w.get('input[aria-label="搜索商机"]').setValue('Wendy');await w.get('form').trigger('submit');await flushPromises()
+ expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({search:'Wendy',department:'业务二部',page:1}))
+ api.export.mockRejectedValue(new Error('test'));await w.get('[data-test="export"]').trigger('click');await flushPromises()
+ expect(api.export).toHaveBeenLastCalledWith(expect.objectContaining({search:'Wendy',department:'业务二部'}));w.unmount()
 })

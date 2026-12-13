@@ -1,3 +1,4 @@
+import { readCrmOwnership, matchCrmOwners } from '../users/crm-ownership'
 import { readLeadWorkbook } from './lead-registration'
 import { normalizeDomain } from '../discovery/discovery-normalizer'
 import { readBusinessOwners } from '../users/business-data-access'
@@ -293,6 +294,20 @@ export class AutoflowService {
     })
   }
 
+  async registrationContext(actorId:string) {
+    await readBusinessOwners(this.dataSource,actorId)
+    return (await readCrmOwnership(this.dataSource,[actorId])).get(actorId)
+  }
+
+  private async leadOwnership(leads:LeadEntity[]) {
+    const directory=await readCrmOwnership(this.dataSource,leads.flatMap(lead=>[lead.ownerUserId,lead.registrarUserId||lead.ownerUserId]))
+    return leads.map(lead=>({...this.mapLead(lead),
+      ownerName:directory.get(lead.ownerUserId)?.ownerName||lead.owner?.username||'',
+      departmentName:directory.get(lead.ownerUserId)?.departmentName||null,
+      registrarName:directory.get(lead.registrarUserId||lead.ownerUserId)?.ownerName||'',
+    }))
+  }
+
   async registerLead(ownerUserId: string, data: RegisterLeadDto, leadType: 'manual' | 'import' = 'manual') {
     await readBusinessOwners(this.dataSource, ownerUserId)
     return this.persistRegisteredLead(ownerUserId, data, leadType)
@@ -364,15 +379,17 @@ export class AutoflowService {
         { workflowRunId: query.workflowRunId },
       )
     }
+    const directory=query.department||query.search?.trim()?await readCrmOwnership(this.dataSource,owners.ids):new Map()
+    if(query.department) builder.andWhere('lead.owner_user_id = ANY(:departmentOwnerIds::uuid[])',{departmentOwnerIds:matchCrmOwners(directory,{department:query.department})})
     if (query.search?.trim()) {
       builder.andWhere(
-        '(lead.brand_name ILIKE :search OR lead.domain ILIKE :search OR lead.country ILIKE :search OR lead.category ILIKE :search)',
-        { search: `%${query.search.trim()}%` },
+        '(lead.brand_name ILIKE :search OR lead.domain ILIKE :search OR lead.country ILIKE :search OR lead.category ILIKE :search OR lead.owner_user_id = ANY(:matchingOwnerIds::uuid[]))',
+        { search: `%${query.search.trim().replace(/[\\%_]/g,'\\$&')}%`,matchingOwnerIds:matchCrmOwners(directory,{search:query.search}) },
       )
     }
 
     const [items, total] = await builder.getManyAndCount()
-    return { items: items.map((lead) => this.mapLead(lead)), total, page, pageSize }
+    return { items: await this.leadOwnership(items), total, page, pageSize }
   }
 
   async getLead(ownerUserId: string, id: string): Promise<StoreLead> {
@@ -386,7 +403,8 @@ export class AutoflowService {
       where: { leadId: id, ownerUserId: owners.filter },
       order: { calculatedAt: 'DESC' },
     })
-    return this.mapLead(lead, latestScore?.reasons || null)
+    const [ownership]=await this.leadOwnership([lead])
+    return {...this.mapLead(lead, latestScore?.reasons || null),ownerName:ownership.ownerName,departmentName:ownership.departmentName,registrarName:ownership.registrarName}
   }
 
   async analyzeLeadContacts(ownerUserId: string, id: string): Promise<StoreLead> {

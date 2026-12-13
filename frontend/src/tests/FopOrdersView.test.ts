@@ -1,3 +1,4 @@
+import StockInventoryDialog from '@/components/autoflow/StockInventoryDialog.vue'
 vi.mock('@/api/workbench-replica', () => ({ getWorkbenchQueryVersion: vi.fn().mockResolvedValue({available:false,pollAfterMs:5000}), getWorkbenchReplicaStatus: vi.fn().mockResolvedValue({ readMode: 'live' }), requestWorkbenchReplicaSync: vi.fn(), getWorkbenchReplicaJob: vi.fn() }))
 import { useWorkbenchAccess, clearWorkbenchAccess } from '@/composables/useWorkbenchAccess'
 import { matchesTaskStatus } from '@/utils/workbench-status'
@@ -15,7 +16,6 @@ import { invalidateSession } from '@/utils/session'
 import OrderApprovalDialog from '@/components/autoflow/OrderApprovalDialog.vue'
 import WorkbenchTaskHeading from '@/components/autoflow/WorkbenchTaskHeading.vue'
 import { previewOrderApproval, submitOrderApproval } from '@/api/fop-approvals'
-import AllocationInventoryDialog from '@/components/autoflow/AllocationInventoryDialog.vue'
 vi.mock('@/api/allocation-inventory', () => ({ getAllocationInventory: vi.fn(async () => ({ items: [], total: 0, page: 1, pageSize: 50, asOf: '2026-10-28T01:00:00Z', source: 'mock' })) }))
 vi.mock('@/api/fop-stock', () => ({ getStockInventory: vi.fn(async () => ({ items: [], total: 0, page: 1, pageSize: 50, refreshedAt: '2026-12-06T00:00:00Z', source: 'fop' })) }))
 vi.mock('@/api/fop-approvals', () => ({ previewOrderApproval: vi.fn(), submitOrderApproval: vi.fn() }))
@@ -244,7 +244,7 @@ describe('fulfillment order list', () => {
     expect(wrapper.get('tbody tr').findAll('td')).toHaveLength(columnCount)
     expect(wrapper.findAll('tfoot th,tfoot td').reduce((sum,cell)=>sum+Number(cell.attributes('colspan')||1),0)).toBe(columnCount)
     expect(wrapper.find('[data-testid="open-approval"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="open-inventory"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="open-reserved-inventory"]').exists()).toBe(true)
     expect(get).toHaveBeenLastCalledWith(expect.objectContaining({ queue, completed: true, timeRange: '3m', sortBy: 'consumerPaidAt', sortOrder: 'desc' }), expect.any(AbortSignal))
     await wrapper.get(`select[aria-label="${rangeLabel}"]`).setValue('1m'); await flushPromises()
     expect(router.currentRoute.value.query).toMatchObject({ queue: 'completed', timeRange: '1m' })
@@ -301,15 +301,15 @@ describe('fulfillment order list', () => {
   })
   it.each([['allocation', 'allocation'], ['shipping', 'warehouse']] as const)('opens inventory from %s with selected orders and clears it on navigation', async (queue, role) => {
     const { wrapper, router } = await setup(`?queue=${queue}`, role)
-    await wrapper.get('[data-testid="open-inventory"]').trigger('click')
-    expect(wrapper.getComponent(AllocationInventoryDialog).props()).toMatchObject({ orderIds: [], queue })
-    wrapper.getComponent(AllocationInventoryDialog).vm.$emit('close'); await flushPromises()
+    await wrapper.get('[data-testid="open-reserved-inventory"]').trigger('click')
+    expect(wrapper.getComponent(StockInventoryDialog).props()).toMatchObject({ orderIds: undefined, orderSource: 'fulfillment' })
+    wrapper.getComponent(StockInventoryDialog).vm.$emit('close'); await flushPromises()
     const row = mockFopOrders.find(o => orders.matchesFopQueue(o, queue))!
     await wrapper.findAll('tbody input.order-checkbox')[0]!.setValue(true)
-    await wrapper.get('[data-testid="open-inventory"]').trigger('click')
-    expect(wrapper.getComponent(AllocationInventoryDialog).props()).toMatchObject({ orderIds: [row.id], queue })
+    await wrapper.get('[data-testid="open-reserved-inventory"]').trigger('click')
+    expect(wrapper.getComponent(StockInventoryDialog).props()).toMatchObject({ orderIds: [row.id], orderSource: 'fulfillment' })
     await router.push(`/workbench/${role}?queue=${queue}&warehouseCode=SZ`); await flushPromises()
-    expect(wrapper.findComponent(AllocationInventoryDialog).exists()).toBe(false)
+    expect(wrapper.findComponent(StockInventoryDialog).exists()).toBe(false)
   })
   it.each([['unpaid', 'sales'], ['review', 'sales'], ['exceptions', 'sales'], ['dispatch', 'dispatch'], ['procurement', 'procurement'], ['procurement_shipping', 'procurement'], ['allocation', 'allocation'], ['allocation_review', 'allocation'], ['shipping', 'warehouse']] as const)('clears an applied search in %s automatically while retaining other filters', async (queue, role) => {
     const source = mockFopOrders.find(o => orders.matchesFopQueue(o, queue))!

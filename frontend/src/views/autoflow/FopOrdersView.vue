@@ -28,7 +28,6 @@ import { exportFopOrders, fopExportError } from '@/api/fop-order-export'
 import { downloadBlob } from '@/utils/export'
 import { formatKnownCurrency } from '@/utils/currency'
 import StockInventoryDialog from '@/components/autoflow/StockInventoryDialog.vue'
-import AllocationInventoryDialog from '@/components/autoflow/AllocationInventoryDialog.vue'
 import SupplierFollowUpDialog from '@/components/autoflow/SupplierFollowUpDialog.vue'
 import WorkbenchListActions from '@/components/autoflow/WorkbenchListActions.vue'
 import WorkbenchStatusBadge from '@/components/autoflow/WorkbenchStatusBadge.vue'
@@ -95,7 +94,6 @@ const shippingCountryCode = computed(() => queue.value === 'review' ? normalizeS
 const shippingCountries = computed(() => [...new Set((data.value?.shippingCountries ?? []).map(normalizeShippingCountry).filter((code): code is string => code !== null))].sort())
 const countryFlag = (code: string) => String.fromCodePoint(...[...code].map(char => 127397 + char.charCodeAt(0)))
 const selectedOrders = ref<string[]>([])
-const inventoryOrderIds = ref<string[]>()
 const reservedInventoryOpen=ref(false)
 const reservedInventoryOrderIds=ref<string[]>([])
 const approvalOrderIds = ref<string[]>()
@@ -155,7 +153,7 @@ async function exportOrders(mode: 'selected' | 'filtered') {
   }
 }
 const offSession = onSessionReset(() => {
-  listController?.abort(); inventoryOrderIds.value = undefined; reservedInventoryOpen.value=false; clearApproval(); approvalNeedsRefresh = false; cancelExport(); selectedOrders.value = []; recipientOrderId.value = undefined; data.value = undefined; requestId++ })
+  listController?.abort(); reservedInventoryOpen.value=false; clearApproval(); approvalNeedsRefresh = false; cancelExport(); selectedOrders.value = []; recipientOrderId.value = undefined; data.value = undefined; requestId++ })
 const pageSelected = computed(() => !!data.value?.items.length && data.value.items.every(row => selectedOrders.value.includes(row.id)))
 function togglePage(checked: boolean) { selectedOrders.value = checked ? data.value?.items.map(row => row.id) ?? [] : [] }
 const isAllocation = computed(() => queue.value === 'allocation' || queue.value === 'allocation_review')
@@ -395,7 +393,7 @@ function syncLocalStatus() {
   currentTime.value = Date.now()
   online.value = navigator.onLine
 }
-watch(() => route.fullPath, () => { inventoryOrderIds.value = undefined; reservedInventoryOpen.value=false; cancelExport(); void load(true) }, { immediate: true })
+watch(() => route.fullPath, () => { reservedInventoryOpen.value=false; cancelExport(); void load(true) }, { immediate: true })
 watch(() => props.searchRecovery, (next, previous) => {
   if (!next && previous?.from === route.fullPath) {
     busy.value = false
@@ -507,7 +505,7 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
 
 <template>
   <div class="fulfillment-page" :aria-busy="busy">
-      <WorkbenchTaskHeading :retry-after-ms="retryAfterMs" :data-availability="data?.dataAvailability" :replica="data?.replica" :sync-disabled="busy || !!exporting || !!approvalOrderIds || !!inventoryOrderIds || reservedInventoryOpen || !!recipientOrderId || !!followUpOrder || !!sourceSelection" @replica-synced="reloadReplica" class="list-heading" :title="completed ? completedNames[role][zh ? 0 : 1] : (queue ? labels[queue] : text('履约订单', 'Fulfillment orders')) + (queue && !['exceptions', 'allocation_review', 'procurement_shipping'].includes(queue) ? text('清单', ' orders') : '')" :description="completed ? role === 'sales' ? text('单据状态为已审核的履约订单，默认按客户付款时间查询近一月。', 'Approved fulfillment orders, defaulting to the last month by customer payment time.') : undefined : queue ? descriptions[queue] : undefined"></WorkbenchTaskHeading><LocalQueryNotice :visible="!!error && !!data" />
+      <WorkbenchTaskHeading :retry-after-ms="retryAfterMs" :data-availability="data?.dataAvailability" :replica="data?.replica" :sync-disabled="busy || !!exporting || !!approvalOrderIds || reservedInventoryOpen || !!recipientOrderId || !!followUpOrder || !!sourceSelection" @replica-synced="reloadReplica" class="list-heading" :title="completed ? completedNames[role][zh ? 0 : 1] : (queue ? labels[queue] : text('履约订单', 'Fulfillment orders')) + (queue && !['exceptions', 'allocation_review', 'procurement_shipping'].includes(queue) ? text('清单', ' orders') : '')" :description="completed ? role === 'sales' ? text('单据状态为已审核的履约订单，默认按客户付款时间查询近一月。', 'Approved fulfillment orders, defaulting to the last month by customer payment time.') : undefined : queue ? descriptions[queue] : undefined"></WorkbenchTaskHeading><LocalQueryNotice :visible="!!error && !!data" />
       <p v-if="queue === 'shipping' && warehouseStage === 'pending_review'" class="read-only-note">{{ text('已齐套未审核已归入配货工作台。', 'Allocation approval is tracked in the Allocation Workbench.') }} <button class="clear-selection" @click="navigate({ warehouseStage: undefined, page: 1 })">{{ text('查看待出库清单', 'View pending outbound') }}</button></p>
       <p v-if="copyMessage" class="copy-feedback" role="status">{{ copyMessage }}</p>
       <section class="list-panel">
@@ -552,8 +550,7 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
         </div>
         <WorkbenchListActions :selected-count="selectedOrders.length" @clear="selectedOrders = []">
           <button v-if="approvalQueue && !isMobilePath(route.path)" type="button" class="workbench-button workbench-primary" data-testid="open-approval" :disabled="busy || !online || !hasApprovableSelection || !data || !!approvalOrderIds" @click="openApproval">{{ text('审核', 'Approve') }}</button>
-          <button type="button" class="workbench-button" data-testid="open-inventory" :disabled="busy || !online || !data" @click="inventoryOrderIds = [...selectedOrders]"><PackageSearch :size="15" />{{ text('查询即时库存', 'Current inventory') }}</button>
-          <button type="button" class="workbench-button" :disabled="busy || !online" data-testid="open-reserved-inventory" @click="reservedInventoryOrderIds=[...selectedOrders]; reservedInventoryOpen=true"><PackageSearch :size="15"/>{{text('查询备货库存','Reserved inventory')}}</button>
+          <button type="button" class="workbench-button" :disabled="busy || !online" data-testid="open-reserved-inventory" @click="reservedInventoryOrderIds=[...selectedOrders]; reservedInventoryOpen=true"><PackageSearch :size="15"/>{{text('库存查询','Inventory lookup')}}</button>
           <ProductExpansionButton :expanded="allProductsExpanded" :disabled="busy || !hasExpandableProducts" @toggle="toggleAllProducts" />
           <template #pagination><WorkbenchPagination :total="data?.total" :page="page" :page-size="pageSize" :pages="pageCount" :disabled="busy || !data" @page="navigate({ page: $event })" @page-size="navigate({ pageSize: $event, page: 1 })" /></template>
         </WorkbenchListActions>
@@ -665,8 +662,7 @@ const { expandedProductIds, hasExpandableProducts, allProductsExpanded, setProdu
     <ProcurementSourceDetailsDialog v-if="sourceDetails" :source="sourceDetails.source" :order-number="sourceDetails.orderNumber" @close="sourceSelection = undefined" />
     <RecipientDetailsDialog v-if="recipientOrder?.shippingRecipient" :recipient="recipientOrder.shippingRecipient" :country-code="recipientOrder.shippingCountryCode" :order-number="recipientOrder.orderNumber" @close="recipientOrderId = undefined" />
     <OrderApprovalDialog v-if="approvalOrderIds && approvalQueue" :queue="approvalQueue" :order-ids="approvalOrderIds" @close="closeApproval" @completed="approvalCompleted" />
-      <StockInventoryDialog v-if="reservedInventoryOpen" order-source="fulfillment" :order-ids="reservedInventoryOrderIds.length ? reservedInventoryOrderIds : undefined" :workbench-role="role" :department-id="departmentId || undefined" @close="reservedInventoryOpen=false" />
-      <AllocationInventoryDialog :workbench-role="role" v-if="inventoryOrderIds" :order-ids="inventoryOrderIds" :queue="queue === 'shipping' ? 'shipping' : 'allocation'" :warehouse-code="warehouseCode || undefined" @close="inventoryOrderIds = undefined" />
+      <StockInventoryDialog v-if="reservedInventoryOpen" order-source="fulfillment" :order-ids="reservedInventoryOrderIds.length ? reservedInventoryOrderIds : undefined" :workbench-role="role" :department-id="departmentId || undefined" :warehouse-code="warehouseCode || undefined" @close="reservedInventoryOpen=false" />
       <SupplierFollowUpDialog v-if="followUpOrder" :key="followUpOrder.id" :order-id="followUpOrder.id" :order-number="followUpOrder.orderNumber" @close="followUpOrder = undefined" />
   </div>
 </template>

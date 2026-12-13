@@ -15,3 +15,22 @@ test('quarantined relations retain retry IDs without blocking later batches',asy
  assert.equal(r.remaining,1);assert.equal(r.pendingProjection,1);assert.deepEqual(a.writes.at(-1).pendingProjectionIds,['1']);assert.equal(a.writes.at(-1).offset,1)
  const b=setup({ids:['1'],offset:0,pendingProjectionIds:['1']});await compensateDispatches({config,...b,batchId:'b',now,query:async p=>response(p.ids),publish:async()=>({available:true,blocked:[]})});assert.deepEqual(b.writes.at(-1).pendingProjectionIds,[])
 })
+const directory=ids=>({report:{success:true},raw:JSON.stringify({status:true,errorCode:'0',data:{orgNumber:'hyperzone',billType:'shipment',total:String(ids.length),ids}})})
+test('reconciles a stale persisted ID against the current directory and resumes without deleting local records',async()=>{
+ const a=setup({ids:['1','2','3'],offset:0});const published=[],calls=[]
+ const r=await compensateDispatches({config,...a,batchId:'b',now,query:async p=>{calls.push(p);return p.operation==='bill-ids'?directory(['1','3']):response(p.ids.filter(id=>id!=='2'))},publish:async rows=>published.push(...rows)})
+ assert.equal(r.status,'succeeded');assert.equal(r.processed,2);assert.deepEqual(published.map(r=>r.id),['1','3']);assert.equal(a.writes.at(-1).directoryRetiredCount,1);assert.equal(calls.length,3)
+})
+test('keeps rejecting incomplete details when the fresh directory still contains the missing ID',async()=>{
+ const a=setup({ids:['1','2'],offset:0});const r=await compensateDispatches({config,...a,batchId:'b',now,query:async p=>p.operation==='bill-ids'?directory(['1','2']):response(['1']),publish:async()=>assert.fail('must not publish')})
+ assert.equal(r.status,'failed');assert.equal(r.error,'catalog_id_batch_incomplete');assert.equal(a.writes.at(-1).offset,0);assert.deepEqual(a.writes.at(-1).ids,['1','2'])
+})
+test('a missing-only request can finish after directory confirmation',async()=>{
+ const a=setup({ids:['2'],offset:0});const r=await compensateDispatches({config,...a,batchId:'b',now,query:async p=>p.operation==='bill-ids'?directory([]):response([]),publish:async()=>assert.fail('no documents')})
+ assert.equal(r.status,'succeeded');assert.equal(r.remaining,0);assert.equal(a.writes.at(-1).directoryRetiredCount,1)
+})
+test('manual retry bypasses local compensation backoff while automatic calls retain it',async()=>{
+ const state={ids:['1'],offset:0,nextAttemptAt:'2026-12-05T11:00:00Z'}
+ const automatic=await compensateDispatches({config,...setup(state),batchId:'b',now,query:async()=>assert.fail('automatic backoff'),publish:async()=>{}});assert.equal(automatic.status,'backoff')
+ const manual=await compensateDispatches({config,...setup({...state}),batchId:'b',now,manual:true,query:async p=>response(p.ids),publish:async()=>{}});assert.equal(manual.status,'succeeded');assert.equal(manual.processed,1)
+})

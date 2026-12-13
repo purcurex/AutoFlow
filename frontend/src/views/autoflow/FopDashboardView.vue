@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {workbenchSyncNotice} from '@/composables/sharedWorkbenchSync'
 import { uiText } from '@/i18n/ui-text'
 import { localQueryRetryDelay } from '@/api/fop-access'
 import { installDashboardPanelSnap } from '@/utils/dashboard-panel-snap'
@@ -66,24 +67,10 @@ const syncActions = useWorkbenchRefresh({
   disabled: computed(() => busy.value),
   reload: () => { void refresh(true) },
 }, () => !!document.querySelector('[role="dialog"]'))
-const manualSyncRequested = ref(false)
-const manualSyncNotice = computed(() => {
-  if (!manualSyncRequested.value) return ''
-  const messages: Record<string, [string,string]> = {
-    starting:['同步启动中','Starting sync'], syncing:['同步中','Syncing'], not_started:['未启动','Not started'],
-    synced:['同步任务完成','Sync task completed'], sync_failed:['同步未完成，保留本地数据','Sync incomplete; local data retained'],
-    submit_failed:['同步提交失败，保留本地数据','Sync submission failed; local data retained'],
-    sync_unavailable:['同步暂不可用，保留本地数据','Sync unavailable; local data retained'],
-    connection_retry:['连接重试中，保留本地数据','Reconnecting; local data retained'],
-  }
-  const label=messages[syncActions.notice.value]
-  return label ? text(...label) : syncActions.syncing.value ? text('正在提交同步','Submitting sync') : ''
-})
-function manualRefresh() {
-  if (busy.value) return
-  manualSyncRequested.value = true
-  void refresh(true)
-  void syncActions.request()
+const manualSyncNotice = computed(() => workbenchSyncNotice(syncActions.notice.value,zh.value))
+async function manualRefresh() {
+  if (busy.value || syncActions.syncing.value) return
+  if(await syncActions.request())void refresh(true)
 }
 const error = ref('')
 const appliedRange = ref('')
@@ -220,7 +207,7 @@ async function refreshChart(kind: IndependentChart, force = false) {
     }
   } finally { if (id === chartRequests[kind]) chartBusy.value[kind] = false }
 }
-const offSession = onSessionReset(() => { manualSyncRequested.value=false; dashboardMode.value = undefined; requestId++; for (const key of Object.keys(chartRequests) as IndependentChart[]) { chartRequests[key]++; chartBusy.value[key]=false; chartErrors.value[key]='' } data.value = undefined; pendingData.value = undefined; busy.value = false; error.value = ''; appliedRange.value = ''; registrationScope.value = 'marketing'; selectedDepartmentId.value = 'sales1' })
+const offSession = onSessionReset(() => { dashboardMode.value = undefined; requestId++; for (const key of Object.keys(chartRequests) as IndependentChart[]) { chartRequests[key]++; chartBusy.value[key]=false; chartErrors.value[key]='' } data.value = undefined; pendingData.value = undefined; busy.value = false; error.value = ''; appliedRange.value = ''; registrationScope.value = 'marketing'; selectedDepartmentId.value = 'sales1' })
 onBeforeUnmount(() => { stopPanelSnap?.(); requestId++; offSession() })
 onMounted(() => {
   if (dashboardViewport.value && dashboardCards.value) stopPanelSnap = installDashboardPanelSnap(dashboardViewport.value, dashboardCards.value)
@@ -347,7 +334,7 @@ const salespersonOption = computed(() => collectionsOption(salespersonSeries.val
             <span>{{ text('数据更新', 'Data updated') }} {{ updated }} · UTC+8</span>
           <span v-if="manualSyncNotice" role="status">{{ manualSyncNotice }}</span>
           </div>
-          <button type="button" class="btn btn-secondary workbench-refresh dashboard-refresh" :disabled="busy" :aria-busy="busy || syncActions.syncing.value" :title="text('刷新本地数据并请求FOP增量同步', 'Refresh local data and request FOP incremental sync')" @click="manualRefresh">
+          <button type="button" class="btn btn-secondary workbench-refresh dashboard-refresh" :disabled="busy || syncActions.syncing.value" :aria-busy="busy || syncActions.syncing.value" :title="text('刷新本地数据并请求FOP增量同步', 'Refresh local data and request FOP incremental sync')" @click="manualRefresh">
             <RefreshCw :size="14" :class="{ spinning: busy || syncActions.syncing.value }" aria-hidden="true" />{{ text('刷新', 'Refresh') }}
           </button>
         </div>

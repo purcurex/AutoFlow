@@ -1,3 +1,4 @@
+import { CRM_BUSINESS_DEPARTMENTS } from '../users/crm-ownership'
 import { BadRequestException, ConflictException } from '@nestjs/common'
 import { Workbook } from 'exceljs'
 import { normalizeShippingCountry } from '../fop-data/shipping-country'
@@ -86,6 +87,7 @@ export function validateQuery(input:Record<string,unknown>={}) {
     else if(key==='from'||key==='to') result[key]=validDate(value,key)
     else if(key==='country'||key==='stage') result[key]=validateFields({[key]:value})[key]
     else if(key==='search') {if(typeof value!=='string'||value.length>160)bad(key);result[key]=(value as string).trim()}
+    else if(key==='department') {if(typeof value!=='string'||!CRM_BUSINESS_DEPARTMENTS.includes(value as any))bad(key);result[key]=value}
     else if(key==='ownerId') {if(typeof value!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value))bad(key);result[key]=value}
     else bad(key)
   }
@@ -99,10 +101,10 @@ export function opportunityOrderBy(query: Record<string,unknown>) {
 }
 export async function exportWorkbook(items:Record<string,any>[]):Promise<Buffer> {
   const workbook=new Workbook(),sheet=workbook.addWorksheet('商机')
-  const cols=[['number','商机单号'],['customerName','客户名称'],['ownerName','业务员'],['status','状态'],['stage','商机阶段'],['dailyVolume','预计日均量'],['monthlyAmount','预计月订单额'],['currency','币种'],['country','国家'],['city','城市'],['mainProducts','主要产品'],['businessScope','经营范围'],['whatsapp','WhatsApp'],['storeUrl','店铺链接'],['registeredOn','登记日期'],['lastFollowedOn','最后跟进日期'],['currentFollowUp','本周跟进情况'],['nextFollowUpPlan','下周计划'],['problemFeedback','问题反馈']]
+  const cols=[['customerCode','客户编码'],['customerName','客户名称'],['ownerName','业务员'],['status','状态'],['stage','商机阶段'],['dailyVolume','预计日均量'],['monthlyAmount','预计月订单额'],['currency','币种'],['country','国家'],['city','城市'],['mainProducts','主要产品'],['businessScope','经营范围'],['whatsapp','WhatsApp'],['storeUrl','店铺链接'],['registeredOn','登记日期'],['lastFollowedOn','最后跟进日期'],['currentFollowUp','本周跟进情况'],['nextFollowUpPlan','下周计划'],['problemFeedback','问题反馈'],['customerBinding','客户绑定']]
   sheet.columns=cols.map(([key,header])=>({key,header,width:22}))
   const countries=opportunityOptions().countries
-  for(const item of items) sheet.addRow({...item,status:'暂存',stage:STAGES.find(s=>s.value===item.stage)?.label??'',dailyVolume:DAILY_VOLUMES.find(s=>s.value===item.dailyVolume)?.label??'',country:countries.find(c=>c.value===item.country)?.label??item.country,monthlyAmount:item.monthlyAmount??''})
+  for(const item of items) sheet.addRow({...item,customerCode:item.customerId?(item.customerNumber||'编码待补齐'):(item.localCustomerCode||'编码待补齐'),customerBinding:item.customerBindingStatus==='bound'?'已绑定':item.customerId?'关联待核查':'未绑定',status:'暂存',stage:STAGES.find(s=>s.value===item.stage)?.label??'',dailyVolume:DAILY_VOLUMES.find(s=>s.value===item.dailyVolume)?.label??'',country:countries.find(c=>c.value===item.country)?.label??item.country,monthlyAmount:item.monthlyAmount??''})
   sheet.getRow(1).font={bold:true};sheet.views=[{state:'frozen',ySplit:1}]
   return Buffer.from(await workbook.xlsx.writeBuffer())
 }

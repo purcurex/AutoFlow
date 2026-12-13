@@ -11,6 +11,7 @@ import { LeadEntity } from '../autoflow/entities/lead.entity'
 export class LocalOpportunityEntity {
   @PrimaryColumn('uuid') id:string
   @Column({type:'varchar',length:48,unique:true}) number:string
+  @Column({name:'local_customer_code',type:'varchar',length:8,unique:true,default:()=>"('SJ'||lpad(nextval('local_opportunity_customer_code_seq')::text,6,'0'))"}) localCustomerCode:string
   @Column({name:'owner_user_id',type:'uuid'}) ownerUserId:string
   @Column({name:'source_lead_id',type:'uuid',nullable:true}) sourceLeadId:string|null
   @Column({type:'varchar',length:16,default:'draft'}) status:'draft'

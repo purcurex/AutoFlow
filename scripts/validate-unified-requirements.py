@@ -54,8 +54,8 @@ for marker in ['id="scope"','id="fop"','id="sync-api"','id="relations"','id="rea
  '具体实测范围以各项验证证据为准','不要求包裹与耗用逐行对应','regressionRepair20261125',
  '履约异常','获取跟踪号失败','真实取号失败自动识别尚未接入']:
  assert marker in s,marker
-# Allow current theme/avatar contracts while retaining the concise six-section scope.
-assert 10000<len(s)<150000,'Unexpected unified document size'
+# Allow the current CRM coding contract while retaining the six-section scope.
+assert 10000<len(s)<160000,'Unexpected unified document size'
 assert len([h for h in x.h2 if re.match(r'0[1-6] ·',h)])==6,'Unexpected requirements scope'
 manifest=json.loads((DEST/'build-manifest.json').read_text())
 assert manifest['focus']=='fop-outstanding-requirements' and manifest['sections']==6

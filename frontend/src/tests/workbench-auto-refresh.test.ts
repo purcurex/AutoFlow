@@ -1,3 +1,4 @@
+import {invalidateSession} from '@/utils/session'
 import {isMobileQueryMode} from '@/mobile/query-mode'
 vi.mock('@/mobile/query-mode',()=>({isMobileQueryMode:vi.fn(()=>false)}))
 import {mount,flushPromises} from '@vue/test-utils'
@@ -8,7 +9,7 @@ import {useWorkbenchRefresh} from '@/composables/useWorkbenchRefresh'
 import WorkbenchRefreshControl from '@/components/autoflow/WorkbenchRefreshControl.vue'
 import {getWorkbenchQueryVersion,getCollectedSyncStatus,requestCollectedSync,getCollectedSyncJob} from '@/api/workbench-replica'
 vi.mock('@/api/workbench-replica',()=>({getWorkbenchQueryVersion:vi.fn(),getCollectedSyncStatus:vi.fn(),requestCollectedSync:vi.fn(),getCollectedSyncJob:vi.fn()}))
-beforeEach(()=>{vi.useFakeTimers();vi.resetAllMocks();vi.spyOn(document,'visibilityState','get').mockReturnValue('visible');vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({available:true,version:'v1',revision:'r1',publishing:false,pollAfterMs:5000});vi.mocked(getCollectedSyncStatus).mockResolvedValue({allowed:true,enabled:true,job:null})})
+beforeEach(()=>{invalidateSession();vi.useFakeTimers();vi.resetAllMocks();vi.spyOn(document,'visibilityState','get').mockReturnValue('visible');vi.mocked(getWorkbenchQueryVersion).mockResolvedValue({available:true,version:'v1',revision:'r1',publishing:false,pollAfterMs:5000});vi.mocked(getCollectedSyncStatus).mockResolvedValue({allowed:true,enabled:true,job:null})})
 afterEach(()=>{vi.useRealTimers();vi.restoreAllMocks()})
 function setup(){const busy=ref(false),replica=ref<any>({readMode:'local',dataMode:'collected',revision:'r1'}),reload=vi.fn(),local=vi.fn();const Host=defineComponent({components:{WorkbenchRefreshControl},setup(){useWorkbenchRefresh({replica:computed(()=>replica.value),disabled:computed(()=>busy.value),reload});return{local}},template:'<WorkbenchRefreshControl @refresh="local" />'});const w=mount(Host,{global:{plugins:[createI18n({legacy:false,locale:'zh-CN',messages:{}})]}});return{w,busy,replica,reload,local}}
 it('refreshes only an affected resource after publication, and once for its revision',async()=>{
@@ -85,12 +86,13 @@ it('shows a short completion notice without error or pending record counts',asyn
  vi.mocked(getCollectedSyncStatus).mockResolvedValue({allowed:true,enabled:true,job:{id:'done',state:'succeeded',pendingProjection:761,entities:[]}})
  const {w}=setup();await flushPromises();expect(w.text()).toContain('采集完成');expect(w.text()).not.toContain('761');expect(w.find('.sync-notice').exists()).toBe(false);w.unmount()
 })
-it('keeps the newer start receipt when an older running job poll completes late',async()=>{
+it('ignores manual clicks while the current task poll is unresolved',async()=>{
  vi.mocked(getCollectedSyncStatus).mockResolvedValue({allowed:true,enabled:true,job:{id:'old',state:'running',entities:[]}})
  let resolve!:(v:any)=>void;vi.mocked(getCollectedSyncJob).mockImplementationOnce(()=>new Promise(r=>resolve=r))
  const {w}=setup();await flushPromises();await vi.advanceTimersByTimeAsync(60000)
  vi.mocked(requestCollectedSync).mockResolvedValue({id:'next',state:'pending',entities:[]});await w.get('button').trigger('click');await flushPromises()
- resolve({id:'old',state:'succeeded',entities:[]});await flushPromises();expect(w.text()).toContain('启动中');expect(w.text()).not.toContain('采集完成');w.unmount()
+ expect(requestCollectedSync).not.toHaveBeenCalled();expect(w.text()).toContain('同步进行中');
+ resolve({id:'old',state:'succeeded',entities:[]});await flushPromises();expect(w.text()).toContain('采集完成');w.unmount()
 })
 it('stops polling a cancelled queue receipt without resubmitting or claiming completion',async()=>{
  vi.mocked(getCollectedSyncStatus).mockResolvedValue({allowed:true,enabled:true,job:{id:'expired',state:'cancelled' as any,sharedState:'waiting' as any,entities:[]}})
@@ -182,4 +184,29 @@ it('does not query twice when sync completion and local publication are observed
 
 it('does not poll PC again before sixty seconds even if the server suggests five',async()=>{
  const {w}=setup();await flushPromises();await vi.advanceTimersByTimeAsync(59999);expect(getWorkbenchQueryVersion).toHaveBeenCalledTimes(1);await vi.advanceTimersByTimeAsync(1);expect(getWorkbenchQueryVersion).toHaveBeenCalledTimes(2);w.unmount()
+})
+
+it('shares the in-flight submission across mounted entry points and ignores repeated clicks',async()=>{
+ let finish!:(v:any)=>void
+ vi.mocked(requestCollectedSync).mockImplementation(()=>new Promise(r=>{finish=r}))
+ const a=setup(),b=setup();await flushPromises()
+ await a.w.get('button').trigger('click');await b.w.get('button').trigger('click');await flushPromises()
+ expect(requestCollectedSync).toHaveBeenCalledTimes(1)
+ finish({id:'shared',state:'running',entities:[]});await flushPromises()
+ expect(a.w.text()).toContain('同步进行中');expect(b.w.text()).toContain('同步进行中')
+ const calls=a.local.mock.calls.length+b.local.mock.calls.length
+ await a.w.get('button').trigger('click');await b.w.get('button').trigger('click');await flushPromises()
+ expect(requestCollectedSync).toHaveBeenCalledTimes(1)
+ expect(a.local.mock.calls.length+b.local.mock.calls.length).toBe(calls)
+ a.w.unmount();b.w.unmount()
+})
+
+it('keeps the original task when leaving one page and entering another',async()=>{
+ vi.mocked(requestCollectedSync).mockResolvedValue({id:'shared',state:'running',entities:[]})
+ vi.mocked(getCollectedSyncJob).mockResolvedValue({id:'shared',state:'running',entities:[]})
+ const first=setup();await flushPromises();await first.w.get('button').trigger('click');await flushPromises();first.w.unmount()
+ const second=setup();await flushPromises()
+ expect(second.w.text()).toContain('同步进行中');expect(second.w.get('button').attributes('disabled')).toBeDefined()
+ await second.w.get('button').trigger('click');await flushPromises()
+ expect(requestCollectedSync).toHaveBeenCalledTimes(1);expect(second.local).not.toHaveBeenCalled();second.w.unmount()
 })

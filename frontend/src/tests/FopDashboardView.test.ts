@@ -1,3 +1,7 @@
+import {computed,defineComponent} from 'vue'
+import {useWorkbenchRefresh} from '@/composables/useWorkbenchRefresh'
+import WorkbenchRefreshControl from '@/components/autoflow/WorkbenchRefreshControl.vue'
+import {invalidateSession} from '@/utils/session'
 import { getWorkbenchQueryVersion, requestCollectedSync, getCollectedSyncStatus, getCollectedSyncJob } from '@/api/workbench-replica'
 vi.mock('@/api/workbench-replica',()=>({getWorkbenchQueryVersion:vi.fn().mockResolvedValue({available:false,pollAfterMs:60000}),getCollectedSyncStatus:vi.fn().mockResolvedValue({allowed:false,enabled:false,job:null}),requestCollectedSync:vi.fn(),getCollectedSyncJob:vi.fn()}))
 import { clearDashboardSnapshots } from '@/utils/dashboard-snapshot'
@@ -53,7 +57,7 @@ describe('FOP Dashboard interactions', () => {
   })
 
   afterEach(() => vi.useRealTimers())
-  beforeEach(() => { vi.mocked(getCollectedSyncStatus).mockResolvedValue({allowed:false,enabled:false,job:null}); vi.mocked(getCollectedSyncJob).mockReset(); vi.mocked(getWorkbenchQueryVersion).mockReset().mockResolvedValue({available:false,pollAfterMs:60000}); vi.mocked(requestCollectedSync).mockClear(); clearDashboardSnapshots(); vi.mocked(getFopDashboardCharts).mockReset().mockResolvedValue(dashboardFixture(structuredClone(sample))); clearDashboardExceptionCache(); vi.mocked(getFopOrders).mockReset().mockResolvedValue({total:1,items:[{id:"authorized",orderNumber:"AUTHORIZED-ORDER",exception:{type:"allocation_exception",reason:"需要跟进配货"}}]} as never); vi.mocked(getFopDataAccess).mockClear(); vi.mocked(getFopDashboard).mockReset().mockResolvedValue(dashboardFixture(structuredClone(sample))) })
+  beforeEach(() => { invalidateSession(); vi.mocked(getCollectedSyncStatus).mockResolvedValue({allowed:false,enabled:false,job:null}); vi.mocked(getCollectedSyncJob).mockReset(); vi.mocked(getWorkbenchQueryVersion).mockReset().mockResolvedValue({available:false,pollAfterMs:60000}); vi.mocked(requestCollectedSync).mockClear(); clearDashboardSnapshots(); vi.mocked(getFopDashboardCharts).mockReset().mockResolvedValue(dashboardFixture(structuredClone(sample))); clearDashboardExceptionCache(); vi.mocked(getFopOrders).mockReset().mockResolvedValue({total:1,items:[{id:"authorized",orderNumber:"AUTHORIZED-ORDER",exception:{type:"allocation_exception",reason:"需要跟进配货"}}]} as never); vi.mocked(getFopDataAccess).mockClear(); vi.mocked(getFopDashboard).mockReset().mockResolvedValue(dashboardFixture(structuredClone(sample))) })
   it('refreshes pending card totals and exceptions when a local publication changes, without starting FOP collection',async()=>{
     vi.useFakeTimers(); vi.spyOn(document,'visibilityState','get').mockReturnValue('visible')
     const replica={readMode:'local' as const,dataMode:'collected' as const,datasetId:'b',revision:'r1',sourceSyncedAt:null}
@@ -92,7 +96,7 @@ describe('FOP Dashboard interactions', () => {
       expect(wrapper.get('.summary-card strong').text()).toBe('1')
       expect(getFopDashboard).toHaveBeenCalledTimes(2)
       await wrapper.get('.dashboard-refresh').trigger('click'); await flushPromises()
-      expect(requestCollectedSync).toHaveBeenCalledTimes(2)
+      expect(requestCollectedSync).toHaveBeenCalledTimes(1)
       const reads=vi.mocked(getFopDashboard).mock.calls.length
       await vi.advanceTimersByTimeAsync(60000); await flushPromises()
       expect(getFopDashboard).toHaveBeenCalledTimes(reads)
@@ -101,8 +105,29 @@ describe('FOP Dashboard interactions', () => {
       await vi.advanceTimersByTimeAsync(60000); await flushPromises()
       expect(getFopDashboard).toHaveBeenCalledTimes(reads+1)
       expect(wrapper.get('.summary-card strong').text()).toBe('9')
-      expect(requestCollectedSync).toHaveBeenCalledTimes(2)
+      expect(requestCollectedSync).toHaveBeenCalledTimes(1)
     } finally {wrapper.unmount();vi.restoreAllMocks()}
+  })
+  it('shares the dashboard task and identical feedback with the workbench refresh entry',async()=>{
+    vi.mocked(getFopDashboard).mockResolvedValue({...dashboardFixture(sample),localAnalytics:true})
+    vi.mocked(getCollectedSyncStatus).mockResolvedValue({allowed:true,enabled:true,job:null})
+    vi.mocked(requestCollectedSync).mockResolvedValue({id:'shared-ui',state:'running',entities:[]})
+    vi.mocked(getCollectedSyncJob).mockResolvedValue({id:'shared-ui',state:'running',entities:[]})
+    const dashboard=mountView();await flushPromises()
+    await dashboard.get('.dashboard-refresh').trigger('click');await flushPromises()
+    const local=vi.fn()
+    const Host=defineComponent({components:{WorkbenchRefreshControl},setup(){useWorkbenchRefresh({replica:computed(()=>undefined),disabled:computed(()=>false),reload:vi.fn()});return{local}},template:'<WorkbenchRefreshControl @refresh="local" />'})
+    const workbench=mount(Host,{global:{plugins:[createI18n({legacy:false,locale:'zh-CN',messages:{}})]}})
+    try{
+      await flushPromises()
+      expect(dashboard.get('.dashboard-actions [role="status"]').text()).toBe('同步进行中')
+      expect(workbench.get('.workbench-refresh-status > span').text()).toBe('同步进行中')
+      expect(dashboard.get('.dashboard-refresh').attributes('disabled')).toBeDefined()
+      expect(workbench.get('button').attributes('disabled')).toBeDefined()
+      const reads=vi.mocked(getFopDashboard).mock.calls.length
+      await dashboard.get('.dashboard-refresh').trigger('click');await workbench.get('button').trigger('click');await flushPromises()
+      expect(requestCollectedSync).toHaveBeenCalledTimes(1);expect(getFopDashboard).toHaveBeenCalledTimes(reads);expect(local).not.toHaveBeenCalled()
+    }finally{dashboard.unmount();workbench.unmount()}
   })
   it('keeps local results visible and reports a manual sync submission failure',async()=>{
     vi.mocked(getFopDashboard).mockResolvedValue({...dashboardFixture(sample),localAnalytics:true})
@@ -111,7 +136,7 @@ describe('FOP Dashboard interactions', () => {
     const wrapper=mountView();await flushPromises()
     await wrapper.get('.dashboard-refresh').trigger('click');await flushPromises()
     expect(wrapper.get('.summary-card strong').text()).toBe('1')
-    expect(wrapper.get('.dashboard-actions').text()).toContain('同步提交失败')
+    expect(wrapper.get('.dashboard-actions').text()).toContain('提交失败')
     expect(wrapper.get('.dashboard-refresh').attributes('disabled')).toBeUndefined()
     wrapper.unmount()
   })

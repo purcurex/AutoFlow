@@ -13,7 +13,7 @@ describe('local opportunity boundaries', () => {
   it.each([-1, 1.2, '-1', '1.001', '1e3', 'NaN', '12345678901234567.00'])('rejects invalid amount %s', value => {
     expect(() => validateFields({monthlyAmount:value})).toThrow(BadRequestException)
   })
-  it.each([{customerName:''}, {stage:'won'}, {dailyVolume:'10'}, {country:'XX'}, {registeredOn:'2026-02-30'}, {storeUrl:'javascript:alert(1)'}, {ownerUserId:'someone'}])('rejects invalid draft %j', value => {
+  it.each([{customerName:''}, {stage:'won'}, {dailyVolume:'10'}, {country:'XX'}, {registeredOn:'2026-02-30'}, {storeUrl:'javascript:alert(1)'}, {ownerUserId:'someone'}, {departmentName:'其他部门'}, {departmentId:'other'}, {createdBy:'other'}])('rejects invalid draft %j', value => {
     expect(() => validateFields(value, true)).toThrow(BadRequestException)
   })
   it('permits original FOP values and local ISO countries', () => {
@@ -56,6 +56,17 @@ describe('local opportunity boundaries', () => {
     expect(row.getCell(7).value).toBe('1234567890123456.78')
     expect(row.getCell(5).value).toBe('正式下单')
   })
+  it('exports the FOP code for bound customers and persisted SJ code for unbound customers',async()=>{
+    const bytes=await exportWorkbook([
+      {number:'legacy',customerId:'customer',customerNumber:'HZ000539',localCustomerCode:'SJ000001',customerBindingStatus:'bound'},
+      {number:'legacy2',localCustomerCode:'SJ000002',customerBindingStatus:'unbound'},
+    ])
+    const wb=new Workbook();await wb.xlsx.load(bytes as any)
+    expect(wb.worksheets[0].getRow(1).getCell(1).value).toBe('客户编码')
+    expect(wb.worksheets[0].getRow(2).getCell(1).value).toBe('HZ000539')
+    expect(wb.worksheets[0].getRow(3).getCell(1).value).toBe('SJ000002')
+    expect(wb.worksheets[0].getRow(2).getCell(20).value).toBe('已绑定')
+  })
 })
 
 
@@ -65,4 +76,8 @@ describe('date sort query contract',()=>{
   expect(validateQuery({})).toMatchObject({sortBy:'registeredOn',sortDirection:'desc'})
   for(const input of [{sortBy:'ownerId'},{sortBy:'registered_on;DROP TABLE users'},{sortDirection:'DESC NULLS FIRST'}]) expect(()=>validateQuery(input)).toThrow()
  })
+})
+it('only accepts the four business department filters',()=>{
+ for(const department of ['业务一部','业务二部','业务三部','业务四部'])expect(validateQuery({department}).department).toBe(department)
+ expect(()=>validateQuery({department:'其他部门'})).toThrow()
 })

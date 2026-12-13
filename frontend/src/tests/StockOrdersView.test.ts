@@ -151,7 +151,7 @@ it('automatically clears search, retains scope and resets pagination', async () 
 })
 it('opens the stock inventory dialog and clears old data on account change', async () => {
   const { wrapper } = await setup()
-  const button = wrapper.findAll('button').find(b => b.text().includes('查询备货库存'))!
+  const button = wrapper.findAll('button').find(b => b.text().includes('库存查询'))!
   await button.trigger('click'); await flushPromises()
   expect(document.querySelector('dialog')?.textContent).toContain('客户')
   invalidateSession(); await flushPromises()
@@ -248,19 +248,19 @@ it.each([['备货订单状态', 'orderStatus', false], ['采购状态', 'purchas
 it.each([false, true])('preserves department and salesperson inventory filters, or the selected orders as a group (procurement=%s)', async procurement => {
   vi.mocked(api.get).mockImplementation(async url => String(url).endsWith('stock-inventory') ? { ...response, items: [], total: 0, customerId: null } : { ...response, items: [row, { ...row, id: 's2', customerId: 'c2' }], total: 2 })
   const { wrapper } = await setup('/workbench/sales?queue=stock&ownerId=other&departmentId=d1&warehouseCode=HZ', procurement)
-  const open = () => wrapper.findAll('button').find(b => b.text().includes('查询备货库存'))!.trigger('click')
+  const open = () => wrapper.findAll('button').find(b => b.text().includes('库存查询'))!.trigger('click')
   await open(); await flushPromises()
   expect(vi.mocked(api.get).mock.calls.some(call => String(call[0]).endsWith('stock-inventory'))).toBe(false)
   await new DOMWrapper(document.querySelector('input[aria-label="搜索库存 SKU"]')!).setValue('SKU')
   await new DOMWrapper(document.querySelector('.inventory-filters')!).trigger('submit'); await flushPromises()
-  const first = vi.mocked(api.get).mock.calls.find(call => String(call[0]).endsWith('stock-inventory'))![1]!.params as Record<string,unknown>
+  const first = vi.mocked(api.post).mock.calls.find(call => String(call[0]).endsWith('inventory/query'))![1] as Record<string,unknown>
   expect(first.ownerId).toBe('other'); expect(first.departmentId).toBe('d1'); expect(first.warehouseCode).toBeUndefined(); expect(first.orderIds).toBeUndefined()
   const dialog = wrapper.findComponent({ name: 'StockInventoryDialog' })
   dialog.vm.$emit('close'); await flushPromises()
   for (const checkbox of wrapper.findAll('tbody input[type=checkbox]')) await checkbox.setValue(true)
   await open(); await flushPromises()
-  const calls = vi.mocked(api.get).mock.calls.filter(call => String(call[0]).endsWith('stock-inventory'))
-  expect(calls.at(-1)![1]!.params).toMatchObject({ orderIds: ['s1', 's2'], queue: procurement ? 'procurement' : 'all' })
+  const calls = vi.mocked(api.post).mock.calls.filter(call => String(call[0]).endsWith('inventory/query'))
+  expect(calls.at(-1)![1]).toMatchObject({ orderIds: ['s1', 's2'], queue: procurement ? 'procurement' : 'all' })
   wrapper.unmount()
 })
 

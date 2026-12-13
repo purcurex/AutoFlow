@@ -84,3 +84,39 @@ it('queries current inventory for selected stock-order SKUs only',async()=>{
  expect(read).toHaveBeenCalledTimes(1)
  expect(result.items.map(r=>r.sku)).toEqual(['SKU'])
 })
+it('combines complete source results once while keeping reserved filters out of current pools',async()=>{
+ const {s,db}=setup();db.query.mockResolvedValue([{source_id:'c',name:'Customer'}])
+ const call=jest.spyOn(s,'inventory').mockImplementation(async(_u,q,k)=>({items:k==='reserved'?[{id:'r',sku:'SKU',warehouseCode:'01',customerId:'c',customerName:'Customer'}]:[{id:'i',sku:'SKU',warehouse:'HangZhou',customer:{id:null,name:'Customer'},onHand:7}],total:1,owners:[],asOf:'now'} as any))
+ const result=await s.combinedInventory('user',{search:'SKU',ownerId:'e',departmentId:'d',workbenchRole:'sales'})
+ expect(result.items).toHaveLength(1);expect(result.items[0].instantQuantity).toBe(7)
+ expect(call).toHaveBeenCalledTimes(2);expect(call.mock.calls[1][1]).not.toHaveProperty('ownerId');expect(call.mock.calls[1][1]).not.toHaveProperty('departmentId');expect(call.mock.calls.every(c=>c[3]===true)).toBe(true)
+})
+it('keeps successful reserved results on current failure and does not treat customer-only queries as zero stock',async()=>{
+ const {s}=setup();jest.spyOn(s,'inventory').mockResolvedValue({items:[{id:'r',sku:'SKU'}],owners:[]} as any)
+ const result=await s.combinedInventory('user',{customerSearch:'customer'})
+ expect(result.items).toHaveLength(1);expect(result.errors.current).toBe('inventory_sku_required');expect(result.items[0].instantQuantity).toBeNull()
+})
+it('rejects an empty query without touching either source and fails closed on revoked access',async()=>{
+ const {s}=setup();const call=jest.spyOn(s,'inventory')
+ await expect(s.combinedInventory('user',{})).rejects.toThrow();expect(call).not.toHaveBeenCalled()
+ call.mockRejectedValue(Object.assign(new Error('denied'),{getStatus:()=>403}))
+ await expect(s.combinedInventory('user',{search:'SKU'})).rejects.toThrow('denied')
+})
+
+it('fills the same customer code on reserved and current-only SKU rows without guessing same-name customers',async()=>{
+ const {s,db}=setup();db.query.mockResolvedValue([{source_id:'c',name:'Customer',code:'HZ00446'},{source_id:'x',name:'Duplicate',code:'HX'},{source_id:'y',name:'Duplicate',code:'HY'}])
+ jest.spyOn(s,'inventory').mockImplementation(async(_u,_q,k)=>({items:k==='reserved'?[{id:'r',sku:'A',customerId:'c',customerName:'Customer',warehouseCode:'01'}]:[{id:'i',sku:'B',warehouse:'杭州仓',pool:'customer',customer:{id:null,name:'Customer'},onHand:7},{id:'j',sku:'C',warehouse:'杭州仓',pool:'customer',customer:{id:null,name:'Duplicate'},onHand:1}],owners:[]} as any))
+ const result=await s.combinedInventory('user',{search:'SKU'})
+ expect(result.items.filter(r=>r.customerName==='Customer').map(r=>r.customerCode)).toEqual(['HZ00446','HZ00446'])
+ expect(result.items.find(r=>r.sku==='B')).toMatchObject({reservedRecord:false,instantQuantity:7})
+ expect(result.items.find(r=>r.sku==='C')?.customerCode).toBe('')
+})
+it('shares only in-flight source reads and fetches again after completion',async()=>{
+ const {s,read}=setup();let finish!:(value:any)=>void
+ read.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+ const first=s.inventory('user',{search:'SKU'},'reserved'),second=s.inventory('user',{search:'SKU'},'reserved')
+ await new Promise(resolve=>setImmediate(resolve));expect(read).toHaveBeenCalledTimes(1)
+ finish({pageNo:1,pageSize:100,totalCount:1,lastPage:true,rows:[inventory]})
+ expect((await Promise.all([first,second])).map(r=>r.total)).toEqual([1,1])
+ await s.inventory('user',{search:'SKU'},'reserved');expect(read).toHaveBeenCalledTimes(2)
+})

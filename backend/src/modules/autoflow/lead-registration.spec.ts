@@ -27,3 +27,12 @@ it('accepts only the six registration categories or an empty selection',async()=
  const rows=await readLeadWorkbook(await workbook([['客户名称','国家','店铺链接','产品分类'],['Demo','US','https://example.com','Other']]))
  expect(rows[0].error).toContain('产品分类')
 })
+
+it('keeps ownership outside import columns and documents the importing account rule',async()=>{
+ const w=new Workbook();await w.xlsx.load(await leadTemplate() as any)
+ expect(w.worksheets[0].getRow(1).values).not.toEqual(expect.arrayContaining(['业务员']))
+ expect(w.worksheets[0].getRow(1).values).not.toEqual(expect.arrayContaining(['业务部门']))
+ expect(w.getWorksheet('填写说明')?.getCell('A2').text).toContain('实际导入')
+ const rows=await readLeadWorkbook(await workbook([['客户名称','国家','店铺链接','业务员','业务部门','ownerUserId'],['Acme','US','https://acme.example','其他人','其他部门','other-id']]))
+ expect(rows[0].data).toEqual({brandName:'Acme',country:'US',storeUrl:'https://acme.example'})
+})

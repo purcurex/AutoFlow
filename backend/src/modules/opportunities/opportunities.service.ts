@@ -1,3 +1,4 @@
+import { readCrmOwnership, matchCrmOwners } from '../users/crm-ownership'
 import { ConflictException, BadRequestException, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common'
 import { DataSource, EntityManager } from 'typeorm'
 import { randomUUID } from 'crypto'
@@ -52,27 +53,32 @@ export class OpportunitiesService {
   }
   async options(actorId:string) {
     const scope=await this.scope(actorId), result=opportunityOptions()
-    await this.recheck(actorId,scope);return result
+    const operator=(await readCrmOwnership(this.dataSource,[actorId])).get(actorId)
+    await this.recheck(actorId,scope);return {...result,operator}
   }
-  private conditions(scope:Scope,query:Record<string,any>) {
+  private async conditions(scope:Scope,query:Record<string,any>) {
+    const directory=await readCrmOwnership(this.dataSource,scope.ids)
     const args:any[]=[scope.ids,scope.workspaces],terms=['o.deleted_at IS NULL',visible]
     const add=(sql:string,value:any)=>{args.push(value);terms.push(sql.replace('?',`$${args.length}`))}
     if(query.ownerId) {if(!scope.ids.includes(query.ownerId)) throw new ForbiddenException('业务员不在当前可见范围');add(`${effectiveOwner} = ?::uuid`,query.ownerId)}
-    if(query.search) add("(COALESCE(customer.name,o.customer_name) ILIKE ? ESCAPE '\\' OR o.number ILIKE ? ESCAPE '\\')",`%${query.search.replace(/[\\%_]/g,'\\$&')}%`)
-    // Search uses one bound value for both fields.
-    if(query.search) terms[terms.length-1]=terms[terms.length-1].replace('?',`$${args.length}`)
+    if(query.department) add(`${effectiveOwner} = ANY(?::uuid[])`,matchCrmOwners(directory,{department:query.department}))
+    if(query.search) {
+      args.push(`%${query.search.replace(/[\\%_]/g,'\\$&')}%`);const textParam=`$${args.length}`
+      args.push(matchCrmOwners(directory,{search:query.search}));const ownerParam=`$${args.length}`
+      terms.push(`(COALESCE(customer.name,o.customer_name) ILIKE ${textParam} OR customer.number ILIKE ${textParam} OR o.local_customer_code ILIKE ${textParam} OR o.number ILIKE ${textParam} OR ${effectiveOwner} = ANY(${ownerParam}::uuid[]))`)
+    }
     if(query.stage) add('o.stage = ?',query.stage)
     if(query.country) add(`${effectiveCountry} = ?`,query.country)
     if(query.from) add('o.registered_on >= ?::date',query.from)
     if(query.to) add('o.registered_on <= ?::date',query.to)
-    return {where:terms.join(' AND '),args}
+    return {where:terms.join(' AND '),args,directory}
   }
   async list(actorId:string,input:Record<string,unknown>={}) {
-    const scope=await this.scope(actorId),query=validateQuery(input),{where,args}=this.conditions(scope,query)
+    const scope=await this.scope(actorId),query=validateQuery(input),{where,args,directory}=await this.conditions(scope,query)
     const totals=await this.dataSource.query(`SELECT count(*)::int AS total ${joins} WHERE ${where}`,args)
     const rows=await this.dataSource.query(`SELECT ${projection} ${joins} WHERE ${where} ORDER BY ${opportunityOrderBy(query)} LIMIT $${args.length+1} OFFSET $${args.length+2}`,[...args,query.pageSize,(query.page-1)*query.pageSize])
-    const owners=await this.dataSource.query(`SELECT u.id,COALESCE((SELECT NULLIF(e.name,'') FROM organization_employees e WHERE e.account_id=u.id ORDER BY e.archived_at NULLS FIRST,e.created_at DESC,e.id LIMIT 1),u.username) AS name FROM users u WHERE u.id=ANY($1::uuid[]) ORDER BY name,u.id`,[scope.ids])
-    const result={items:rows.map((r:any)=>this.dto(r,scope)),total:totals[0].total,page:query.page,pageSize:query.pageSize,owners}
+    const owners=[...directory.values()].map(row=>({id:row.userId,name:row.ownerName}))
+    const result={items:rows.map((r:any)=>({...this.dto(r,scope),departmentName:directory.get(r.owner_user_id)?.departmentName||null})),total:totals[0].total,page:query.page,pageSize:query.pageSize,owners}
     await this.recheck(actorId,scope);return result
   }
   async detail(actorId:string,id:string) {
@@ -86,7 +92,8 @@ export class OpportunitiesService {
     const history=await store.query(`SELECT f.*,f.followed_on::text AS followed_on,u.username AS created_by_name FROM local_opportunity_follow_ups f JOIN users u ON u.id=f.created_by WHERE f.opportunity_id=$1 ORDER BY f.followed_on DESC,f.created_at DESC,f.id DESC`,[id])
     const bindings=await store.query('SELECT a.created_at,a.reason,coalesce(old.number,old_ref.source_id) AS old_number,coalesce(current.number,new_ref.source_id) AS new_number,u.username AS actor_name FROM crm_customer_binding_audit a LEFT JOIN crm_customer_refs old_ref ON old_ref.id=a.old_customer_id LEFT JOIN crm_customer_refs new_ref ON new_ref.id=a.new_customer_id LEFT JOIN crm_customer_directory old ON old.id=a.old_customer_id LEFT JOIN crm_customer_directory current ON current.id=a.new_customer_id JOIN users u ON u.id=a.actor_id WHERE a.opportunity_id=$1 ORDER BY a.created_at DESC',[id])
     const sources=await store.query(`SELECT DISTINCT l.id,l.brand_name AS name FROM leads l LEFT JOIN crm_opportunity_leads ol ON ol.lead_id=l.id WHERE (ol.opportunity_id=$1 OR l.id=$2) AND l.owner_user_id=ANY($3::uuid[]) ORDER BY l.id`,[id,rows[0].source_lead_id,scope.ids])
-    return {...this.dto(rows[0],scope),followUps:history.map(camelRow),bindingHistory:bindings.map(camelRow),sourceLeads:sources}
+    const owner=(await readCrmOwnership(store,[rows[0].owner_user_id])).get(rows[0].owner_user_id)
+    return {...this.dto(rows[0],scope),departmentName:owner?.departmentName||null,followUps:history.map(camelRow),bindingHistory:bindings.map(camelRow),sourceLeads:sources}
   }
   private async write<T>(actorId:string, work:(manager:EntityManager,scope:Scope)=>Promise<T>):Promise<T> {
     return this.dataSource.transaction(async manager=>{
@@ -198,7 +205,7 @@ export class OpportunitiesService {
     const page=Math.max(1,Math.min(100000,Number(input.page)||1)),args:any[]=[scope.ids,scope.workspaces,scope.actor.role==='admin',`%${search.replace(/[\\%_]/g,'\\$&')}%`]
     const where=`c.workspace_owner_id=ANY($2::uuid[]) AND (c.owner_user_id=ANY($1::uuid[]) OR $3::boolean) AND (coalesce(c.name,'') ILIKE $4 OR coalesce(c.number,'') ILIKE $4 OR c.source_id=$5)`
     args.push(search)
-    const items=await this.dataSource.query(`SELECT c.*,(SELECT count(*)::int FROM local_opportunities o WHERE o.customer_id=c.id AND o.deleted_at IS NULL) AS opportunity_count,(SELECT coalesce(jsonb_agg(jsonb_build_object('id',o.id,'number',o.number,'stage',o.stage) ORDER BY o.created_at DESC),'[]'::jsonb) FROM local_opportunities o WHERE o.customer_id=c.id AND o.deleted_at IS NULL) AS opportunities FROM crm_customer_directory c WHERE ${where} ORDER BY c.name,c.id LIMIT 30 OFFSET $6`,[...args,(Math.floor(page)-1)*30])
+    const items=await this.dataSource.query(`SELECT c.*,(SELECT count(*)::int FROM local_opportunities o WHERE o.customer_id=c.id AND o.deleted_at IS NULL) AS opportunity_count,(SELECT coalesce(jsonb_agg(jsonb_build_object('id',o.id,'number',o.number,'localCustomerCode',o.local_customer_code,'stage',o.stage) ORDER BY o.created_at DESC),'[]'::jsonb) FROM local_opportunities o WHERE o.customer_id=c.id AND o.deleted_at IS NULL) AS opportunities FROM crm_customer_directory c WHERE ${where} ORDER BY c.name,c.id LIMIT 30 OFFSET $6`,[...args,(Math.floor(page)-1)*30])
     const [total]=await this.dataSource.query(`SELECT count(*)::int AS total FROM crm_customer_directory c WHERE ${where}`,args)
     await this.recheck(actorId,scope)
     return {items:items.map((r:any)=>({...camelRow(r),canBind:!!r.owner_user_id&&canWrite(scope.actor,r.owner_user_id,scope.ids)})),total:total.total,page:Math.floor(page),pageSize:30}
@@ -273,7 +280,7 @@ export class OpportunitiesService {
     })
   }
   async export(actorId:string,input:Record<string,unknown>={}) {
-    const scope=await this.scope(actorId),query=validateQuery(input),{where,args}=this.conditions(scope,query)
+    const scope=await this.scope(actorId),query=validateQuery(input),{where,args}=await this.conditions(scope,query)
     const rows=await this.dataSource.query(`SELECT ${projection} ${joins} WHERE ${where} ORDER BY ${opportunityOrderBy(query)} LIMIT 10001`,args)
     if(rows.length>10000) throw new BadRequestException('导出最多10000条，请缩小查询范围')
     const result=await exportWorkbook(rows.map((r:any)=>this.dto(r,scope)))

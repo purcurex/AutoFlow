@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {workbenchSyncNotice} from '@/composables/sharedWorkbenchSync'
 import { isMobileQueryMode } from '@/mobile/query-mode'
 import { computed, inject } from 'vue'
 import { workbenchRefreshActions } from '@/composables/useWorkbenchRefresh'
@@ -9,17 +10,17 @@ import { RefreshCw } from 'lucide-vue-next'
 defineProps<{ busy?: boolean; disabled?: boolean; offline?: boolean; refreshedAt?: string | null }>()
 const emit=defineEmits<{ refresh: [] }>()
 const actions=inject(workbenchRefreshActions,undefined)
-function refresh(){emit('refresh');if(!isMobileQueryMode())void actions?.request()}
+async function refresh(){
+ if(isMobileQueryMode()||!actions){emit('refresh');return}
+ if(actions.syncing.value)return
+ if(await actions.request())emit('refresh')
+}
 const { locale } = useI18n()
 const target = inject(workbenchRefreshTarget, undefined)
 const refreshTarget = computed(() => target?.value ?? null)
 const zh = computed(() => String(locale.value).startsWith('zh'))
 const text = (cn: string, en: string) => zh.value ? cn : en
-const syncNotice=computed(()=>{
- const code=actions?.notice.value??''
- const labels:Record<string,[string,string]>={not_started:['未启动','Not started'],synced:['采集完成','Collection complete'],starting:['启动中','Starting'],syncing:['同步进行中','Sync in progress'],sync_failed:['采集未完成','Collection incomplete'],connection_retry:['连接重试中','Reconnecting'],submit_failed:['提交失败','Submission failed'],sync_unavailable:['同步暂不可用','Sync unavailable']}
- return labels[code]?.[zh.value?0:1]??''
-})
+const syncNotice=computed(()=>workbenchSyncNotice(actions?.notice.value??'',zh.value))
 function time(value?: string | null) {
   return value && Number.isFinite(Date.parse(value))
     ? new Intl.DateTimeFormat(zh.value ? 'zh-CN' : 'en-GB', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(new Date(value))
@@ -34,7 +35,7 @@ function time(value?: string | null) {
       <span :role="actions?.error.value ? 'alert' : undefined">{{ syncNotice || (offline ? text('网络已断开', 'Offline') : busy ? text('正在查询…', 'Loading…') : actions?.syncing.value ? text('正在同步…','Syncing…') : actions?.automatic.value ? text('自动更新', 'Auto-updating') : text('手动刷新', 'Manual refresh')) }}</span>
       <span>{{ text('最近查询', 'Last queried') }} {{ time(refreshedAt) }} · UTC+8</span>
     </span>
-    <button type="button" class="workbench-button workbench-refresh refresh-orders" :disabled="busy || disabled || offline" :aria-busy="!!busy || actions?.syncing.value" :title="syncNotice" @click="refresh">
+    <button type="button" class="workbench-button workbench-refresh refresh-orders" :disabled="busy || disabled || offline || (!isMobileQueryMode() && actions?.syncing.value)" :aria-busy="!!busy || actions?.syncing.value" :title="syncNotice" @click="refresh">
       <RefreshCw :size="15" :class="{ spinning: busy || actions?.syncing.value }" />{{ text('刷新', 'Refresh') }}
     </button>
   </div>

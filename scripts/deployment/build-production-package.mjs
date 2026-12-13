@@ -1,3 +1,4 @@
+import {verifyRuntimeFiles} from './verify-runtime-files.mjs'
 import {cpSync,existsSync,mkdirSync,readdirSync,readFileSync,writeFileSync,createWriteStream,lstatSync} from 'node:fs'
 import {resolve,join,dirname,relative} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -5,12 +6,12 @@ import {createHash} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
 import archiver from 'archiver'
 const rootDefault=resolve(dirname(fileURLToPath(import.meta.url)),'../..')
-const runtimeFiles=['portable-directory.mjs','migrate-compiled.mjs','initialize-production.mjs','production-readiness.mjs','verify-runtime.mjs','verify-package.mjs','restore-empty-database.mjs']
+const runtimeFiles=['portable-directory.mjs','migrate-compiled.mjs','initialize-production.mjs','production-readiness.mjs','verify-runtime.mjs','verify-package.mjs','verify-runtime-files.mjs','restore-empty-database.mjs']
 const databaseFiles=['deployment/database/schema-reference.sql','deployment/database/migration-inventory.json','docs/requirements/HyperZone23清单字段对照表.html','docs/requirements/field-matrix-manifest.json']
 const optionalFiles=['docs/manuals/HyperZone五工作台待办清单操作手册.html','docs/manuals/HyperZone工作台清单筛选判定速查.html','deployment/.env.fop-production-sync.example','docs/openapi/fop-query-timestamp-capabilities.json','docs/openapi/fop-api-field-audit-20261116.json','docs/openapi/fop-replica-service-contract.json','docs/openapi/fop-replica-domain.schema.json','docs/requirements/requirements-current-review.json','docs/requirements/api-integration-verification-20261116.json','deployment/database/schema-reference.sql','deployment/database/migration-inventory.json','docs/requirements/production-release-verification.json','deployment/postgres.env.example','deployment/docker-compose.postgres.yml','deployment/production-inputs.csv','deployment/account-bindings.template.csv','deployment/hyperzone.service.example','deployment/nginx.conf.example','scripts/deployment/install-runtime.ps1','scripts/deployment/start-production.ps1','scripts/deployment/backup-database.ps1','scripts/deployment/restore-database.ps1','scripts/deployment/verify-runtime.ps1','scripts/deployment/migrate-database.ps1']
 const digest=file=>createHash('sha256').update(readFileSync(file)).digest('hex')
 function walk(dir){return readdirSync(dir,{withFileTypes:true}).flatMap(entry=>{const p=join(dir,entry.name);if(entry.isSymbolicLink())throw Error('package_symlink_forbidden');return entry.isDirectory()?walk(p):[p]})}
-function compiledAllowed(path){return !/(^|\/)(test|tests)(\/|$)|\.(spec|test)\.|\.map$|\.d\.ts$|\.tsbuildinfo$/.test(path)&&(!path.startsWith('backend/dist/src/database/')||path.startsWith('backend/dist/src/database/migrations/')||['backend/dist/src/database/workbench-schema.sql.js','backend/dist/src/database/workbench-schema.js'].includes(path))}
+function compiledAllowed(path){return !/(^|\/)(test|tests)(\/|$)|\.(spec|test)\.|\.map$|\.d\.ts$|\.tsbuildinfo$/.test(path)&&(!path.startsWith('backend/dist/src/database/')||path.startsWith('backend/dist/src/database/migrations/')||['backend/dist/src/database/slow-query-logger.js','backend/dist/src/database/workbench-schema.sql.js','backend/dist/src/database/workbench-schema.js'].includes(path))}
 export async function buildProductionPackage({root=rootDefault,version,sourceRevision,allowDirty=false}={}){
  if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,70}$/.test(version??''))throw Error('package_invalid_version')
  const name='HyperZone-Production-'+version,directory=join(root,'artifacts',name),archive=directory+'.zip'
@@ -31,6 +32,7 @@ export async function buildProductionPackage({root=rootDefault,version,sourceRev
  mkdirSync(join(directory,'backend/uploads'),{recursive:true})
  writeFileSync(join(directory,'backend/uploads/README.txt'),'Persistent uploads. Keep outside release replacement; back up separately.\n')
  writeFileSync(join(directory,'README.txt'),'Open docs/manuals/HyperZone生产部署指导手册.html.\nInstall Node.js 22 and PostgreSQL 16; run npm ci --omit=dev on the target host.\nNo secrets, accounts or business data are included. Production values and source acceptance remain pending.\n')
+ verifyRuntimeFiles(directory)
  const files=walk(directory).map(p=>({path:relative(directory,p).replaceAll('\\','/'),sha256:digest(p)})).sort((a,b)=>a.path.localeCompare(b.path))
  const manifest={schemaVersion:1,version,sourceRevision:sourceRevision??null,workingTreeSnapshot:allowDirty,builtAt:new Date().toISOString(),nodeVersion:process.version,dependencyInstall:'npm ci --omit=dev on target platform',productionLiveValidated:false,files}
  writeFileSync(join(directory,'release-manifest.json'),JSON.stringify(manifest,null,2)+'\n')

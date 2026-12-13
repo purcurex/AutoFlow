@@ -1,3 +1,4 @@
+import { CRM_BUSINESS_DEPARTMENTS } from '../../users/crm-ownership'
 import { LEAD_PRODUCT_CATEGORIES } from '../lead-product-categories'
 import {
   IsIn,
@@ -262,6 +263,10 @@ export class ListWorkflowsQueryDto {
 }
 
 export class ListLeadsQueryDto extends ListWorkflowsQueryDto {
+  @IsOptional()
+  @IsIn(CRM_BUSINESS_DEPARTMENTS)
+  department?: string
+
   @IsOptional()
   @IsIn(['registeredOn', 'contactedOn'])
   sortBy?: 'registeredOn' | 'contactedOn'

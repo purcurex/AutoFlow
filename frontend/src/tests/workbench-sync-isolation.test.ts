@@ -1,3 +1,4 @@
+import {invalidateSession} from '@/utils/session'
 import { mount, flushPromises } from '@vue/test-utils'
 import { computed, defineComponent, ref } from 'vue'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -9,7 +10,7 @@ vi.mock('@/api/workbench-replica',()=>({getCollectedSyncJob:vi.fn(),getCollected
 vi.mock('@/composables/useWorkbenchAccess',()=>({clearWorkbenchAccess:vi.fn()}))
 let wrapper:ReturnType<typeof mount>|undefined
 let finish:(value:any)=>void=()=>{}
-afterEach(()=>{wrapper?.unmount();finish({id:'job',state:'running'});setMobileQueryMode(false);vi.useRealTimers();vi.resetAllMocks()})
+afterEach(()=>{wrapper?.unmount();invalidateSession();finish({id:'job',state:'running'});setMobileQueryMode(false);vi.useRealTimers();vi.resetAllMocks()})
 it.each(['forbidden','limited','unavailable','hanging'].flatMap(failure=>[
  {failure,mobile:false,pollMs:60000},{failure,mobile:true,pollMs:90000},
 ]))('keeps local publication independent of $failure sync monitoring (mobile=$mobile)',async ({failure,mobile,pollMs})=>{

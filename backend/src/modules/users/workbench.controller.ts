@@ -246,6 +246,14 @@ export class FulfillmentOrdersController {
   @Header('Cache-Control', 'private, no-store')
   getStockCustomers(@Request() req: ExpressRequest, @Query() query: StockScopeDto) { return this.collected?.enabled ? this.collected.stockCustomers(req.user!.userId,query) : this.reads.getStockCustomers(req.user!.userId,query) }
 
+  @Post('inventory/query')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  getCombinedInventory(@Request() req: ExpressRequest, @Body() query: StockInventoryQueryDto) {
+    if(!this.collected?.enabled)throw new ServiceUnavailableException('Combined inventory requires the local workbench')
+    return this.collected.combinedInventory(req.user!.userId, query)
+  }
+
   @Get('stock-inventory')
   @Header('Cache-Control', 'private, no-store')
   getStockInventory(@Request() req: ExpressRequest, @Query() query: StockInventoryQueryDto) { return this.collected?.enabled ? this.collected.inventory(req.user!.userId, query, 'reserved') : this.realtime.getStockInventory(req.user!.userId, query) }

@@ -2,7 +2,7 @@ import { uiText, uiError } from '@/i18n/ui-text'
 import api from './index'
 
 export interface OpportunityOption { value: string; label: string }
-export interface OpportunityOptions { stages: OpportunityOption[]; dailyVolumes: OpportunityOption[]; countries: OpportunityOption[]; currency: 'USD' }
+export interface OpportunityOptions { operator?: {userId:string;ownerName:string;departmentName:string|null}; stages: OpportunityOption[]; dailyVolumes: OpportunityOption[]; countries: OpportunityOption[]; currency: 'USD' }
 export interface OpportunityFields {
   customerName: string; stage: string | null; dailyVolume: string | null; monthlyAmount: string | null;
   mainProducts: string | null; country: string | null; city: string | null; businessScope: string | null;
@@ -16,16 +16,18 @@ export interface OpportunityFollowUp {
 }
 export type FollowUpInput = Omit<OpportunityFollowUp, 'id' | 'createdAt' | 'createdByName'> & { version: number }
 export interface Opportunity extends OpportunityFields {
+  localCustomerCode?:string;
   sourceLeads?: {id:string;name:string}[];
   customerId?: string | null; customerNumber?: string | null; fopCustomerId?: string | null; customerBindingStatus?: string; customerStoreId?: string | null;
   customerStores?: FopCustomer['stores']; customerSyncedAt?: string; bindingHistory?: {createdAt:string;reason:string;actorName:string;oldNumber:string|null;newNumber:string|null}[];
+  departmentName?:string|null;
   id: string; number: string; ownerUserId: string; ownerName: string; sourceLeadId: string | null;
   sourceLeadName: string | null; status: 'draft'; currency: 'USD'; lastFollowedOn: string | null;
   version: number; createdAt: string; updatedAt: string; canEdit: boolean; canDelete: boolean; followUps?: OpportunityFollowUp[];
 }
-export interface OpportunityQuery { sortBy?: 'registeredOn' | 'lastFollowedOn'; sortDirection?: 'asc' | 'desc'; search?: string; stage?: string; country?: string; ownerId?: string; from?: string; to?: string; page?: number; pageSize?: number }
+export interface OpportunityQuery { department?:string; sortBy?: 'registeredOn' | 'lastFollowedOn'; sortDirection?: 'asc' | 'desc'; search?: string; stage?: string; country?: string; ownerId?: string; from?: string; to?: string; page?: number; pageSize?: number }
 export interface OpportunityList { items: Opportunity[]; total: number; page: number; pageSize: number; owners: { id: string; name: string }[] }
-export interface FopCustomer {countryCode?:string|null;registeredAt?:string|null;capturedAt?:string|null;enabled?:string|null;sourceStatus?:string|null;id:string;sourceId:string;name:string;number:string;ownerName:string|null;sourceOwnerName:string|null;ownerUserId:string|null;countryName:string|null;canBind:boolean;opportunityCount:number;opportunities:{id:string;number:string;stage:string|null}[];stores:{hzkj_shop_id:string;hzkj_shop_name:string;hzkj_shop_number:string}[]}
+export interface FopCustomer {countryCode?:string|null;registeredAt?:string|null;capturedAt?:string|null;enabled?:string|null;sourceStatus?:string|null;id:string;sourceId:string;name:string;number:string;ownerName:string|null;sourceOwnerName:string|null;ownerUserId:string|null;countryName:string|null;canBind:boolean;opportunityCount:number;opportunities:{id:string;number:string;localCustomerCode?:string;stage:string|null}[];stores:{hzkj_shop_id:string;hzkj_shop_name:string;hzkj_shop_number:string}[]}
 export const opportunitiesApi = {
   customer: (id:string) => api.get<never,FopCustomer>(`/opportunities/customers/${encodeURIComponent(id)}`),
   customersForLeads: (leadIds:string[]) => api.get<never,{items:{leadId:string;customer:FopCustomer}[]}>('/opportunities/customers/for-leads',{params:{leadIds:leadIds.join(',')}}),

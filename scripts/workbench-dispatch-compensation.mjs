@@ -9,12 +9,12 @@ export function dispatchCompensationIds(directory,local){
  return directory.filter(id=>{const row=byId.get(id);return !row||!row.parent||row.parentMissing===true||!row.confirmed||!(Number(row.amount)>0)})
 }
 /** Caller holds the company scheduler lock. Full IDs are cheap; bodies are bounded and resumable. */
-export async function compensateDispatches({config,db,batchId,query,enabled=()=>true,limit=500,now=()=>new Date(),publish}){
+export async function compensateDispatches({config,db,batchId,query,enabled=()=>true,manual=false,limit=500,now=()=>new Date(),publish}){
  if(!Number.isInteger(limit)||limit<1||limit>500)throw Error('dispatch_compensation_budget_invalid')
  const scope=syncScope(config)
  const [batch]=await db.query("SELECT metadata FROM hz_fop_collected_batches WHERE id=$1 AND tenant_id=$2 AND company_id=$3 AND state='active'",[batchId,scope.tenantId,scope.companyId]);if(!batch)throw Error('dispatch_compensation_scope_changed')
  let state=batch.metadata?.dispatchCompensation??{},processed=0
- if(Date.parse(state.nextAttemptAt)>now().getTime())return {operation:'dispatch-compensation',status:'backoff',processed:0}
+ if(!manual&&Date.parse(state.nextAttemptAt)>now().getTime())return {operation:'dispatch-compensation',status:'backoff',processed:0}
  const save=()=>db.query("UPDATE hz_fop_collected_batches SET metadata=jsonb_set(metadata,'{dispatchCompensation}',$2::jsonb) WHERE id=$1 AND state='active'",[batchId,JSON.stringify(state)])
  try{
   if(!enabled())return {operation:'dispatch-compensation',status:'paused',processed:0}
@@ -27,12 +27,32 @@ export async function compensateDispatches({config,db,batchId,query,enabled=()=>
    const pendingProjectionIds=state.pendingProjectionIds??[],directory=new Set(ids)
    state={ids:[...new Set([...dispatchCompensationIds(ids,local),...pendingProjectionIds.filter(id=>directory.has(id))])],pendingProjectionIds,parentChecks:state.parentChecks??{},offset:0,startedAt:now().toISOString(),directoryCount:ids.length,failures:0};await save()
   }
-  const rows=[]
+  const rows=[];let reconciledDirectory
   while(state.offset+rows.length<state.ids.length&&rows.length<limit&&enabled()){
    const requested=state.ids.slice(state.offset+rows.length,state.offset+Math.min(rows.length+100,limit))
    const response=await query({operation:'dispatch',orgNumber:scope.orgNumber,ids:requested,pageNo:1,pageSize:100,saveResponse:true})
    if(!response.report?.success)throw Error(response.report?.errorCategory??'dispatch_detail_failed')
-   rows.push(...validateDispatchRepairFields(validateCatalogueIdBatch(JSON.parse(response.raw),requested,100,scope)))
+   let details
+   try{details=validateCatalogueIdBatch(JSON.parse(response.raw),requested,100,scope)}
+   catch(error){
+    if(error.message!=='catalog_id_batch_incomplete')throw error
+    // Persisted queues can outlive the source directory. Never infer deletion from a short detail response alone.
+    if(!reconciledDirectory){
+    const fresh=await query({operation:'bill-ids',orgNumber:scope.orgNumber,billType:'shipment',saveResponse:true})
+    if(!fresh.report?.success)throw Error(fresh.report?.errorCategory??'dispatch_directory_failed')
+    reconciledDirectory=new Set(validateCatalogueDirectory(JSON.parse(fresh.raw),scope.orgNumber,'shipment'))
+    }
+    const absent=requested.filter(id=>!reconciledDirectory.has(id))
+    if(!absent.length)throw error
+    const removed=new Set(absent)
+    // Retain already processed rows and unrelated pending IDs; only reconcile the failed request.
+    state.ids=state.ids.filter((id,index)=>index<state.offset+rows.length||!removed.has(id))
+    state.directoryRetiredCount=(state.directoryRetiredCount??0)+absent.length
+    state.directoryReconciledAt=now().toISOString()
+    await save()
+    continue
+   }
+   rows.push(...validateDispatchRepairFields(details))
   }
   if(rows.length){
    if(!enabled())throw Error('fop_queries_paused')

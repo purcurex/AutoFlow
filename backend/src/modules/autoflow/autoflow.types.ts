@@ -205,6 +205,7 @@ export interface StoreLead {
   leadType?: 'manual' | 'import' | 'automatic'
   registeredOn?: string
   contactedOn?: string | null
+  departmentName?: string | null
   ownerName?: string
   registrarName?: string
   city?: string

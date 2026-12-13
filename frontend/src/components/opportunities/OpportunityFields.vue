@@ -3,9 +3,10 @@ import { uiText } from '@/i18n/ui-text'
 import CountryPicker from '@/components/ui/CountryPicker.vue'
 import type { OpportunityFields, OpportunityOptions } from '@/api/opportunities'
 const draft = defineModel<OpportunityFields>({ required: true })
-defineProps<{ options: OpportunityOptions; disabled?: boolean; masterBound?:boolean }>()
+defineProps<{ options: OpportunityOptions; disabled?: boolean; masterBound?:boolean; ownership?:{ownerName?:string;departmentName?:string|null} }>()
 </script>
 <template><fieldset :disabled="disabled" class="opportunity-fields">
+ <template v-if="ownership"><label>{{uiText('业务员')}}<input :value="ownership.ownerName||'—'" :aria-label="uiText('业务员')" readonly class="input" /></label><label>{{uiText('业务部门')}}<input :value="ownership.departmentName||uiText('未设置')" :aria-label="uiText('业务部门')" readonly class="input" /></label></template>
  <label>{{ uiText("客户名称") }} <b>*</b><input v-model="draft.customerName" name="customerName" :disabled="masterBound" class="input" required maxlength="160" /></label>
  <label>{{ uiText("商机阶段") }}<select v-model="draft.stage" name="stage" class="input"><option :value="null">{{ uiText("请选择") }}</option><option v-for="item in options.stages" :key="item.value" :value="item.value">{{uiText(item.label)}}</option></select></label>
  <label>{{ uiText("预计日均量") }}<select v-model="draft.dailyVolume" name="dailyVolume" class="input"><option :value="null">{{ uiText("请选择") }}</option><option v-for="item in options.dailyVolumes" :key="item.value" :value="item.value">{{uiText(item.label)}}</option></select></label>

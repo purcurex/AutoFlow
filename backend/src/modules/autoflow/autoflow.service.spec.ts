@@ -1,4 +1,5 @@
 jest.mock('../users/business-data-access', () => ({ readBusinessOwners: jest.fn(async (_dataSource, id) => ({ ids: [id], filter: id })) }))
+import { Workbook } from 'exceljs'
 import { ConflictException, NotFoundException } from '@nestjs/common'
 import type { DataSource, ObjectLiteral, Repository } from 'typeorm'
 import { AutoflowService } from './autoflow.service'
@@ -79,6 +80,21 @@ describe('AutoflowService persistence boundaries', () => {
     }
   }
 
+  it('persists the actual operator for manual and imported leads despite supplied ownership',async()=>{
+    const {service,leads,dataSource}=createService()
+    leads.save.mockImplementation(async(value:any)=>({...value,id:'new',createdAt:new Date()}))
+    dataSource.transaction.mockImplementation(async(work:any)=>work({getRepository:()=>leads}))
+    await service.registerLead('actor',{brandName:'A',country:'US',storeUrl:'https://a.example',ownerUserId:'other',registrarUserId:'other',departmentName:'Other'} as any)
+    expect(leads.save).toHaveBeenLastCalledWith(expect.objectContaining({ownerUserId:'actor',registrarUserId:'actor',leadType:'manual'}))
+    expect(leads.save.mock.calls[0][0]).not.toHaveProperty('departmentName')
+    const book=new Workbook(),sheet=book.addWorksheet('leads')
+    sheet.addRow(['客户名称','国家','店铺链接','业务员','业务部门'])
+    sheet.addRow(['B','US','https://b.example','other','Other'])
+    const result=await service.importLeads('importer',{originalname:'leads.xlsx',buffer:Buffer.from(await book.xlsx.writeBuffer())} as any)
+    expect(result.created).toBe(1)
+    expect(leads.save).toHaveBeenLastCalledWith(expect.objectContaining({ownerUserId:'importer',registrarUserId:'importer',leadType:'import'}))
+  })
+
   it('orders the whole lead query before pagination with null dates last and stable ties', async () => {
     const {service,leads}=createService()
     const builder:any={getManyAndCount:jest.fn().mockResolvedValue([[],0])}
@@ -89,6 +105,20 @@ describe('AutoflowService persistence boundaries', () => {
     expect(builder.addOrderBy).toHaveBeenCalledWith('lead.id','DESC')
     expect(builder.skip).toHaveBeenCalledWith(20)
     expect(builder.orderBy.mock.invocationCallOrder[0]).toBeLessThan(builder.skip.mock.invocationCallOrder[0])
+  })
+
+  it('filters authorized owners by name and department before reading the paginated results',async()=>{
+    const {service,leads,dataSource}=createService()
+    dataSource.query=jest.fn().mockResolvedValue([{userId:'owner',ownerName:'王明 Wendy',departmentName:'业务一部'}])
+    const builder:any={getManyAndCount:jest.fn().mockResolvedValue([[],0])}
+    for(const name of ['leftJoinAndSelect','loadRelationCountAndMap','where','andWhere','orderBy','addOrderBy','skip','take'])builder[name]=jest.fn().mockReturnValue(builder)
+    leads.createQueryBuilder.mockReturnValue(builder)
+    await service.getLeads('owner',{page:2,pageSize:20,search:'wEnDy',department:'业务一部'})
+    expect(dataSource.query.mock.calls[0][1]).toEqual([['owner']])
+    expect(builder.where).toHaveBeenCalledWith(expect.any(String),{visibleOwnerIds:['owner']})
+    expect(builder.andWhere).toHaveBeenCalledWith(expect.stringContaining('departmentOwnerIds'),{departmentOwnerIds:['owner']})
+    expect(builder.andWhere).toHaveBeenCalledWith(expect.stringContaining('matchingOwnerIds'),{search:'%wEnDy%',matchingOwnerIds:['owner']})
+    expect(builder.andWhere.mock.invocationCallOrder.at(-1)).toBeLessThan(builder.getManyAndCount.mock.invocationCallOrder[0])
   })
 
   it('scopes workflow lists to the authenticated owner', async () => {
