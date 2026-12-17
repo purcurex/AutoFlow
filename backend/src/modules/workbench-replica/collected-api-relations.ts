@@ -17,6 +17,7 @@ export function normalizeApiRelations(raw:Row,root:{id:string;number:string;kind
  const rootKey=entity+':'+root.id;if(!nodes.has(rootKey))throw Error('relation_root_missing');if(nodes.get(rootKey)!.number!==root.number)throw Error('relation_root_number_mismatch')
  const edges:Row[]=[]
  for(const l of raw.links){
+  if(!id(l.sourceBillId)||!id(l.targetBillId))throw Error('relation_endpoint_invalid')
   const from=l.sourceEntity+':'+l.sourceBillId,to=l.targetEntity+':'+l.targetBillId
   if(!nodes.has(from)||!nodes.has(to)||from===to)throw Error('relation_endpoint_invalid')
   edges.push({id:from+'->'+to,fromDocumentId:from,toDocumentId:to,type:'source_document',basis:l.basis||'FOP_BILL_RELATION'})
@@ -30,10 +31,12 @@ export function normalizeApiRelations(raw:Row,root:{id:string;number:string;kind
 }
 /** Root authorization is performed by readOrderProgress before calling this function. */
 export async function readApiRelations(db:{query:Function},batchId:string,root:{source_id:string;number:string;kind:string}){
- const [stored]=await db.query("SELECT raw,captured_at FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type='api_bill_relations' AND source_id=$2",[batchId,root.kind+':'+root.source_id])
+ const [stored]=await db.query("SELECT raw,display,captured_at FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type='api_bill_relations' AND source_id=$2",[batchId,root.kind+':'+root.source_id])
  if(!stored)return null
- const [task]=await db.query("SELECT requested_version,published_version,checked_at FROM hz_fop_relation_refresh WHERE batch_id=$1 AND root_kind=$2 AND root_id=$3",[batchId,root.kind,root.source_id])
- if(!relationSnapshotCurrent(task)||new Date(task.checked_at).getTime()!==new Date(stored.captured_at).getTime())return null
+ const [task]=await db.query("SELECT requested_version,published_version,checked_at,root_number,last_error FROM hz_fop_relation_refresh WHERE batch_id=$1 AND root_kind=$2 AND root_id=$3",[batchId,root.kind,root.source_id])
+ const version=stored.display?.relationVersion
+ if(version!==undefined&&(stored.raw?.orderNo!==root.number||stored.raw?.billNo!==root.number||stored.raw?.complete!==true))return null
+ if(task?.root_number!==root.number||!relationSnapshotCurrent(task,Date.now(),version)||new Date(task.checked_at).getTime()!==new Date(stored.captured_at).getTime())return null
  const graph=normalizeApiRelations(stored.raw,{id:root.source_id,number:root.number,kind:root.kind},new Date(stored.captured_at).toISOString())
  const ids=graph.documents.filter(n=>n.entity==='hzkj_purorderbill').map(n=>n.sourceId)
  if(ids.length){const purchases=await db.query("SELECT source_id,raw->>'hzkj_pay_status' payment FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type='purchase' AND source_id=ANY($2::text[])",[batchId,ids]);const labels:Row={'0':'未支付','1':'已支付','2':'未支付已取消','3':'已退款','4':'部分退款'};for(const node of graph.documents){const p=purchases.find((p:Row)=>p.source_id===node.sourceId);if(node.entity==='hzkj_purorderbill'&&p)node.businessStatus=labels[p.payment]??null}}

@@ -77,7 +77,7 @@
     },
     {
       "path": "backend/src/modules/workbench-replica/collected-api-relations.ts",
-      "sha256": "391343f357e09e467e55ed845ad4c294559c6d0665fd0b2e66e3394e723f83b7"
+      "sha256": "ccbc154ed0f143fcf72618e05dd91637d0e33940532ca37f12225232d70de519"
     },
     {
       "path": "backend/src/modules/workbench-replica/collected-chain-storage.ts",
@@ -117,7 +117,7 @@
     },
     {
       "path": "backend/src/modules/workbench-replica/relation-refresh.ts",
-      "sha256": "d4af90305db2d99edbbc6f40ffbf36593a591d885752bee0f0cf3d2779c9291d"
+      "sha256": "0cfd1616bbc2d666e8a003a329af60d14f468856962279d0917d38ff34c793ed"
     },
     {
       "path": "backend/src/modules/workbench-replica/timestamp-projection-normalizer.ts",
@@ -189,7 +189,7 @@
     },
     {
       "path": "scripts/workbench-automatic-relations.mjs",
-      "sha256": "6422bdb040c2e289d8c3901061119317021e98335972bfb492741301cd9d7dac"
+      "sha256": "e9ad81198dfe102cedf6602dd81bee4ecc31f7bf221bacd007a5680edad25318"
     },
     {
       "path": "scripts/workbench-scheduled-sync.mjs",

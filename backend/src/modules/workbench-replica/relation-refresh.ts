@@ -45,8 +45,11 @@ export async function enqueueChangedRelations(db:Db,batchId:string){
  }
  await db.query('DELETE FROM hz_fop_relation_dirty_sources WHERE batch_id=$1',[batchId])
 }
-export function relationSnapshotCurrent(task:any,now=Date.now()){
- return !!task&&String(task.requested_version)===String(task.published_version)&&!!task.checked_at&&now-new Date(task.checked_at).getTime()<86400000
+export function relationSnapshotCurrent(task:any,now=Date.now(),verifiedVersion?:string){
+ if(!task?.checked_at||task.published_version==null||String(task.requested_version)!==String(task.published_version)||task.last_error)return false
+ const age=now-new Date(task.checked_at).getTime()
+ // Only snapshots with trigger-compatible root identity and a verified version survive a long sweep.
+ return age>=0&&(verifiedVersion===undefined?age<86400000:verifiedVersion===String(task.published_version))
 }
 
 /** Whitelisted source-reference fields only; never infer an association from SKU or arbitrary text. */

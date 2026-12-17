@@ -25,10 +25,10 @@
     "RECONCILE"
   ],
   "upstreamCalled": false,
-  "sha256": "2a3df281964e0534a4a5a9478698d6938153125b16b597c61ac480ff89e09c95",
+  "sha256": "4ba1a0365d9c6baf8a777474247b50a80288d5ca3f7cd9339287c0ceb1d01d80",
   "inputHashes": {
     "docs/requirements/HyperZone23清单字段对照表.html": "7177420f699d7b6b6926deea7fc503585e658a1f0c5ef7ff320f8eac835a9dd3",
-    "docs/requirements/field-matrix-manifest.json": "f6aff70eb9bda73ab63447843bc336bc490547ee66c0dad5ffc9c8bc560a4ec4",
+    "docs/requirements/field-matrix-manifest.json": "7da992bb531bc1096702cd84a104b8b04521892d6d21175453d9313f3162dd3c",
     "docs/requirements/superseded-documents.json": "7cf9e82f569c5d3f8d8f0cc2fcf92ed350cc3a4a6384ec85c27e3b15b16aa087",
     "docs/requirements/requirements-current-review.json": "25c9f09f7d43a84486e51faecc95e3733748b76c87bf8d1711fdd23272694f49",
     "docs/requirements/fop-package-logistics-gap.json": "450396025e43d5686e0ba2779eb34e0708ebdf37086b86badd69d1c3c1d52c88",
@@ -37,7 +37,7 @@
     "docs/openapi/fop-query-timestamp-capabilities.json": "54b69dba66087f11bcd9bca02605f270166ae09ace0b5ec19f6043081c224670",
     "docs/openapi/fop-timestamp-paged-profile.example.json": "a02f8f18bfb3c17e37f529f02a8c5e1a96696705790e924be623dabeccad332e",
     "docs/requirements/employee-directory-verification.json": "4185a5f0f631305367a020580ad7a6dcd370f0bf7c777f5c1083625cfdd533dc",
-    "docs/requirements/source/fop-sync-requirements.html": "8eda720e48071bb9668177745fdc9955510491aa6c05dffbed117fee7e220d92",
+    "docs/requirements/source/fop-sync-requirements.html": "0a0e4efb0ced1ce225a37fcb96ebb04acef59ec8344c78270d3b2d1d5b229e09",
     "docs/openapi/fop-replica-service-contract.json": "dea91ec0ad74f1052ae5df3ebbd98421234bd3b4da938e84e2650eca237055ca",
     "docs/openapi/fop-replica-domain.schema.json": "4fdb70bbeef469384d0392adca51da6a16a3083de448a1e29a46512ecce31afb",
     "docs/openapi/fop-timestamp-sync-contract.json": "9f987775d482e4523f0b63a626f4916882c45f6871d714090f3539fe69927915",
@@ -71,7 +71,7 @@
     "backend/src/modules/fop-data/collected-native-facts.ts": "f53120236456258845129216ace7abe9ad2976454fe2cfac5df16c43069bc81e",
     "backend/src/modules/workbench-replica/local-workbench.service.ts": "633c9286d0e18d01125389dcc9db1df3f1a0050eb98842dd4c5baed92e14ffda",
     "scripts/workbench-purchase-return-capture.mjs": "4ea0f4044c174708bac582fcea3c9c3c6cc14ae2baa7a77f571eb150716f5f04",
-    "scripts/fop-workbench-openapi.mjs": "9255a8c14f3af79c9be247415e62685caf51d03d2e4db867ec95b5b1b6b87d41",
+    "scripts/fop-workbench-openapi.mjs": "d2a144f535e26f40d7c67f1be6df02c957514e67f8702317d211ed2887663458",
     "frontend/src/components/autoflow/WorkbenchReplicaControls.vue": "c16ef70360b40d80a5c6f89ae0fc7f4fec92769791c0022d2f90c8b6d8d74eeb",
     "frontend/src/utils/workbench-navigation-sync.ts": "a40ed45ff662294fa78ae172e6baf31b4244b02e7c62c21567929c8969a2bb0b",
     "frontend/src/utils/workbench-counts.ts": "fcc01c744f204fb09f0e7848a725d069fbd96074f6512f09fe4ad25aaa953c17",
@@ -398,7 +398,7 @@
     "backend/src/config/env-files.ts": "4fe35cd567e7c19675b3fc0fc78b939b85b4dfe4433cef987e2eac74df68a73a",
     "backend/src/config/env-files.spec.ts": "e52f9128fd9469248aedaf9953785213898248c2996604fb038638dcb16ec8c3",
     "backend/src/database/data-source.ts": "ee4b85c7d53aaafd73e51d755b837df8bfbb141ef6491c5d1586de30681584c4",
-    "backend/test/replica-test-boundary.ts": "6d2ead57d099ee3c509af03ce220e5597245290e821c2ede56ae6d60970e00da",
+    "backend/test/replica-test-boundary.ts": "ee92721ca66cbe341042c1f805700072e49cf832e4c552b73474a0cc03a9d768",
     "backend/test/organization.e2e-spec.ts": "34e4737c1d39f6048e0b2d1e4ce29621430a73680c032697f37726e0951f538e",
     "package-lock.json": "1ecd33322ad7b15c511721557931d2d85b61cc6a44e18a8317807192b16aadee",
     "backend/package.json": "b12f6108f147e9cd69b46c850c1f88cc062f79c24ad06d3443adf631ba2375b6",
@@ -408,6 +408,6 @@
     "deployment/hyperzone.service.example": "57a419bbacfe13577a49415a95fb3ca6cfd90e510e1adc423d594ea8bfd6b1b7",
     "deployment/nginx.conf.example": "879cbb72ba0ea2708d6637115dfe8eb57afe0def349d9f2739b1c419c7097c18",
     "docs/manuals/source/production-deployment.body.html": "0e4361aa1e0d6fc44f9c05c2616fb2867bdeba1bb9c4a8ec0dc196365be7a282",
-    "docs/manuals/HyperZone生产部署指导手册.html": "c5c237e9b2b375be014dfb8cd114d037aaff31aec4b6424373649a543b64adf1"
+    "docs/manuals/HyperZone生产部署指导手册.html": "5d6ab68e3acf1fc8168fb602bbaba64032a4c67e93c4e397e7aba086eb5dd119"
   }
 }
