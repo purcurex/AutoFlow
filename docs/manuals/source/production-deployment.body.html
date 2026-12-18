@@ -6,9 +6,9 @@
 <tr><td>检查失败或清单异常</td><td>保持当前版本运行，核对目标库、发布包及迁移记录。不得改接空库、导入本地备份或手工补写迁移历史。</td></tr>
 </tbody></table>
 <h3>本期更新 · 12 月 7 日上线后至 12 月 18 日</h3>
-<p>适用于已运行的 Linux 生产站点 <a href="https://auto.hzdrop.com/dashboard" rel="noopener noreferrer">auto.hzdrop.com</a>。12 月 7 日的备份已用于首次上线。本次恢复 FOP 工作台单据关系批查和历史自动补齐。用发布清单的 <code>sourceRevision</code> 核对实际版本。</p>
+<p>适用于已运行的 Linux 生产站点 <a href="https://auto.hzdrop.com/dashboard" rel="noopener noreferrer">auto.hzdrop.com</a>。12 月 7 日的备份已用于首次上线。本版在恢复批查和历史自动补齐的基础上接入 DFF3 分录数量归属。用发布清单的 <code>sourceRevision</code> 核对实际版本。</p>
 <blockquote><p><strong>关联功能本身无需改表或移库。</strong> 生产库已完成本期 92 项迁移时，只需更新同版应用及同步脚本、重启服务并按第 05、06 节验收。历史单据由后续正常增量分批补齐。首页同步成功不能证明所有关联已补齐。</p></blockquote>
-<p>12 月 18 日隔离演练使用 12 月 7 日备份的表结构与迁移历史。首次升级执行 5 项，重复执行 0 项。前后端构建、生产模式启动、131 项专项测试通过。后端 ESLint 已修复 5 项错误，余 20 项警告。前端 ESLint 仍有 6 项错误，端到端测试 199 项通过、126 项失败，涉及权限、清单及导出等。发布前复核目标提交的 CI 和相关业务回归结果。此次使用模拟 FOP 响应，生产订阅和实际覆盖率须现场验证。</p>
+<p>12 月 18 日隔离演练使用 12 月 7 日备份的表结构与迁移历史。首次升级执行 5 项，重复执行 0 项。DFF3 前后端构建、134 项专项测试通过。后端 ESLint 已修复 5 项错误，余 20 项警告。此前恢复版本前端 ESLint 有 6 项错误，端到端测试 199 项通过、126 项失败，涉及权限、清单及导出等。发布前复核目标提交的 CI 和相关业务回归结果。本次生产 FOP 只读抽查后，在隔离库回放 9 张根单。首轮全部发布，3 张数量部分确认。移除 1 张测试快照后只补 1 张，再次执行无重复请求。服务器实际运行情况按第 05、06 节验收。</p>
 <table><thead><tr><th>更新内容</th><th>本次部署动作</th></tr></thead><tbody>
 <tr><td>前端与工作台</td><td>整体替换前端资源，覆盖分析图表、移动端业绩、CRM 归属、统一刷新与分页。核查合并后的库存查询、履约审核入口及配货审核入口移除。</td></tr>
 <tr><td>同步与查询</td><td>后端、前端和同步脚本使用同一版。保留现有连接及水位，启用按变化发布、缓存复用、发运单缺失 ID 复核。</td></tr>
@@ -30,7 +30,8 @@ node scripts/deployment/verify-package.mjs
 node -p "const m=require('./release-manifest.json'); [m.version,m.sourceRevision,m.workingTreeSnapshot]"
 grep -nE 'openapi/links/query|relationBatchSize=20|: relationEndpoint' scripts/fop-workbench-openapi.mjs
 grep -n 'seedRelationCompensation(db,batchId)' scripts/workbench-automatic-catalog.mjs
-grep -n 'relationVersion' scripts/workbench-automatic-relations.mjs
+grep -nE 'relationVersion|WORKBENCH_RELATION_LEVEL|entryPublished' scripts/workbench-automatic-relations.mjs
+test -s backend/dist/src/modules/workbench-replica/relation-entry-allocations.js
 test -s backend/dist/src/modules/workbench-replica/collected-api-relations.js
 node -p "require('./deployment/database/migration-inventory.json').count"
 npm ci --omit=dev</code></pre>
@@ -38,7 +39,8 @@ npm ci --omit=dev</code></pre>
 <ul>
 <li>维持 <code>DB_SYNCHRONIZE=false</code>、<code>DB_MIGRATIONS_RUN=false</code>，由下一节显式执行迁移。</li>
 <li>核查 <code>WORKBENCH_READ_MODE=local</code>、<code>WORKBENCH_MOCK_ENABLED=false</code>、<code>FOP_QUERIES_PAUSED=false</code>。确认 <code>WORKBENCH_COLLECTED_ENABLED</code>、<code>WORKBENCH_AUTOMATIC_CALLS_ENABLED</code>、<code>WORKBENCH_SYNC_ENABLED</code> 和 <code>WORKBENCH_TIMESTAMP_SYNC_ENABLED</code> 均为 true。检查 <code>NODE_ENV</code> 与 <code>WORKBENCH_TIMESTAMP_ENVIRONMENT</code> 均为 production，<code>FOP_REPLICA_ORG_NAME</code> 与客户注册目录的组织名称一致。</li>
-<li>确认生产集成账号已获 <code>POST /kapi/v2/hzkj/hzkj_leadmana/openapi/links/query</code> 订阅及目标组织履约、备货读取权限。保留备货与即时库存两个接口配置。按需配置 <code>WORKBENCH_SYNC_WECOM_WEBHOOK</code> 接收同步失败告警。</li>
+<li>确认生产集成账号已获 <code>POST /kapi/v2/hzkj/hzkj_leadmana/openapi/links/query</code> 订阅及目标组织履约、备货读取权限。保留备货与即时库存两个接口配置。</li>
+<li>同步进程默认使用 <code>WORKBENCH_RELATION_LEVEL=ENTRY</code>。已有配置可保留，检查服务环境变量是否覆盖文件。仅需单据级关系时设为 <code>BILL</code>，重启同步服务后对后续查询生效。旧快照按原计划更新。其他值会导致预检失败。按需配置 <code>WORKBENCH_SYNC_WECOM_WEBHOOK</code> 接收同步失败告警。</li>
 </ul>
 <p>在新包根目录以服务用户执行检查。若 systemd 另行注入环境变量，检查和迁移时也要使用相同配置。先确认 <code>databaseReady</code> 和 <code>sourceConfigurationReady</code> 均为 true，核查列出的阻塞项。<code>--require-source</code> 只检查配置，无法验证数据库连通性及 FOP 授权。逐项复核 activationBlockers，手工业务开关按生产授权保留，勿为消除提示开启审核或其他写入。</p>
 <pre><code>hz_node() { sudo -u hyperzone /opt/autoflow-node22/bin/node "$@"; }
@@ -116,11 +118,13 @@ WHERE state='active' AND tenant_id='hyperzone' AND company_id='100000';</code></
 <h2 id="relations">06 · 单独验收履约与备货关联</h2>
 <p>正常增量进入补充采集阶段后，即使没有新订单，后台也会扫描当前活动批次中有单号的履约单和备货单。无需重置水位、清空队列或另设定时任务。</p>
 <table><thead><tr><th>核查项</th><th>本版处理</th></tr></thead><tbody>
-<tr><td>批量查询</td><td>调用第 02 节的 <code>links/query</code>，顶层传 <code>billNos</code> 和 <code>level=BILL</code>。每批 1 至 20 个唯一单号，可混合履约、备货，FOP 识别类型。停用旧逐单接口。返回计数、单号集合不一致或单号重复时拒绝整批。按单号匹配后逐单校验身份、关联端点、完整性和任务版本。</td></tr>
+<tr><td>批量查询</td><td>调用第 02 节的 <code>links/query</code>，顶层传 <code>billNos</code> 和 <code>level</code>，默认 <code>ENTRY</code>。每批 1 至 20 个唯一单号，可混合履约、备货，FOP 识别类型。停用旧逐单接口。返回计数、单号集合不一致或单号重复时拒绝整批。按单号匹配后逐单校验身份、关联端点、完整性和任务版本。</td></tr>
 <tr><td>自动补齐</td><td>缺任务时补登记，单号变化时纠正。已完成任务若采集区缺图、采集时间不符或快照版本与任务不一致，重新排队。单项失败或不完整时保留原记录和重试任务，不以空结果覆盖。正常返回完整且无下游的单据允许为空图。</td></tr>
+<tr><td>数量与来源</td><td>在履约进度选中单据查看 SKU、单位和本单归属数量。真实零值显示 0，来源或单位待核实的数量显示横线或不列出。合并采购不按同 SKU 推算。备货接口只返回根单时，页面保留同一根单经核实的本地采购链并注明来源。抽查时分别核对耗用和采购去向。</td></tr>
 <tr><td>处理量</td><td><code>WORKBENCH_RELATION_REFRESH_LIMIT</code> 默认每轮 500 张（1 至 2,000），满批约 25 次关系查询。三类任务都充足时，历史及重试、近期变化、到期复核分别约 300、150、50 张，余量可互用。预算不足 10 张时按到期顺序处理。每天 15 个计划时点，默认理论上限 7,500 张次，含重试与复核，不能据此推算补齐日期。</td></tr>
 </tbody></table>
 <h3>对照两轮正常增量</h3>
+<p>核对 <code>entryPublished</code> 与 <code>billPublished</code> 之和是否等于 <code>published</code>。冷却跳过时本轮可能没有分项。<code>quantityPartial</code> 属于已写入的分录级结果，表示仍有数量待确认，按到期复核计划更新。若持续出现，请 FOP 核对分录来源及单位。单据补查使用原有请求预算。响应超限的任务退避后改用 BILL 重试，发运父单补查沿用 BILL。</p>
 <p>记录第 05 节查询中的 <code>relations</code> 及下方统计，下一轮结束后再查。<code>requests</code> 为批次调用次数，<code>requested</code> 为尝试单数，<code>published</code> 为成功写入采集区的单数，需结合整轮发布确认页面可读。<code>incomplete</code> 已计入 <code>failed</code>，<code>superseded</code> 表示返回时任务或批次已变更。避开同步高峰，不循环轮询。</p>
 <pre><code>WITH active AS (
   SELECT id FROM public.hz_fop_collected_batches

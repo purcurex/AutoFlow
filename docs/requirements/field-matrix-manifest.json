@@ -77,7 +77,7 @@
     },
     {
       "path": "backend/src/modules/workbench-replica/collected-api-relations.ts",
-      "sha256": "8fb71b0a66eb56ec15e01f8b4acb1f9bd71cf3f292e52ddd1cc153c4657fb563"
+      "sha256": "a6931147783c8de9179350988ecc0070d4df3bb90ac8ffbaa899174ff4c373bb"
     },
     {
       "path": "backend/src/modules/workbench-replica/collected-chain-storage.ts",
@@ -105,7 +105,7 @@
     },
     {
       "path": "backend/src/modules/workbench-replica/order-progress.ts",
-      "sha256": "737b4e8daf510ce86b7ce7f660407b2e29ef5d5e678019aee5bd504a4fecaa93"
+      "sha256": "74f25cb8b83bb7ab1fd1a666f3337e84cddcfdde543717a7e80987285682a7fb"
     },
     {
       "path": "backend/src/modules/workbench-replica/receipt-logistics.ts",
@@ -185,15 +185,15 @@
     },
     {
       "path": "scripts/workbench-automatic-catalog.mjs",
-      "sha256": "929c1f9149235cfde9693fb91a7f6b16526b0abc9fcd443db522efe042bb2b1e"
+      "sha256": "012e38356f0d7a97bb430ef19cd37fed0a7ed6e362e6339f20b1e48aa9ca675f"
     },
     {
       "path": "scripts/workbench-automatic-relations.mjs",
-      "sha256": "5a710eca56019d479ce779ec203d5e4bffae6b713e6eeabcd1a91b1ef0fe8d54"
+      "sha256": "72414ce194c79ebb382af007b8bb7a81fa500b9e89c7e1855f81c7e4859fa299"
     },
     {
       "path": "scripts/workbench-scheduled-sync.mjs",
-      "sha256": "8f2c5fd79b93e0af9a445983042d324269f8c43b10561b3e445aefe42ecdf050"
+      "sha256": "15ac1b19c032f27826f492480e56213f4d3d0ebcc754b933fc362411c15e1c3e"
     }
   ]
 }

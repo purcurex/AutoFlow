@@ -52,31 +52,52 @@ export async function readOrderProgress(db:Pick<DataSource,'query'>,batch:Row,em
   if(![404,409,503].includes((e as any)?.getStatus?.()))throw e
  }
  const apiGraph=await readApiRelations(db,batch.id,root)
- if(apiGraph&&(apiGraph.complete||!graph))graph=apiGraph
- if(graph&&!apiGraph?.complete){
-  const purchases=graph.documents.filter((d:Row)=>d.entity==='hzkj_purorderbill')
-  if(purchases.length){
-   const rows=await db.query(`SELECT source_id,raw FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type='purchase' AND source_id=ANY($2::text[])`,[batch.id,purchases.map((d:Row)=>d.sourceId)])
-   graph.relations.push(...purchaseApplicationEdges(graph,rows,root.number))
-  }
- }
+ graph=selectProgressGraph(graph,apiGraph,root.kind)
+ if(graph&&(!apiGraph?.complete||graph.localStockPath))await addApplicationEdges(db,batch.id,graph,root.number)
  if(graph&&!apiGraph?.complete)for(const node of supplement){
   if(!graph.documents.some((d:Row)=>d.id===node.id||(d.sourceId===node.sourceId&&(d.entity===node.entity||node.entity==='purchase_material_return'&&d.entity==='im_purinbill')))){graph.documents.push(node);graph.relations.push({id:'root:'+node.id,fromDocumentId:graph.rootDocumentId,toDocumentId:node.id,type:'source_order'})}
  }
  const stockChains=root.kind==='fulfillment'?await readConsumedStockChains(db,batch,employees,root.number):[]
  for(const chain of stockChains){
   const apiStock=await readApiRelations(db,batch.id,{source_id:chain.id,number:chain.number,kind:'stock'})
-  if(apiStock&&(apiStock.complete||!chain.graph))chain.graph=apiStock
-  if(!chain.graph||apiStock?.complete)continue
-  const purchases=chain.graph.documents.filter((d:Row)=>d.entity==='hzkj_purorderbill')
-  if(purchases.length){
-   const rows=await db.query(`SELECT source_id,raw FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type='purchase' AND source_id=ANY($2::text[])`,[batch.id,purchases.map((d:Row)=>d.sourceId)])
-   chain.graph.relations.push(...purchaseApplicationEdges(chain.graph,rows,chain.number))
-  }
+  chain.graph=selectProgressGraph(chain.graph,apiStock,'stock')
+  if(chain.graph&&(!apiStock?.complete||chain.graph.localStockPath))await addApplicationEdges(db,batch.id,chain.graph,chain.number)
+  chain.graph=publicProgressGraph(chain.graph)
  }
  return {stockChains,number:root.number,id:root.source_id,kind:root.kind,billStatus:root.status??graph?.documents.find((d:Row)=>d.id===graph.rootDocumentId)?.billStatus??null,customerName:root.display.customerName??null,
-  details:progressHeader(root.display),businessStatus:root.display.businessStatus??null,conclusions,memberships,graph:graph?{rootDocumentId:graph.rootDocumentId,documents:graph.documents,relations:graph.relations,builtAt:graph.builtAt}:null,
+  details:progressHeader(root.display),businessStatus:root.display.businessStatus??null,conclusions,memberships,graph:publicProgressGraph(graph),
   source:'local',asOf:batch.updated_at??batch.captured_at??null}
+}
+
+async function addApplicationEdges(db:Pick<DataSource,'query'>,batchId:string,graph:Row,number:string){
+ const ids=graph.documents.filter((d:Row)=>d.entity==='hzkj_purorderbill').map((d:Row)=>d.sourceId)
+ if(!ids.length)return
+ const rows=await db.query("SELECT source_id,raw FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type='purchase' AND source_id=ANY($2::text[])",[batchId,ids])
+ graph.relations.push(...purchaseApplicationEdges(graph,rows,number))
+}
+
+// DFF3 stock responses may contain only usages and a root. Keep the current
+// authorized local procurement path separate from FOP usage/quantity evidence.
+export function selectProgressGraph(local:Row|null,api:Row|null,kind:string):Row|null {
+ if(!api?.complete)return local
+ if(kind==='stock' && api.documents.length===1 && !api.relations.length && local?.relations.length){
+  const stock=api.documents[0]
+  const root=local.documents.find((d:Row)=>d.id===local.rootDocumentId)
+  if(root && root.entity==='hzkj_stock_order_new' && root.sourceId===stock.sourceId && root.number===stock.number){
+   return {...local,localStockPath:true,level:api.level,quantityComplete:false,
+    documents:local.documents.map((d:Row)=>d===root?{...d,entries:stock.entries}:d)}
+  }
+ }
+ return api
+}
+
+function publicProgressGraph(graph:Row|null){
+ if(!graph)return null
+ const {rootDocumentId,documents,relations,builtAt,localStockPath,level,quantityComplete}=graph
+ return {rootDocumentId,documents,relations,builtAt,
+  ...(localStockPath?{localStockPath:true}:{}),
+  ...(level==='ENTRY'?{quantityComplete}:{}),
+ }
 }
 
 /** Conclusions use current source facts, never the presence of a graph node alone. */

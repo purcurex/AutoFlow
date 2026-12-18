@@ -65,7 +65,7 @@ section{margin-bottom:36px}section h3{margin-top:24px}p{text-indent:2em}h1,h2,h3
 </style>'''
  spec=importlib.util.spec_from_file_location('hz_theme','/Library/VSCode/.hyperzone/html-style/render_html.py')
  theme=importlib.util.module_from_spec(spec);spec.loader.exec_module(theme)
- document=theme.render(TITLE,'FOP改造需求 · 接口补充 · 源端核验 · 交付验收',css+body,'当前需求与部署版','2026-12-04')
+ document=theme.render(TITLE,'FOP改造需求 · 接口补充 · 源端核验 · 交付验收',css+body,'当前需求与部署版','2026-12-18')
  document=document.replace('<h2>'+TITLE+'</h2>','<h2>HyperZone 统一需求说明</h2><small class="project-subtitle">智能办公平台项目</small>',1)
  theme.validate(document);OUTPUT.write_text(document)
  inputs=matrix_files+[CURRENT_REVIEW,PACKAGE_LOGISTICS_PROOF,API_PROOF,API_AUDIT,TIME_CAPABILITIES,PAGED_PROFILE,EMPLOYEE_PROOF,SOURCE,CONTRACT,DOMAIN,TIMESTAMP,TIMESTAMP_PROFILE,TIMESTAMP_PROOF,ANALYTICS,QUEUE_SCOPE,ANALYTICS_PROOF,PURCHASE_RETURN_PROOF,SALES_UNPAID_PROOF,SALES_REVIEW_PROOF,BUSINESS_STATUS_PROOF,Path(__file__).resolve()]
@@ -92,6 +92,16 @@ section{margin-bottom:36px}section h3{margin-top:24px}p{text-indent:2em}h1,h2,h3
   'backend/src/modules/workbench-replica/local-workbench.service.ts',
   'scripts/workbench-purchase-return-capture.mjs',
   'scripts/fop-workbench-openapi.mjs',
+  'scripts/workbench-bill-relations-sync.mjs',
+  'scripts/workbench-automatic-catalog.mjs',
+  'scripts/workbench-automatic-relations.mjs',
+  'scripts/workbench-scheduled-sync.mjs',
+  'backend/src/modules/workbench-replica/collected-api-relations.ts',
+  'backend/src/modules/workbench-replica/relation-entry-allocations.ts',
+  'backend/src/modules/workbench-replica/order-progress.ts',
+  'frontend/src/api/order-progress.ts',
+  'frontend/src/utils/order-progress-graph.ts',
+  'frontend/src/components/autoflow/OrderProgressGraph.vue',
   'frontend/src/components/autoflow/WorkbenchReplicaControls.vue',
   'frontend/src/utils/workbench-navigation-sync.ts',
   'frontend/src/utils/workbench-counts.ts',

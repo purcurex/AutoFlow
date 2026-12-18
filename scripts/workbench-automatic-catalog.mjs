@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto'
 import {catalogOperations,captureCatalog,incrementalCatalogueBillTypes} from './workbench-authorized-catalog-capture.mjs'
 import {importCatalogues} from './workbench-authorized-catalog-import.mjs'
 import {syncScope,syncRuntimeRequire} from './workbench-sync-runtime.mjs'
-import {seedRelationCompensation,refreshRelations,fatalRelationRead} from './workbench-automatic-relations.mjs'
+import {seedRelationCompensation,refreshRelations,relationRefreshOptions,fatalRelationRead} from './workbench-automatic-relations.mjs'
 import {repairReferencedCustomers} from './workbench-customer-reference-repair.mjs'
 import {compensateDispatches} from './workbench-dispatch-compensation.mjs'
 /** Shared scheduler lock spans working-table capture, projection and relation work.
@@ -106,6 +106,6 @@ export async function runAutomaticCatalogues({config,db,batchId,prepared,enabled
  }
  await seedRelationCompensation(db,batchId)
  const {normalizeApiRelations}=rt('workbench-replica/collected-api-relations')
- const relations=await refreshRelations({db,batchId,query:prepared.query,normalize:normalizeApiRelations,limit:Math.max(1,Math.min(2000,Number(config.WORKBENCH_RELATION_REFRESH_LIMIT)||500)),enabled:()=>enabled()&&!getSourceBlock()})
+ const relations=await refreshRelations({db,batchId,query:prepared.query,...relationRefreshOptions(config),normalize:normalizeApiRelations,enabled:()=>enabled()&&!getSourceBlock()})
  return {catalogues:reports,relations}
 }

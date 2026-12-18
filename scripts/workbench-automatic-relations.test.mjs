@@ -108,3 +108,24 @@ test('incomplete source records keep a safe code and never publish or log a priv
  assert.equal(writes.length,1)
  assert.equal(writes[0][1][3],'relation_response_incomplete:BILL_UNAVAILABLE')
 })
+
+test('DFF3 partial quantities publish the complete graph, oversized retries use BILL only',async()=>{
+ const f=outageFixture(3),base=f.db.query,levels=[]
+ f.db.query=async(s,p)=>{
+  const rows=await base(s,p)
+  if(s.startsWith('SELECT *')&&!s.includes('FOR UPDATE'))rows[1].last_error='response-too-large'
+  return rows
+ }
+ const out=await refreshRelations({db:f.db,batchId:'b',level:'ENTRY',normalize:x=>x,query:async p=>{
+  levels.push([p.level,p.billNos])
+  const r=response(p.billNos)
+  for(const item of r.data.details)Object.assign(item.data,{level:p.level,quantityComplete:false})
+  return r
+ }})
+ assert.deepEqual(levels,[['ENTRY',['TO1','TO3']],['BILL',['TO2']]])
+ assert.equal(out.published,3)
+ assert.equal(out.quantityPartial,2)
+ assert.equal(out.entryPublished,2)
+ assert.equal(out.billPublished,1)
+ assert.equal(out.failed,0)
+})

@@ -69,11 +69,12 @@ async function verifyScheduledRecovery(db){
  const {readApiRelations}=syncRuntimeRequire(config)('workbench-replica/collected-api-relations')
  const calls=[]
  let partial=true
- const query=async({billNos})=>{
+ const query=async({billNos,level})=>{
+  assert.equal(level,'ENTRY')
   calls.push(billNos)
   const details=billNos.map(billNo=>{
    const stock=billNo.startsWith('IO'),billId=billNo.slice(2),entity=stock?'hzkj_stock_order_new':'hzkj_orders'
-   return {billNo,success:true,data:{billNo,billId,entity,billType:stock?'stock':'platformOrder',level:'BILL',complete:!(partial&&billNo==='TO1'),bills:[{entity,billId,billNo}],links:[]}}
+   return {billNo,success:true,data:{billNo,billId,entity,billType:stock?'stock':'platformOrder',level,entries:[],entryLinks:[],allocations:[],quantityComplete:false,complete:!(partial&&billNo==='TO1'),bills:[{entity,billId,billNo}],links:[]}}
   })
   return {report:{success:true},data:{details,totalCount:details.length,successCount:details.length,failureCount:0}}
  }

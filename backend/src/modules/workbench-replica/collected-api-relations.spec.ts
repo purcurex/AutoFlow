@@ -45,3 +45,48 @@ it('keeps verified links between sweeps only while the published root and queue 
  expect(await read({},'2')).toBeNull()
  expect(await read({checked_at:new Date().toISOString()})).toBeNull()
 })
+
+function entryFixture(){
+ const f=fixture()
+ const entries=f.bills.map(({entity,billId},i)=>({entity,billId,entryId:String(10+i),entryKey:'lines',skuNumber:'SKU'+i,unitId:'5',unitName:'PCS',quantity:'999'}))
+ const key=(i:number)=>[entries[i].entity,entries[i].billId,'lines',entries[i].entryId].join('/')
+ const entryLinks=[[0,2],[2,3],[1,3]].map(([from,to])=>({source:entries[from],target:entries[to]}))
+ const allocations=entries.map((e,i)=>({...e,status:'DETERMINED',direction:'FORWARD',
+  sourceEntries:[key(i===1?1:0)],attributedQuantity:i===0?'0.00000':'1.23456789012345678900'}))
+ return {...f,level:'ENTRY',entries,entryLinks,allocations,quantityStatus:'DETERMINED',quantityComplete:true}
+}
+it('traces root entry attribution through multiple documents without revealing another order or row totals',()=>{
+ const f=entryFixture()
+ const graph=normalizeApiRelations(f,root,at)
+ expect(graph.documents[0].entries[0].quantity).toBe('0')
+ expect(graph.documents[2].entries[0]).toMatchObject({quantity:'1.234567890123456789',sku:'SKU3'})
+ expect(JSON.stringify(graph)).not.toMatch(/SKU1|TO2|999/)
+ expect(graph.quantityComplete).toBe(false)
+})
+it('keeps document completeness separate from missing or ambiguous entry evidence',()=>{
+ const f=entryFixture()
+ f.entries.splice(1,1)
+ f.allocations.splice(1,1)
+ f.entryLinks.pop()
+ expect(normalizeApiRelations(f,root,at).quantityComplete).toBe(true)
+ f.allocations[2].unitId='6'
+ const graph=normalizeApiRelations(f,root,at)
+ expect(graph).toMatchObject({complete:true,quantityComplete:false})
+ expect(graph.documents[2].entries[0].quantity).toBeNull()
+ f.entryLinks.pop()
+ expect(normalizeApiRelations(f,root,at).documents[2].entries).toBeUndefined()
+})
+it('rejects ambiguous quantities and cross-root claims without dropping valid document links',()=>{
+ const f=entryFixture()
+ f.allocations[3].sourceEntries=f.allocations[1].sourceEntries
+ expect(normalizeApiRelations(f,root,at).documents[2].entries).toBeUndefined()
+ f.allocations.push(f.allocations[0])
+ const graph=normalizeApiRelations(f,root,at)
+ expect(graph.documents.every(doc=>!doc.entries)).toBe(true)
+ expect(graph.relations).toHaveLength(2)
+})
+it('ignores corrupt legacy snapshots so the local chain stays available',async()=>{
+ const db={query:jest.fn().mockResolvedValueOnce([{raw:{...fixture(),links:[null]},captured_at:at}])
+  .mockResolvedValueOnce([{requested_version:'1',published_version:'1',checked_at:at,root_number:'TO1'}])}
+ expect(await readApiRelations(db,'b',{source_id:'1',number:'TO1',kind:'fulfillment'})).toBeNull()
+})

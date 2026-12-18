@@ -1,5 +1,5 @@
 import type { OrderProgress } from '@/api/order-progress'
-export const documentNames:Record<string,string>={hzkj_orders:'履约订单',hzkj_stock_order_new:'备货订单',hzkj_purapplybill:'采购申请单',hzkj_purorderbill:'采购订单',hzkj_alloc_bill:'配货单',hzkj_deliver_bill:'发运单',hzkj_deliver_order:'发货通知单',im_saloutbill:'出库单',hzkj_receiptnotice:'收货通知单',hzkj_receive_bill:'收款单',hzkj_after_sale_orders:'RMA售后单',purchase_material_return:'采购退料单'}
+export const documentNames:Record<string,string>={hzkj_orders:'履约订单',hzkj_stock_order_new:'备货订单',hzkj_purapplybill:'采购申请单',hzkj_purorderbill:'采购订单',hzkj_alloc_bill:'配货单',hzkj_deliver_bill:'发运单',hzkj_deliver_order:'发货通知单',im_saloutbill:'出库单',im_purinbill:'入库单',hzkj_adjust_bill:'收款调整单',hzkj_receiptnotice:'收货通知单',hzkj_receive_bill:'收款单',hzkj_after_sale_orders:'RMA售后单',purchase_material_return:'采购退料单'}
 export const progressStatus=(status:string|null)=>status?({A:'暂存',B:'已提交',C:'已审核'}[status]??status):''
 /** Longest-path layers for a DAG; cycles are bounded and unknown endpoints are omitted. */
 export function progressLayout(graph:NonNullable<OrderProgress['graph']>){

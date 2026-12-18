@@ -322,3 +322,16 @@ test('LinkApi diagnostics correlate partial results without returning document n
  assert.ok(result.report.elapsedMs>=0)
  assert.doesNotMatch(JSON.stringify(result.report),/TO1|IO2|private/)
 })
+
+test('DFF3 accepts an omitted success code only for a valid LinkApi envelope, enforcing the requested level',async()=>{
+ const item={billNo:'TO1',success:true,data:{billNo:'TO1',billId:'1',billType:'platformOrder',entity:'hzkj_orders',level:'ENTRY'}}
+ const data={successCount:1,failureCount:0,totalCount:1,details:[item]}
+ const options={operation:'bill-relations',level:'ENTRY',billNos:['TO1']}
+ const r=await api.runQuery(config,options,async()=>response({status:true,data}))
+ assert.equal(r.report.success,true)
+ assert.equal(api.relationDocument(item,'TO1','fulfillment','ENTRY'),item.data)
+ assert.throws(()=>api.relationDocument({...item,data:{...item.data,entries:[{entryId:123}]}},'TO1','fulfillment','ENTRY'))
+ assert.throws(()=>api.relationDocument(item,'TO1','fulfillment','BILL'))
+ assert.equal((await api.runQuery(config,options,async()=>response({status:true,errorCode:'999',data}))).report.success,false)
+ assert.equal((await api.runQuery(config,request,async()=>response({status:true,data}))).report.success,false)
+})

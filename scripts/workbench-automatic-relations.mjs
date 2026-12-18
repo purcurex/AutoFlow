@@ -5,6 +5,11 @@ const roots=`SELECT batch_id,'fulfillment' AS root_kind,source_id AS root_id,ord
  UNION ALL SELECT batch_id,'stock',source_id,display->>'stockNumber' FROM hz_fop_collected_entities
  WHERE batch_id=$1 AND entity_type='stock_orders' AND display->>'stockNumber'<>''`
 const liveTasks=`FROM hz_fop_relation_refresh q JOIN (${roots}) r USING(batch_id,root_kind,root_id,root_number)`
+export function relationRefreshOptions(config){
+ const level=config.WORKBENCH_RELATION_LEVEL??'ENTRY'
+ if(!['BILL','ENTRY'].includes(level))throw Error('relation_level_invalid')
+ return {level,limit:Math.max(1,Math.min(2000,Math.trunc(Number(config.WORKBENCH_RELATION_REFRESH_LIMIT)||500)))}
+}
 export async function seedRelationCompensation(db,batchId){
  // Only write missing or inconsistent tasks. A failed attempt keeps its existing retry deadline.
  await db.query(`INSERT INTO hz_fop_relation_refresh AS target(batch_id,root_kind,root_id,root_number,requested_version,published_version)
@@ -22,7 +27,8 @@ export async function seedRelationCompensation(db,batchId){
   updated_at=CASE WHEN target.root_number<>excluded.root_number THEN now() ELSE target.updated_at END
  WHERE target.root_number<>excluded.root_number OR target.requested_version=target.published_version`,[batchId])
 }
-export async function refreshRelations({db,batchId,query,normalize,limit=500,enabled=()=>true,number=null,numbers=null,onPublished,now=()=>new Date()}){
+export async function refreshRelations({db,batchId,query,normalize,level='BILL',limit=500,enabled=()=>true,number=null,numbers=null,onPublished,now=()=>new Date()}){
+ if(!['BILL','ENTRY'].includes(level))throw Error('relation_level_invalid')
  const [health]=await db.query("SELECT metadata->'relationRefreshCircuit' AS circuit FROM hz_fop_collected_batches WHERE id=$1",[batchId])
  // Only endpoint-specific failures from the retired route can be ignored.
  const prior=health?.circuit
@@ -51,19 +57,34 @@ export async function refreshRelations({db,batchId,query,normalize,limit=500,ena
    AND (requested_version<>published_version OR checked_at IS NULL OR last_error IS NOT NULL OR checked_at<=now()-interval '24 hours')
   ) eligible
  ) ranked ORDER BY position*6/weight,weight DESC LIMIT $2`,[batchId,limit,number,numbers])
- const report={requested:0,requests:0,published:0,incomplete:0,failed:0,superseded:0}
+ const report={requested:0,requests:0,published:0,incomplete:0,failed:0,superseded:0,entryPublished:0,quantityPartial:0,billPublished:0}
  const retry=async(task,code)=>{
   report.failed++
   await db.query(`UPDATE hz_fop_relation_refresh SET attempts=attempts+1,updated_at=now(),last_error=$4,next_attempt_at=now()+make_interval(mins=>LEAST(120,30*power(2,LEAST(attempts,2))::int)) WHERE batch_id=$1 AND root_kind=$2 AND root_id=$3 AND requested_version=$5 AND root_number=$6`,[batchId,task.root_kind,task.root_id,String(code).slice(0,150),task.requested_version,task.root_number])
  }
- for(let offset=0;offset<tasks.length&&enabled();offset+=relationBatchSize){
+ // Retry oversized ENTRY responses as documents only after the normal backoff.
+ // Never issue a second request for the same order in this round.
+ const batches=[]
+ const grouped=new Map()
+ for(const task of tasks){
+  const batchLevel=task.last_error==='response-too-large'?'BILL':level
+  let batch=grouped.get(batchLevel)
+  if(!batch||batch.length===relationBatchSize){
+   batch=[]
+   grouped.set(batchLevel,batch)
+   batches.push([batchLevel,batch])
+  }
+  batch.push(task)
+ }
+ for(const [batchLevel,batch] of batches){
+  if(!enabled())break
   const group=[]
-  for(const task of tasks.slice(offset,offset+relationBatchSize)){
+  for(const task of batch){
    if(validRelationNumber(task.root_number))group.push(task)
    else await retry(task,'relation_number_invalid')
   }
   if(!group.length)continue
-  const parameters=relationQueryParameters(group)
+  const parameters=relationQueryParameters(group,batchLevel)
   let details,requestId
   report.requested+=group.length
   report.requests++
@@ -93,7 +114,7 @@ export async function refreshRelations({db,batchId,query,normalize,limit=500,ena
    const at=now().toISOString()
    let raw,graph
    try{
-    raw=relationDocument(details.get(task.root_number),task.root_number,task.root_kind)
+    raw=relationDocument(details.get(task.root_number),task.root_number,task.root_kind,batchLevel)
     graph=normalize(raw,{id:task.root_id,number:task.root_number,kind:task.root_kind},at)
     if(!graph.complete){
      report.incomplete++
@@ -112,6 +133,10 @@ export async function refreshRelations({db,batchId,query,normalize,limit=500,ena
    }
    if(await publishRelation(db,batchId,task,raw,at)){
     report.published++
+    if(batchLevel==='ENTRY'){
+     report.entryPublished++
+     if(graph.quantityComplete!==true)report.quantityPartial++
+    }else report.billPublished++
     onPublished?.(graph,task)
    }else report.superseded++
   }
@@ -134,9 +159,9 @@ async function publishRelation(db,batchId,task,raw,at){
  })
 }
 
-export function relationQueryParameters(tasks){
+export function relationQueryParameters(tasks,level='BILL'){
  const billNos=[...new Set(tasks.map(task=>task.root_number))]
- return {operation:tasks.every(t=>t.root_kind==='stock')?'stock-relations':'bill-relations',billNos,level:'BILL',saveResponse:true}
+ return {operation:tasks.every(t=>t.root_kind==='stock')?'stock-relations':'bill-relations',billNos,level,saveResponse:true}
 }
 
 export const fatalRelationRead=code=>['timestamp_source_unauthorized','timestamp_source_forbidden','timestamp_source_rate_limited','timestamp_source_unavailable','fop_queries_paused'].some(k=>String(code).includes(k))

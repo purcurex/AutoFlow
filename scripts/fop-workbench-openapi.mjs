@@ -295,18 +295,20 @@ export function indexRelationDetails(data,numbers) {
   return results
 }
 
-export function relationDocument(item,number,kind){
+export function relationDocument(item,number,kind,level='BILL'){
   if(!item?.success)fail('relation_item_failed')
   const raw=item.data,stock=kind==='stock'
   if(raw?.billNo!==number||raw.entity!==(stock?'hzkj_stock_order_new':'hzkj_orders')||
-     raw.billType!==(stock?'stock':'platformOrder')||raw.level!=='BILL'||
+     raw.billType!==(stock?'stock':'platformOrder')||!['BILL','ENTRY'].includes(level)||raw.level!==level||
      typeof raw.billId!=='string'||!/^[1-9]\d{0,18}$/.test(raw.billId)||!validIds(raw))fail('relation_root_or_shape_invalid')
   return raw
 }
 
 function validate(json, body, operation) {
   if(object(json)&&json.status!==true&&['401','612'].includes(String(json.errorCode)))return 'authentication-error'
-  if (!object(json) || json.status !== true || !['0', 0].includes(json.errorCode)) return 'business-error'
+  // DFF3 marks errorCode optional on success. Other APIs still require a zero code.
+  if (!object(json) || json.status !== true || (!['0', 0].includes(json.errorCode) &&
+      !(operation.endsWith('relations') && json.errorCode == null))) return 'business-error'
   const data = json.data
   if(operation==='bill-ids'){
     if(!object(data)||data.orgNumber!==body.query.orgNumber||data.billType!==body.query.billType||

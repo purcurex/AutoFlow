@@ -1,4 +1,4 @@
-import { readOrderProgress, progressConclusions, progressHeader, purchaseApplicationEdges } from './order-progress'
+import { readOrderProgress, progressConclusions, progressHeader, purchaseApplicationEdges, selectProgressGraph } from './order-progress'
 import { readCollectedChain } from './collected-chain-query'
 jest.mock('./collected-chain-query',()=>({readCollectedChain:jest.fn()}))
 beforeEach(()=>{jest.clearAllMocks();(readCollectedChain as jest.Mock).mockResolvedValue({rootDocumentId:'root',documents:[],relations:[],builtAt:'now'})})
@@ -38,4 +38,19 @@ it('links explicit application references only, never shared SKU or shared order
  expect(purchaseApplicationEdges(graph,rows({hzkj_salbillnumber:'TO1',hzkj_srcbillnumber:'TO1'}),'TO1')).toEqual([])
  expect(purchaseApplicationEdges(graph,rows({hzkj_salbillnumber:'TO1',hzkj_srcbillentity:'hzkj_purapplybill',hzkj_srcbillid:'1',hzkj_srcbillnumber:'AP1'}),'TO1')).toHaveLength(1)
  expect(purchaseApplicationEdges(graph,rows({hzkj_srcbillentity:'hzkj_purapplybill',hzkj_srcbillid:'1',hzkj_srcbillnumber:'WRONG'}),'TO1')).toEqual([])
+})
+
+it('keeps verified procurement for root-only stock without reattaching removed fulfillment links',()=>{
+ const stock={entity:'hzkj_stock_order_new',sourceId:'3',number:'IO3'}
+ const local={rootDocumentId:'local',documents:[{...stock,id:'local'},{id:'po'}],relations:[{id:'purchase'}]}
+ const api={rootDocumentId:'s',level:'ENTRY',complete:true,documents:[{...stock,id:'s',entries:[{quantity:'2'}]}],relations:[]}
+ const result=selectProgressGraph(local,api,'stock')
+ expect(result).toMatchObject({localStockPath:true,quantityComplete:false,relations:local.relations})
+ expect(result?.documents[0].entries).toEqual([{quantity:'2'}])
+ expect(selectProgressGraph(local,api,'fulfillment')).toBe(api)
+ expect(selectProgressGraph(null,api,'stock')).toBe(api)
+ const changed={...api,documents:[{...stock,sourceId:'4'}]}
+ expect(selectProgressGraph(local,changed,'stock')).toBe(changed)
+ const linked={...api,relations:[{id:'new'}],documents:[...api.documents,{id:'new'}]}
+ expect(selectProgressGraph(local,linked,'stock')).toBe(linked)
 })

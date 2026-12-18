@@ -91,6 +91,7 @@ export function scheduledPreflight(config) {
   try {profile=scheduledProfile(ENTITIES[0],config)} catch {return {executable:false,blockedReasons:['timestamp_schedule_scope_invalid'],upstreamCalled:false}}
   const report = timestampPreflight(config, { 'batch-id': 'active-batch-selection', mode: 'scheduled' }, profile)
   if (!scheduledEnabled(config)) report.blockedReasons.push('timestamp_automatic_disabled')
+  if (!['BILL','ENTRY'].includes(config.WORKBENCH_RELATION_LEVEL??'ENTRY')) report.blockedReasons.push('relation_level_invalid')
   if (!config.FOP_REPLICA_TENANT_ID || !config.FOP_REPLICA_COMPANY_ID) report.blockedReasons.push('timestamp_schedule_scope_invalid')
   report.executable = report.blockedReasons.length === 0
   return { ...report, automaticCallsEnabled: scheduledEnabled(config), schedule: 'UTC+8; 08:00-20:00 every 60 minutes, otherwise every 4 hours; 15 daily slots; manual starts immediately when idle; concurrent triggers join the running cycle', entities: ENTITIES }
