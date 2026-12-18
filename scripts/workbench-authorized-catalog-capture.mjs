@@ -14,14 +14,35 @@ export const incrementalCatalogueBillTypes = Object.freeze({
 })
 export function validateCatalogueDirectory(body,orgNumber,billType){
  const d=body?.data
- if(body?.status!==true||String(body.errorCode)!=='0'||!d||d.orgNumber!==orgNumber||d.billType!==billType
+ if(body?.status!==true||String(body.errorCode)!=='0'||!d||(d.complete!==undefined&&d.complete!==true)||d.orgNumber!==orgNumber||d.billType!==billType
    ||!Array.isArray(d.ids)||d.total!==String(d.ids.length)
    ||d.ids.some((id,index)=>typeof id!=='string'||!/^[1-9]\d{0,18}$/.test(id)||BigInt(id)>9223372036854775807n
      ||index>0&&BigInt(id)<=BigInt(d.ids[index-1])))throw Error('catalog_id_directory_invalid')
  return d.ids
 }
-export function validateCatalogueIdBatch(body,ids,pageSize,{companyId,orgNumber},window){
+export function validateCatalogueIdBatch(body,ids,pageSize,scope,window){
+ const absent=body?.data?.notFoundIds
+ if(absent!==undefined&&(!Array.isArray(absent)||absent.length))throw Error('catalog_id_batch_mismatch')
+ return validateMatchedRows(body,ids,pageSize,scope,window)
+}
+
+// A short shipment page is provisional until the current directory confirms each missing ID.
+export function validateDispatchBatch(body,requested,scope){
+ const data=body?.data
+ if(!Array.isArray(data?.rows))throw Error('catalog_id_batch_incomplete')
+ const returned=new Set(data.rows.map(row=>row?.id))
+ const missing=requested.filter(id=>!returned.has(id))
+ const declared=data.notFoundIds
+ if(declared!==undefined&&(!Array.isArray(declared)||declared.length!==missing.length||
+    new Set(declared).size!==missing.length||declared.some(id=>!missing.includes(id))||
+    (missing.length&&data.complete!==true)))throw Error('dispatch_missing_ids_invalid')
+ const rows=validateMatchedRows(body,requested.filter(id=>returned.has(id)),100,scope)
+ return {rows,missing}
+}
+
+function validateMatchedRows(body,ids,pageSize,{companyId,orgNumber},window){
  const d=body?.data
+ if(d?.complete!==undefined&&d.complete!==true)throw Error('catalog_id_batch_partial')
  if(body?.status!==true||String(body.errorCode)!=='0'||!d||d.pageNo!==1||d.pageSize!==pageSize||d.lastPage!==true
    ||d.totalCount!==ids.length||!Array.isArray(d.rows)||d.rows.length!==ids.length)throw Error('catalog_id_batch_incomplete')
  const pending=new Set(ids)

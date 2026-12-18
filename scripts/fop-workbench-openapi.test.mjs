@@ -281,13 +281,44 @@ test('production order list uses id array and supports creation directory for pl
  assert.equal(api.buildRequest('bill-ids',{orgNumber:'hyperzone',billType:'platformOrder',startCreatetime:'2026-12-03 17:55:00',endCreatetime:'2026-12-03 18:00:00'}).body.query.billType,'platformOrder')
 })
 
-test('relation operations use the production unified endpoint and canonical bill type',()=>{
- for(const [operation,key,billType] of [['bill-relations','orderNo','platformOrder'],['stock-relations','stockOrderNo','stock']]){
+test('relation operations use the LinkApi with a flat body and automatic bill type',()=>{
+ for(const [operation,key] of [['bill-relations','orderNo','platformOrder'],['stock-relations','stockOrderNo','stock']]){
   const request=api.buildRequest(operation,{[key]:'TEST-1',level:'BILL'})
-  assert.equal(request.path,'/kapi/v2/hzkj/ocbsoc/openapi/bill-relations/query')
-  assert.deepEqual(request.body,{billType,billNo:'TEST-1',level:'BILL'})
+  assert.equal(request.path,'/kapi/v2/hzkj/hzkj_leadmana/openapi/links/query')
+  assert.deepEqual(request.body,{billNos:['TEST-1'],level:'BILL'})
  }
 })
 test('current inventory uses the production published inventory search endpoint',()=>{
  assert.equal(api.buildRequest('current-inventory',{pageSize:1}).path,'/kapi/v2/hzkj/hzkj_commodity/workbench-inventory-balances/search')
+})
+
+test('LinkApi accepts 1..20 distinct exact numbers and excludes legacy mixed parameters',()=>{
+ const numbers=Array.from({length:20},(_,i)=>'TO'+i)
+ assert.deepEqual(api.buildRequest('bill-relations',{billNos:numbers,level:'ENTRY'}).body,{billNos:numbers,level:'ENTRY'})
+ assert.deepEqual(api.parseArgs(['--operation','bill-relations','--bill-nos','TO1,IO2']).billNos,['TO1','IO2'])
+ for(const billNos of [[],null,['TO1','TO1'],['*'],[12],[' TO1'],[...numbers,'TO20']])
+  assert.throws(()=>api.buildRequest('bill-relations',{billNos}),/invalid-request/)
+ assert.throws(()=>api.buildRequest('bill-relations',{billNos:numbers,orderNo:'TO1'}),/invalid-request/)
+})
+test('LinkApi checks counters and an exact one-to-one result set before publishing',()=>{
+ const a={billNo:'A',success:true},b={billNo:'B',success:false}
+ const base={totalCount:2,successCount:1,failureCount:1,details:[b,a]}
+ assert.equal(api.indexRelationDetails(base,['A','B']).get('B').success,false)
+ for(const change of [{complete:false},{successCount:2},{failureCount:0},{totalCount:3},{details:[a]},{details:[a,a]},{details:[a,{...b,billNo:'C'}]},{details:[a,{...b,success:'false'}]}])
+  assert.throws(()=>api.indexRelationDetails({...base,...change},['A','B']),/invalid-response/)
+})
+
+test('LinkApi diagnostics correlate partial results without returning document numbers or messages in the report',async()=>{
+ let trace
+ const data={totalCount:2,successCount:1,failureCount:1,details:[{billNo:'TO1',success:true},{billNo:'IO2',success:false,message:'private'}]}
+ const result=await api.runQuery(config,{operation:'bill-relations',billNos:['TO1','IO2']},async(url,init)=>{
+  trace=init.headers['Idempotency-Key']
+  return response({status:true,errorCode:'0',data})
+ })
+ assert.ok(trace)
+ assert.equal(result.report.requestId,trace)
+ assert.equal(result.report.rowCount,2)
+ assert.equal(result.report.failureCount,1)
+ assert.ok(result.report.elapsedMs>=0)
+ assert.doesNotMatch(JSON.stringify(result.report),/TO1|IO2|private/)
 })

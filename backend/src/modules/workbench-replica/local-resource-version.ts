@@ -18,6 +18,8 @@ export function resourceFamily(table:string,entity?:string):string {
  if(table==='hz_fop_collected_analytics_facts')return entity==='dispatch'?'freight':'performance'
  if(table==='hz_fop_collected_customer_registrations')return 'registrations'
  if(table==='hz_fop_collected_entities'){
+  // Order progress reads links directly. A recheck must not flush every workbench list.
+  if(entity==='api_bill_relations')return 'relations'
   if(entity==='stock_orders')return 'stock'
   if(entity?.startsWith('rma'))return 'rma'
   if(entity==='purchase_material_return'||entity==='purchase_refund_candidate')return 'returns'

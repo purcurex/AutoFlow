@@ -1,3 +1,5 @@
+import { CollectedManualSyncService } from '../src/modules/workbench-replica/collected-manual-sync.service'
+import { CollectedWorkbenchService } from '../src/modules/workbench-replica/collected-workbench.service'
 import { INestApplication, UnauthorizedException, ValidationPipe } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { Test } from '@nestjs/testing'
@@ -20,6 +22,8 @@ describe('Replica bootstrap HTTP contract (database and source boundaries inject
     const module = await Test.createTestingModule({
       controllers: [ReplicaController],
       providers: [ReplicaBootstrapService,
+        { provide: CollectedManualSyncService, useValue: {} },
+        { provide: CollectedWorkbenchService, useValue: {} },
         { provide: ReplicaSyncService, useValue: {} },
         { provide: DataSource, useValue: db },
         { provide: ConfigService, useValue: new ConfigService({ FOP_QUERIES_PAUSED: 'true' }) },

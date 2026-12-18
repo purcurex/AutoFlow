@@ -102,8 +102,11 @@ async function main(){
    mkdirSync(resolve(out,'relations'),{recursive:true,mode:0o700})
    report.relations=await refreshRelations({db,batchId,numbers:remaining,limit:Math.min(2000,remaining.length),enabled,normalize:normalizeApiRelations,query:async parameters=>{
     const response=await prepared.query(parameters)
-    if(response.raw){const raw=JSON.parse(response.raw);save('relations/'+parameters.orderNo.replace(/[^A-Za-z0-9_-]/g,'_')+'.json',raw);if(response.report.success){const root=remainingOrders.find(o=>o.number===parameters.orderNo);const graph=normalizeApiRelations(raw.data,{id:root.id,number:root.number,kind:'fulfillment'},new Date().toISOString());if(graph.complete)for(const node of graph.documents)if(node.entity==='hzkj_deliver_bill')discovered.add(node.sourceId)}}
-    console.log(JSON.stringify({phase:'relation_checked',order:parameters.orderNo,success:response.report.success}));return response
+    if(response.raw)save('relations/'+parameters.billNos[0].replace(/[^A-Za-z0-9_-]/g,'_')+'.json',JSON.parse(response.raw))
+    console.log(JSON.stringify({phase:'relation_checked',count:parameters.billNos.length,success:response.report.success}))
+    return response
+   },onPublished:graph=>{
+    for(const node of graph.documents)if(node.entity==='hzkj_deliver_bill')discovered.add(node.sourceId)
    }})
    const local=new Set((await db.query("SELECT source_id FROM hz_fop_collected_entities WHERE batch_id=$1 AND entity_type='dispatch'",[batchId])).map(x=>x.source_id));const missingIds=[...discovered].filter(id=>!local.has(id));report.relationDiscoveredIds=missingIds
    for(let i=0;i<missingIds.length;i+=100){const requested=missingIds.slice(i,i+100),response=await prepared.query({operation:'dispatch',orgNumber:scope.orgNumber,ids:requested,pageNo:1,pageSize:100,saveResponse:true});if(!response.report.success)throw Error('relation_dispatch_'+response.report.errorCategory);const body=JSON.parse(response.raw),rows=validateDispatchRepairFields(validateCatalogueIdBatch(body,requested,100,scope));save('relation-dispatch-'+i+'.json',body);const docs=rows.map(raw=>({id:raw.id,companyId:scope.companyId,createdAt:sourceTime(raw.createtime),modifiedAt:sourceTime(raw.modifytime),raw}));for(const d of docs)validateTimestampDocument(d,identity);await new TimestampPostgresStore(db,undefined,true).exclusive(identity,session=>stageDispatchRepair(session,docs))}

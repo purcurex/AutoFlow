@@ -1,3 +1,4 @@
+import { Pool } from 'pg'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -138,7 +139,6 @@ export function fopBudgetedFetch(config:RateConfig,network:typeof fetch=fetch):t
   const key=createHash('sha256').update(JSON.stringify(options)).digest('hex')
   let store=stores.get(key)
   if(!store){
-    const {Pool}=require('pg')
     const pool=new Pool({...options,max:2,connectionTimeoutMillis:5000,idleTimeoutMillis:10000,allowExitOnIdle:true})
     pool.on('error',()=>{/* Fail closed on the next admission; never log connection credentials. */})
     store=new PostgresBudgetStore(pool);stores.set(key,store)

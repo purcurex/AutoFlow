@@ -117,11 +117,11 @@ export class TimestampPagedSync {
           throw Error('timestamp_page_limit')
         }catch(error){await session.fail(runId,error instanceof Error&&/^timestamp_[a-z_]+$/.test(error.message)?error.message:'timestamp_sync_failed');throw error}
       }
-      let summary:Record<string,unknown>={}
       let pages=0,rows=0,changed=0,inserted=0,updated=0,unchanged=0,sameTimeChanged=0,skippedOversizedCount=0
       while(true){
         const overlap=BigInt(this.options.overlapSeconds)*second
         const lower=mode==='incremental'&&checkpoint>overlap?timeText(checkpoint-overlap):'1970-01-01T00:00:00Z'
+        let summary:Record<string,unknown>
         try{
           summary=await capture(lower,timeText(end))
         }catch(error){

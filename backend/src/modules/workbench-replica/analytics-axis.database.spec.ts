@@ -3,11 +3,11 @@ import { resolve } from 'node:path'
 import { parseEnv } from 'node:util'
 import { analyticsAxisPeriods } from './analytics-axis-reference'
 import { dashboardAnalyticsQuery } from './dashboard-analytics-query'
-const { Client } = require('pg')
+import { Client } from 'pg'
 const integration=process.env.RUN_ANALYTICS_AXIS_SQL_TEST==='1'?describe:describe.skip
 
 integration('calendar axis references in isolated PostgreSQL temporary tables',()=>{
- let db:any
+ let db:Client
  const periods=analyticsAxisPeriods(new Date('2026-12-04T00:00:00Z'))
  const members=[{employeeId:'allowed',fopUserId:'u1',name:'Alice',departmentId:'d1',departmentName:'业务一部'},{employeeId:'denied',fopUserId:'u2',name:'Bob',departmentId:'d2',departmentName:'业务二部'}]
  beforeAll(async()=>{
