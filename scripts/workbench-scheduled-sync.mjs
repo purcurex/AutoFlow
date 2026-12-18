@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { runScheduledDirectory } from './workbench-directory-sync.mjs'
 import { budgetedFetch } from './fop-budgeted-fetch.mjs'
-import { runAutomaticCatalogues } from './workbench-automatic-catalog.mjs'
+import { runAutomaticCatalogues, runAutomaticRelations } from './workbench-automatic-catalog.mjs'
 import { catalogOperations } from './workbench-authorized-catalog-capture.mjs'
 // Persistent collected-mode scheduler. No source business writes or credential output.
 import { resolve, dirname } from 'node:path'
@@ -139,7 +139,32 @@ export async function scheduledPageQuery({ parameters, query, enabled, refreshCr
   }
 }
 /** The durable claim is written before prepare() can authenticate. Global session lock spans all entities. */
-export async function runScheduledCycle({ config, db, prepare, runEntity, nextReplicaSync, dueReplicaSync, now = () => new Date(), enabled = () => scheduledEnabled(config), getRequestStats = () => ({ requests: 0, minStartIntervalMs: null }), getEntityDiagnostics = () => [], getSourceBlock = () => null, maintain, runSupplemental, publish, publishRead }) {
+// Keep the worker lock, but never roll back a successful business publication
+// or repeat upstream capture because the optional relation pass failed.
+async function publishRelationFollowup({batchId,prepared,runRelations,publishRead,enabled,getSourceBlock,now,nextSlot}){
+  const start=now().getTime()
+  const deadlineMs=Math.min(start+5*MINUTE,nextSlot-2*MINUTE)
+  if(start>=deadlineMs)return {status:'deferred',blockedReason:'relation_time_budget'}
+  if(!enabled()||getSourceBlock())return {status:'deferred',blockedReason:getSourceBlock()?.code??'fop_queries_paused'}
+  let relations
+  try{
+    relations=await runRelations({batchId,prepared,deadlineMs,now})
+  }catch(error){
+    const block=getSourceBlock()
+    relations={...error?.relationReport,status:'deferred',blockedReason:block?.code??safeCode(error)}
+    const current=now().getTime()
+    const until=Math.max(block?.until??0,current+(Number.isFinite(error?.retryAfterMs)?error.retryAfterMs:0))
+    if(until>current)relations.sourceRetryAt=new Date(until).toISOString()
+  }
+  if(relations.published>0){
+    // A failed second commit leaves dirty keys for the next regular publication.
+    try{relations.readPublication=await publishRead(batchId)}
+    catch{relations.status='deferred';relations.blockedReason='relation_publication_pending'}
+  }
+  return relations
+}
+
+export async function runScheduledCycle({ config, db, prepare, runEntity, nextReplicaSync, dueReplicaSync, now = () => new Date(), enabled = () => scheduledEnabled(config), getRequestStats = () => ({ requests: 0, minStartIntervalMs: null }), getEntityDiagnostics = () => [], getSourceBlock = () => null, maintain, runSupplemental, runRelations, publish, publishRead }) {
   if (!enabled()) return { status: 'paused', upstreamCalled: false }
   const q = db.createQueryRunner(); let locked = false, claimLock
   const scope=syncScope(config),lockKey=`timestamp-scheduled:${scope.tenantId}:${scope.companyId}`
@@ -169,6 +194,7 @@ export async function runScheduledCycle({ config, db, prepare, runEntity, nextRe
     const [candidate] = await q.query("SELECT id,state,not_before FROM hz_fop_manual_sync_requests WHERE batch_id=$1 AND state='pending' ORDER BY created_at LIMIT 1", [batch.id])
     const retrying=['failed','running'].includes(previous.lastStatus)
     let nextAutomatic=!retrying&&previous.lastFinishedAt?nextReplicaSync(new Date(Math.max(Date.parse(previous.lastFinishedAt),Date.parse(previous.automaticSkippedAt)||0))).toISOString():previous.nextAttemptAt
+    if(Date.parse(previous.sourceRetryAt)>Date.parse(nextAutomatic))nextAutomatic=previous.sourceRetryAt
     if(syncPolicy.automaticSlotExpired({...previous,nextAttemptAt:nextAutomatic},started)){
       nextAutomatic=nextReplicaSync(started).toISOString()
       Object.assign(previous,{nextAttemptAt:nextAutomatic,automaticSkippedAt:started.toISOString()})
@@ -255,6 +281,19 @@ export async function runScheduledCycle({ config, db, prepare, runEntity, nextRe
           state.readPublicationReady=true;await write(state)
           state.readPublication=await publishRead(batch.id)
           state.readPublicationReady=false
+          if(runRelations){
+            await write(state)
+            const relations=await publishRelationFollowup({
+              batchId:batch.id,prepared,runRelations,publishRead,enabled,getSourceBlock,now,
+              nextSlot:nextReplicaSync(started).getTime(),
+            })
+            if(relations.sourceRetryAt){
+              state.sourceRetryAt=relations.sourceRetryAt
+              cooldownUntil=Date.parse(relations.sourceRetryAt)
+            }
+            state.supplemental??={}
+            state.supplemental.relations=relations
+          }
         }
       }
     } catch (error) {
@@ -354,6 +393,7 @@ async function main() {
             if(!result.available)throw Error('timestamp_publication_unavailable')
             return {applied:result.applied,remaining:result.remaining,elapsedMs:Date.now()-started}
           },
+          runRelations: args=>runAutomaticRelations({...args,config,db,enabled:()=>enabled()&&!sourceBlock}),
           runSupplemental: async ({batchId,prepared,manual})=>{
             let directory
             if(config.FOP_KINGDEE_SHARED_PROXY==='true') {

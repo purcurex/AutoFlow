@@ -7,7 +7,7 @@ test('manual and automatic queue use authorized root query contracts',()=>{
 })
 
 test('manual and automatic refresh share the DFF3 default, budget and explicit document mode',()=>{
- assert.deepEqual(relationRefreshOptions({}),{level:'ENTRY',limit:500})
+ assert.deepEqual(relationRefreshOptions({}),{level:'ENTRY',limit:800})
  assert.deepEqual(relationRefreshOptions({WORKBENCH_RELATION_LEVEL:'BILL',WORKBENCH_RELATION_REFRESH_LIMIT:'17'}),{level:'BILL',limit:17})
  assert.throws(()=>relationRefreshOptions({WORKBENCH_RELATION_LEVEL:'unknown'}),/relation_level_invalid/)
 })

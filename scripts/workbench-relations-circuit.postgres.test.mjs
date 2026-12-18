@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os'
 import {execFileSync} from 'node:child_process'
 import {createRequire} from 'node:module'
 import {readCatalogueDependencies} from './workbench-authorized-catalog-import.mjs'
-import {runAutomaticCatalogues} from './workbench-automatic-catalog.mjs'
+import {runAutomaticCatalogues,runAutomaticRelations} from './workbench-automatic-catalog.mjs'
 import {syncRuntimeRequire} from './workbench-sync-runtime.mjs'
 import {refreshRelations,seedRelationCompensation} from './workbench-automatic-relations.mjs'
 const require=createRequire(import.meta.url),{Client}=require('pg')
@@ -59,7 +59,7 @@ async function verifyScheduledRecovery(db){
   INSERT INTO hz_fop_relation_refresh(batch_id,root_kind,root_id,root_number,requested_version,published_version,checked_at,next_attempt_at,updated_at)
    VALUES('c','fulfillment','1','TO1',2,1,now()-interval '8 days',now()-interval '7 days',now()-interval '7 days'),
          ('c','fulfillment','2','OLD2',2,1,null,now()+interval '1 day',now()),
-         ('c','fulfillment','3','TO3',1,1,now()-interval '3 days',now()-interval '2 days',now());
+         ('c','fulfillment','3','TO3',2,1,now()-interval '3 days',now()-interval '2 days',now());
   INSERT INTO hz_fop_collected_entities(batch_id,entity_type,source_id,raw,display,captured_at)
    SELECT 'c','api_bill_relations','fulfillment:3','{}','{"relationVersion":"1"}',checked_at FROM hz_fop_relation_refresh WHERE batch_id='c' AND root_id='3';`)
  await seedRelationCompensation(db,'c')
@@ -78,7 +78,13 @@ async function verifyScheduledRecovery(db){
   })
   return {report:{success:true},data:{details,totalCount:details.length,successCount:details.length,failureCount:0}}
  }
- const cycle=async()=> (await runAutomaticCatalogues({config,db,batchId:'c',operations:[],prepared:{query},enabled:()=>true})).relations
+ const cycle=async()=>{
+  const args={config,db,batchId:'c',operations:[],prepared:{query},enabled:()=>true}
+  const before=calls.length
+  await runAutomaticCatalogues(args)
+  assert.equal(calls.length,before)
+  return runAutomaticRelations(args)
+ }
  for(let i=0;i<3;i++){
   await db.query(`WITH incoming AS (INSERT INTO hz_fop_collected_orders SELECT 'c',i::text,'TO'||i FROM generate_series($1::int,$1::int+9) i RETURNING *)
    INSERT INTO hz_fop_relation_refresh(batch_id,root_kind,root_id,root_number) SELECT 'c','fulfillment',source_id,order_number FROM incoming`,[100+10*i])
@@ -88,6 +94,9 @@ async function verifyScheduledRecovery(db){
    assert.ok(calls[0].includes('TO1')&&calls[0].includes('TO3')&&calls[0].includes('TO100'))
    assert.equal(report.incomplete,1)
    assert.equal(report.pending,13)
+   assert.equal(report.pendingMissing,13)
+   assert.equal(report.missingPublished,8)
+   assert.equal(report.refreshedPublished,1)
   }
  }
  assert.equal((await task('12')).published_version,'0')
@@ -106,11 +115,60 @@ async function verifyScheduledRecovery(db){
  await db.query("DELETE FROM hz_fop_collected_entities WHERE batch_id='c' AND source_id='stock:12'")
  assert.equal((await cycle()).published,1)
  assert.equal((await read()).complete,true)
- // A snapshot carrying the wrong generation cannot be read, even before its daily sweep.
+ // A snapshot carrying the wrong generation cannot be read.
  await db.query(`UPDATE hz_fop_collected_entities SET display='{"relationVersion":"-1"}'
    WHERE batch_id='c' AND source_id='stock:12'`)
  assert.equal(await read(),null)
  assert.equal((await cycle()).published,1)
  assert.equal((await read()).complete,true)
  assert.equal((await cycle()).requests,0)
+
+ // Age alone must never invalidate a verified DFF3 snapshot, even with partial quantities.
+ await db.query(`WITH aged AS (
+   UPDATE hz_fop_relation_refresh SET checked_at=now()-interval '30 days',next_attempt_at=now()-interval '29 days'
+   WHERE batch_id='c' RETURNING root_kind||':'||root_id AS id,checked_at)
+   UPDATE hz_fop_collected_entities e SET captured_at=aged.checked_at FROM aged WHERE e.batch_id='c' AND e.source_id=aged.id`)
+ assert.equal((await cycle()).requests,0)
+ // Versionless legacy snapshots are checked once. A genuine change must still refresh.
+ await db.query(`UPDATE hz_fop_collected_entities SET display='{}' WHERE batch_id='c' AND source_id='stock:12';
+   UPDATE hz_fop_relation_refresh SET requested_version=requested_version+1 WHERE batch_id='c' AND root_id='3'`)
+ assert.equal((await cycle()).refreshedPublished,2)
+ assert.equal((await cycle()).requests,0)
+ // Mix a large number of overdue changes, no-snapshot orders and one cooling retry.
+ await db.query(`UPDATE hz_fop_relation_refresh SET requested_version=requested_version+1 WHERE batch_id='c';
+  INSERT INTO hz_fop_collected_orders SELECT 'c',i::text,'TO'||i FROM generate_series(201,212) i;
+  INSERT INTO hz_fop_relation_refresh(batch_id,root_kind,root_id,root_number,next_attempt_at,last_error)
+   VALUES('c','fulfillment','201','TO201',now()+interval '1 day','timeout')`)
+ const mixed=await cycle()
+ assert.equal(mixed.missingPublished,8)
+ assert.equal(mixed.refreshedPublished,2)
+ assert.equal(mixed.pendingMissing,4)
+ assert.match(calls.at(-1)[0],/^TO2\d{2}$/)
+ assert.ok(!calls.at(-1).includes('TO201'))
+ assert.equal((await cycle()).missingPublished,3)
+
+ // Exercise a full default round and the two subsequent incremental passes.
+ await db.query(`INSERT INTO hz_fop_collected_batches(id,state,metadata) VALUES('d','active','{}');
+  INSERT INTO hz_fop_collected_orders SELECT 'd',i::text,'TO'||i FROM generate_series(1001,2000) i;
+  INSERT INTO hz_fop_relation_refresh(batch_id,root_kind,root_id,root_number,requested_version,published_version,checked_at)
+    SELECT 'd','fulfillment',i::text,'TO'||i,2,1,now()-interval '7 days' FROM generate_series(1001,1200) i;
+  INSERT INTO hz_fop_collected_entities(batch_id,entity_type,source_id,display,captured_at)
+    SELECT 'd','api_bill_relations','fulfillment:'||root_id,'{"relationVersion":"1"}',checked_at
+    FROM hz_fop_relation_refresh WHERE batch_id='d'`)
+ delete config.WORKBENCH_RELATION_REFRESH_LIMIT
+ const fullCycle=()=>runAutomaticRelations({config,db,batchId:'d',prepared:{query},enabled:()=>true})
+ calls.length=0
+ const first=await fullCycle()
+ assert.equal(first.requests,40)
+ assert.equal(first.missingPublished,640)
+ assert.equal(first.refreshedPublished,160)
+ assert.equal(first.pendingMissing,160)
+ assert.equal(first.pending,200)
+ const second=await fullCycle()
+ assert.equal(second.published,200)
+ assert.equal(second.pending,0)
+ assert.equal((await fullCycle()).requests,0)
+ assert.ok(calls.every(batch=>batch.length===20))
+ assert.equal(calls.flat().length,1000)
+ assert.equal(new Set(calls.flat()).size,1000)
 }

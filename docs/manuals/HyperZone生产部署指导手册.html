@@ -69,7 +69,7 @@ html[lang^="zh"] article :is(li,td,th,figcaption) p{text-indent:0}
 <h3>本期更新 · 12 月 7 日上线后至 12 月 18 日</h3>
 <p>适用于已运行的 Linux 生产站点 <a href="https://auto.hzdrop.com/dashboard" rel="noopener noreferrer">auto.hzdrop.com</a>。12 月 7 日的备份已用于首次上线。本版在恢复批查和历史自动补齐的基础上接入 DFF3 分录数量归属。用发布清单的 <code>sourceRevision</code> 核对实际版本。</p>
 <blockquote><p><strong>关联功能本身无需改表或移库。</strong> 生产库已完成本期 92 项迁移时，只需更新同版应用及同步脚本、重启服务并按第 05、06 节验收。历史单据由后续正常增量分批补齐。首页同步成功不能证明所有关联已补齐。</p></blockquote>
-<p>12 月 18 日隔离演练使用 12 月 7 日备份的表结构与迁移历史。首次升级执行 5 项，重复执行 0 项。DFF3 前后端构建、134 项专项测试通过。后端 ESLint 已修复 5 项错误，余 20 项警告。此前恢复版本前端 ESLint 有 6 项错误，端到端测试 199 项通过、126 项失败，涉及权限、清单及导出等。发布前复核目标提交的 CI 和相关业务回归结果。本次生产 FOP 只读抽查后，在隔离库回放 9 张根单。首轮全部发布，3 张数量部分确认。移除 1 张测试快照后只补 1 张，再次执行无重复请求。服务器实际运行情况按第 05、06 节验收。</p>
+<p>12 月 18 日隔离演练使用 12 月 7 日备份的表结构与迁移历史。首次升级执行 5 项，重复执行 0 项。DFF3 前后端构建、138 项脚本测试和 49 项后端专项测试通过。后端 ESLint 已修复 5 项错误，余 20 项警告。此前恢复版本前端 ESLint 有 6 项错误，端到端测试 199 项通过、126 项失败，涉及权限、清单及导出等。发布前复核目标提交的 CI 和相关业务回归结果。本次生产 FOP 只读抽查后，在隔离库回放 9 张根单。首轮全部发布，3 张数量部分确认。移除 1 张测试快照后只补 1 张，再次执行无重复请求。服务器实际运行情况按第 05、06 节验收。</p>
 <div class="table-wrap"><table><thead><tr><th>更新内容</th><th>本次部署动作</th></tr></thead><tbody>
 <tr><td>前端与工作台</td><td>整体替换前端资源，覆盖分析图表、移动端业绩、CRM 归属、统一刷新与分页。核查合并后的库存查询、履约审核入口及配货审核入口移除。</td></tr>
 <tr><td>同步与查询</td><td>后端、前端和同步脚本使用同一版。保留现有连接及水位，启用按变化发布、缓存复用、发运单缺失 ID 复核。</td></tr>
@@ -145,7 +145,7 @@ hz_node scripts/deployment/migrate-compiled.mjs plan</code></pre>
 sudoedit "$OVERRIDE"
 sudo systemctl daemon-reload
 systemctl show "$UNIT" -p WorkingDirectory -p ExecStart</code></pre>
-<p>核对新路径，等在途同步完成。使用 restart 切换运行中的服务或启动已停止的服务。后端会启动同步进程，不要另设第二个定时任务。</p>
+<p>核对新路径，等在途同步完成。若环境文件或服务覆盖项仍设 <code>WORKBENCH_RELATION_REFRESH_LIMIT=500</code>，改为 <code>800</code> 或移除此项以采用默认值。保留其他配置。使用 restart 切换运行中的服务或启动已停止的服务。后端会启动同步进程，不要另设第二个定时任务。</p>
 <pre><code>sudo systemctl restart "$UNIT"
 systemctl status "$UNIT" --no-pager
 pid=$(systemctl show "$UNIT" -p MainPID --value)
@@ -177,16 +177,18 @@ WHERE state='active' AND tenant_id='hyperzone' AND company_id='100000';</code></
 </tbody></table></div>
 
 <h2 id="relations">06 · 单独验收履约与备货关联</h2>
-<p>正常增量进入补充采集阶段后，即使没有新订单，后台也会扫描当前活动批次中有单号的履约单和备货单。无需重置水位、清空队列或另设定时任务。</p>
+<p>正常增量的主单、目录及投影成功发布后，即使没有新订单，后台也会扫描当前活动批次中有单号的履约单和备货单。无需重置水位、清空队列或另设定时任务。</p>
 <div class="table-wrap"><table><thead><tr><th>核查项</th><th>本版处理</th></tr></thead><tbody>
 <tr><td>批量查询</td><td>调用第 02 节的 <code>links/query</code>，顶层传 <code>billNos</code> 和 <code>level</code>，默认 <code>ENTRY</code>。每批 1 至 20 个唯一单号，可混合履约、备货，FOP 识别类型。停用旧逐单接口。返回计数、单号集合不一致或单号重复时拒绝整批。按单号匹配后逐单校验身份、关联端点、完整性和任务版本。</td></tr>
 <tr><td>自动补齐</td><td>缺任务时补登记，单号变化时纠正。已完成任务若采集区缺图、采集时间不符或快照版本与任务不一致，重新排队。单项失败或不完整时保留原记录和重试任务，不以空结果覆盖。正常返回完整且无下游的单据允许为空图。</td></tr>
 <tr><td>数量与来源</td><td>在履约进度选中单据查看 SKU、单位和本单归属数量。真实零值显示 0，来源或单位待核实的数量显示横线或不列出。合并采购不按同 SKU 推算。备货接口只返回根单时，页面保留同一根单经核实的本地采购链并注明来源。抽查时分别核对耗用和采购去向。</td></tr>
-<tr><td>处理量</td><td><code>WORKBENCH_RELATION_REFRESH_LIMIT</code> 默认每轮 500 张（1 至 2,000），满批约 25 次关系查询。三类任务都充足时，历史及重试、近期变化、到期复核分别约 300、150、50 张，余量可互用。预算不足 10 张时按到期顺序处理。每天 15 个计划时点，默认理论上限 7,500 张次，含重试与复核，不能据此推算补齐日期。</td></tr>
+<tr><td>处理量</td><td><code>WORKBENCH_RELATION_REFRESH_LIMIT</code> 默认每轮 800 张（1 至 2,000）。同级满批约 40 次。缺快照和变更待更新的单据都充足时，约 640 张补缺、160 张更新，剩余名额互用。较早的无版本旧图用空余名额核验。实际完成量受限流、响应时间和失败重试影响。</td></tr>
+<tr><td>同步保护</td><td>复用调度锁及共享请求预算。主数据发布后才开始补采，5 分钟后或距下一计划时点仅余 2 分钟时停止发起新批次。在途批次收尾后，有成功写入才再次发布。主流程失败、仅恢复上轮发布或时间不足时跳过补采。</td></tr>
 </tbody></table></div>
 <h3>对照两轮正常增量</h3>
-<p>核对 <code>entryPublished</code> 与 <code>billPublished</code> 之和是否等于 <code>published</code>。冷却跳过时本轮可能没有分项。<code>quantityPartial</code> 属于已写入的分录级结果，表示仍有数量待确认，按到期复核计划更新。若持续出现，请 FOP 核对分录来源及单位。单据补查使用原有请求预算。响应超限的任务退避后改用 BILL 重试，发运父单补查沿用 BILL。</p>
-<p>记录第 05 节查询中的 <code>relations</code> 及下方统计，下一轮结束后再查。<code>requests</code> 为批次调用次数，<code>requested</code> 为尝试单数，<code>published</code> 为成功写入采集区的单数，需结合整轮发布确认页面可读。<code>incomplete</code> 已计入 <code>failed</code>，<code>superseded</code> 表示返回时任务或批次已变更。避开同步高峰，不循环轮询。</p>
+<p>核对 <code>entryPublished</code> 与 <code>billPublished</code> 之和是否等于 <code>published</code>。冷却跳过时本轮可能没有分项。<code>quantityPartial</code> 属于已写入的分录级结果，表示仍有数量待确认，来源变化或定向复查时更新。若持续出现，请 FOP 核对分录来源及单位。单据补查使用原有请求预算。响应超限的任务退避后改用 BILL 重试，发运父单补查沿用 BILL。</p>
+<p>记录第 05 节查询中的 <code>relations</code> 及下方统计，下一轮结束后再查。<code>requests</code> 为批次调用次数，<code>requested</code> 为尝试单数，<code>published</code> 为成功写入采集区的单数，等于首次补齐数 <code>missingPublished</code> 加已有快照更新数 <code>refreshedPublished</code>。<code>pendingMissing</code> 为仍缺快照的待补任务数，含冷却中的任务，已计入 <code>pending</code>。<code>incomplete</code> 已计入 <code>failed</code>，<code>superseded</code> 表示返回时任务或批次已变更。避开同步高峰，不循环轮询。</p>
+<p>主流程成功后仍需检查 <code>relations.status</code> 及 <code>blockedReason</code>。<code>relation_time_budget</code> 表示剩余任务顺延。若写入数大于零，核对 <code>relations.readPublication</code>。<code>relation_publication_pending</code> 表示关系已入采集区，等待下一轮发布。无需重复查询 FOP。</p>
 <pre><code>WITH active AS (
   SELECT id FROM public.hz_fop_collected_batches
   WHERE state='active' AND tenant_id='hyperzone' AND company_id='100000'
@@ -206,7 +208,8 @@ SELECT r.kind, count(*) AS roots,
          (q.requested_version &lt;&gt; q.published_version OR q.checked_at IS NULL
           OR q.last_error IS NOT NULL)) AS pending,
        count(*) FILTER (WHERE q.last_error IS NOT NULL) AS failed_tasks,
-       count(*) FILTER (WHERE q.checked_at &lt;= now()-interval '24 hours') AS recheck_due,
+       count(*) FILTER (WHERE w.source_id IS NOT NULL AND NOT (w.display ? 'relationVersion')
+         AND q.checked_at &lt;= now()-interval '24 hours') AS legacy_due,
        count(*) FILTER (WHERE w.source_id IS NULL) AS missing_work,
        count(*) FILTER (WHERE e.source_id IS NULL) AS missing_snapshot,
        count(*) FILTER (WHERE e.captured_at &lt;&gt; q.checked_at) AS time_mismatch,
@@ -222,11 +225,11 @@ LEFT JOIN hz_workbench_read.hz_fop_collected_entities e
   ON e.batch_id=r.batch_id AND e.entity_type='api_bill_relations'
  AND e.source_id=r.kind || ':' || r.source_id
 GROUP BY r.kind ORDER BY r.kind;</code></pre>
-<p>按当前有单号的根单计数。pending 统计单号匹配且版本未追平、未查过或有错误的任务。recheck_due 表示距上次检查已满 24 小时，仍须遵循重试时间。缺失项可能重叠，不累加。队列可能另含已不在当前范围的记录。missing_work 统计采集区缺少的接口快照，missing_snapshot 统计页面已发布区缺少的快照。若仅已发布区缺失或时间不一致，先核查整轮发布是否完成。没有下游单据也可能返回完整的空关系。抽查已知有采购、发运或出库记录的履约、备货单各一笔，在履约进度中与 FOP 核对单号和去向。</p>
+<p>按当前有单号的根单计数。pending 统计单号匹配且版本未追平、未查过或有错误的任务。legacy_due 仅统计满 24 小时仍无验证版本的旧快照，仍须遵循重试时间。缺失项可能重叠，不累加。队列可能另含已不在当前范围的记录。missing_work 统计采集区缺少的接口快照，missing_snapshot 统计页面已发布区缺少的快照。若仅已发布区缺失或时间不一致，先核查整轮发布是否完成。没有下游单据也可能返回完整的空关系。抽查已知有采购、发运或出库记录的履约、备货单各一笔，在履约进度中与 FOP 核对单号和去向。</p>
 <div class="table-wrap"><table><thead><tr><th>观察结果</th><th>处理动作</th></tr></thead><tbody>
 <tr><td>未订阅或接口冷却</td><td>HTTP 519 且错误码 2505 对应 api-not-subscribed。首次识别后停止本轮关系补查，两个类型共用 24 小时冷却。由 FOP 管理员核对 <code>cooldown.endpoint</code> 指向的新版接口、订阅和代理权限。旧接口未订阅导致的冷却不会阻断新版批查。核对 cooldown.nextAttemptAt，到期后观察下一轮，避免重复刷新。</td></tr>
 <tr><td>failed 或 incomplete 持续出现</td><td>查看下方失败样本。单项不完整保留原记录，按 30、60、120 分钟退避，到期后等待可用轮次。全局鉴权、限流或源端不可用可能使整轮失败，先查 error_code 和日志。</td></tr>
-<tr><td>待补较多</td><td>对比两轮的新增量、成功量、缺图和失败样本。新版完整快照满 24 小时可复核，等待期间根单、版本与时间一致且无失败标记时仍可读取。旧版无验证版本的快照满 24 小时后需重查。若 FOP 持续返回 BILL_UNAVAILABLE 或 USAGE_RECORD_INVALID，由 FOP 核对源单及耗用记录。</td></tr>
+<tr><td>待补较多</td><td>对比两轮的新增量、成功量、缺图和失败样本。根单、版本与时间一致且无失败标记的新版快照持续复用。来源变更、单号调整、快照丢失或版本不一致时重新排队。旧版无验证版本的快照满 24 小时后需重查。若 FOP 持续返回 BILL_UNAVAILABLE 或 USAGE_RECORD_INVALID，由 FOP 核对源单及耗用记录。</td></tr>
 <tr><td>pending 为零仍缺关联</td><td>检查 no_task、wrong_number、missing_work、missing_snapshot、time_mismatch 和 version_mismatch。若仅发布区异常，先查 readPublication 和恢复状态。连续正常发布后仍异常，保留批次号与脱敏样本交项目组复核。禁止清表、改水位或整库覆盖。</td></tr>
 </tbody></table></div>
 <pre><code>SELECT q.root_kind, q.root_number, q.attempts, q.last_error,

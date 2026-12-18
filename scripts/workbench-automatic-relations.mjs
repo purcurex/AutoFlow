@@ -5,10 +5,43 @@ const roots=`SELECT batch_id,'fulfillment' AS root_kind,source_id AS root_id,ord
  UNION ALL SELECT batch_id,'stock',source_id,display->>'stockNumber' FROM hz_fop_collected_entities
  WHERE batch_id=$1 AND entity_type='stock_orders' AND display->>'stockNumber'<>''`
 const liveTasks=`FROM hz_fop_relation_refresh q JOIN (${roots}) r USING(batch_id,root_kind,root_id,root_number)`
+const defaultLimit=800
+const snapshots=`LEFT JOIN hz_fop_collected_entities snapshot ON snapshot.batch_id=q.batch_id
+ AND snapshot.entity_type='api_bill_relations' AND snapshot.source_id=q.root_kind||':'||q.root_id`
+const pending=`(q.requested_version<>q.published_version OR q.checked_at IS NULL OR q.last_error IS NOT NULL)`
+
+// Snapshot presence is independent of queue age. Reserve one in five slots for
+// changed roots, spilling unused capacity in either direction. Legacy upgrades
+// without a change signal use spare capacity only. Within each lane interleave
+// backlog/recent (3:1) and fulfillment/stock (19:1) to prevent long runs of
+// same-age fulfillment roots from blocking new arrivals or stock orders.
+export function selectRelationTasks(db,batchId,limit,number=null,numbers=null){
+ return db.query(`SELECT * FROM (
+  SELECT due.*,row_number() OVER (PARTITION BY lane ORDER BY
+   cohort_position * CASE WHEN recent THEN 3 ELSE 1 END * CASE WHEN root_kind='stock' THEN 19 ELSE 1 END,
+   next_attempt_at,updated_at,root_kind,root_id) AS position
+  FROM (
+   SELECT eligible.*,row_number() OVER (PARTITION BY lane,root_kind,recent
+    ORDER BY next_attempt_at,updated_at,root_id) AS cohort_position
+   FROM (
+    SELECT q.root_kind,q.root_id,q.root_number,q.requested_version,q.last_error,q.next_attempt_at,q.updated_at,
+     snapshot.source_id IS NULL AS missing_snapshot,
+     CASE WHEN snapshot.source_id IS NULL THEN 0
+      WHEN snapshot.display ? 'relationVersion' OR q.updated_at>=now()-interval '24 hours' THEN 1
+      ELSE 2 END AS lane,
+     q.requested_version>0 AND q.attempts=0 AND q.updated_at>=now()-interval '24 hours' AS recent
+    ${liveTasks} ${snapshots}
+    WHERE q.next_attempt_at<=now() AND ${pending} AND ($3::text IS NULL OR root_number=$3)
+     AND ($4::text[] IS NULL OR root_number=ANY($4::text[]))
+   ) eligible
+  ) due
+ ) ranked ORDER BY lane=2,position*CASE WHEN lane=1 THEN 4 ELSE 1 END,lane LIMIT $2`,[batchId,limit,number,numbers])
+}
+
 export function relationRefreshOptions(config){
  const level=config.WORKBENCH_RELATION_LEVEL??'ENTRY'
  if(!['BILL','ENTRY'].includes(level))throw Error('relation_level_invalid')
- return {level,limit:Math.max(1,Math.min(2000,Math.trunc(Number(config.WORKBENCH_RELATION_REFRESH_LIMIT)||500)))}
+ return {level,limit:Math.max(1,Math.min(2000,Math.trunc(Number(config.WORKBENCH_RELATION_REFRESH_LIMIT)||defaultLimit)))}
 }
 export async function seedRelationCompensation(db,batchId){
  // Only write missing or inconsistent tasks. A failed attempt keeps its existing retry deadline.
@@ -27,14 +60,19 @@ export async function seedRelationCompensation(db,batchId){
   updated_at=CASE WHEN target.root_number<>excluded.root_number THEN now() ELSE target.updated_at END
  WHERE target.root_number<>excluded.root_number OR target.requested_version=target.published_version`,[batchId])
 }
-export async function refreshRelations({db,batchId,query,normalize,level='BILL',limit=500,enabled=()=>true,number=null,numbers=null,onPublished,now=()=>new Date()}){
+export async function refreshRelations({db,batchId,query,normalize,level='BILL',limit=defaultLimit,deadlineMs=Infinity,enabled=()=>true,number=null,numbers=null,onPublished,now=()=>new Date()}){
  if(!['BILL','ENTRY'].includes(level))throw Error('relation_level_invalid')
  const [health]=await db.query("SELECT metadata->'relationRefreshCircuit' AS circuit FROM hz_fop_collected_batches WHERE id=$1",[batchId])
  // Only endpoint-specific failures from the retired route can be ignored.
  const prior=health?.circuit
  const circuit=prior?.endpoint!==relationEndpoint&&relationEndpointFailure(prior?.error)?null:prior
- const pendingCount=async()=>{const [row]=await db.query(`SELECT count(*)::int count ${liveTasks} WHERE requested_version<>published_version OR checked_at IS NULL OR last_error IS NOT NULL`,[batchId]);return row?.count??0}
- if(Date.parse(circuit?.nextAttemptAt)>now().getTime())return {status:'backoff',requested:0,requests:0,published:0,incomplete:0,failed:0,superseded:0,blockedReason:circuit.error,nextAttemptAt:circuit.nextAttemptAt,pending:await pendingCount()}
+ const pendingCount=async()=>{
+  const [row]=await db.query(`SELECT count(*)::int count,count(*) FILTER (WHERE snapshot.source_id IS NULL)::int missing
+   ${liveTasks} ${snapshots} WHERE ${pending}`,[batchId])
+  return {pending:row?.count??0,pendingMissing:row?.missing??0}
+ }
+ const report={requested:0,requests:0,published:0,missingPublished:0,refreshedPublished:0,incomplete:0,failed:0,superseded:0,entryPublished:0,quantityPartial:0,billPublished:0}
+ if(Date.parse(circuit?.nextAttemptAt)>now().getTime())return {...report,status:'backoff',blockedReason:circuit.error,nextAttemptAt:circuit.nextAttemptAt,...await pendingCount()}
  let consecutive=0,previousError,healthy=false,circuitCleared=!prior
  const openCircuit=async(code)=>{
   const failures=healthy?1:Math.min(20,(Number(circuit?.failures)||0)+1)
@@ -43,21 +81,7 @@ export async function refreshRelations({db,batchId,query,normalize,level='BILL',
   await db.query("UPDATE hz_fop_collected_batches SET metadata=jsonb_set(coalesce(metadata,'{}'::jsonb),'{relationRefreshCircuit}',$2::jsonb) WHERE id=$1",[batchId,JSON.stringify(state)])
   return state
  }
- // Interleave backlog/retries, recent changes and periodic checks in a 6:3:1 ratio.
- // Spare capacity flows to other lanes. Tiny budgets use a single oldest-due queue.
- const tasks=await db.query(`SELECT * FROM (
-  SELECT eligible.*,row_number() OVER (PARTITION BY weight ORDER BY next_attempt_at,updated_at,root_kind,root_id) AS position
-  FROM (
-   SELECT q.*,CASE WHEN $2::int<10 THEN 1
-    WHEN requested_version=published_version AND checked_at IS NOT NULL AND last_error IS NULL THEN 1
-    WHEN requested_version>0 AND attempts=0 AND updated_at>=now()-interval '24 hours' THEN 3
-    ELSE 6 END AS weight
-   ${liveTasks} WHERE next_attempt_at<=now() AND ($3::text IS NULL OR root_number=$3)
-   AND ($4::text[] IS NULL OR root_number=ANY($4::text[]))
-   AND (requested_version<>published_version OR checked_at IS NULL OR last_error IS NOT NULL OR checked_at<=now()-interval '24 hours')
-  ) eligible
- ) ranked ORDER BY position*6/weight,weight DESC LIMIT $2`,[batchId,limit,number,numbers])
- const report={requested:0,requests:0,published:0,incomplete:0,failed:0,superseded:0,entryPublished:0,quantityPartial:0,billPublished:0}
+ const tasks=await selectRelationTasks(db,batchId,limit,number,numbers)
  const retry=async(task,code)=>{
   report.failed++
   await db.query(`UPDATE hz_fop_relation_refresh SET attempts=attempts+1,updated_at=now(),last_error=$4,next_attempt_at=now()+make_interval(mins=>LEAST(120,30*power(2,LEAST(attempts,2))::int)) WHERE batch_id=$1 AND root_kind=$2 AND root_id=$3 AND requested_version=$5 AND root_number=$6`,[batchId,task.root_kind,task.root_id,String(code).slice(0,150),task.requested_version,task.root_number])
@@ -77,7 +101,14 @@ export async function refreshRelations({db,batchId,query,normalize,level='BILL',
   batch.push(task)
  }
  for(const [batchLevel,batch] of batches){
-  if(!enabled())break
+  if(now().getTime()>=deadlineMs){
+   Object.assign(report,{status:'deferred',blockedReason:'relation_time_budget'})
+   break
+  }
+  if(!enabled()){
+   Object.assign(report,{status:'deferred',blockedReason:'fop_queries_paused'})
+   break
+  }
   const group=[]
   for(const task of batch){
    if(validRelationNumber(task.root_number))group.push(task)
@@ -97,7 +128,7 @@ export async function refreshRelations({db,batchId,query,normalize,level='BILL',
   }catch(error){
    if(requestId)report.lastFailedRequestId=requestId
    for(const task of group)await retry(task,error.message)
-   if(fatalRelationRead(error.message))throw error
+   if(fatalRelationRead(error.message))throw Object.assign(error,{relationReport:{...report,...await pendingCount()}})
    const code=relationFailureCode(error.message)
    consecutive=code===previousError?consecutive+1:1
    previousError=code
@@ -133,6 +164,8 @@ export async function refreshRelations({db,batchId,query,normalize,level='BILL',
    }
    if(await publishRelation(db,batchId,task,raw,at)){
     report.published++
+    if(task.missing_snapshot)report.missingPublished++
+    else report.refreshedPublished++
     if(batchLevel==='ENTRY'){
      report.entryPublished++
      if(graph.quantityComplete!==true)report.quantityPartial++
@@ -141,7 +174,7 @@ export async function refreshRelations({db,batchId,query,normalize,level='BILL',
    }else report.superseded++
   }
  }
- return {...report,pending:await pendingCount()}
+ return {...report,...await pendingCount()}
 }
 
 async function publishRelation(db,batchId,task,raw,at){
@@ -155,7 +188,7 @@ async function publishRelation(db,batchId,task,raw,at){
  const snapshot={...raw,orderNo:raw.billNo}
  await q.query(`INSERT INTO hz_fop_collected_entities(batch_id,entity_type,source_id,search_text,display,raw,captured_at) VALUES($1,'api_bill_relations',$2,'',jsonb_build_object('relationVersion',$5::text,'relationCheckedAt',$6::text),$3,$4)
  ON CONFLICT(batch_id,entity_type,source_id) DO UPDATE SET raw=excluded.raw,display=excluded.display,captured_at=excluded.captured_at`,[batchId,task.root_kind+':'+task.root_id,JSON.stringify(snapshot),at,String(task.requested_version),at])
- await q.query(`UPDATE hz_fop_relation_refresh SET published_version=requested_version,checked_at=$4,attempts=0,last_error=null,next_attempt_at=$4::timestamptz+interval '24 hours' WHERE batch_id=$1 AND root_kind=$2 AND root_id=$3`,[batchId,task.root_kind,task.root_id,at]);return true
+ await q.query(`UPDATE hz_fop_relation_refresh SET published_version=requested_version,checked_at=$4,attempts=0,last_error=null,next_attempt_at=$4 WHERE batch_id=$1 AND root_kind=$2 AND root_id=$3`,[batchId,task.root_kind,task.root_id,at]);return true
  })
 }
 

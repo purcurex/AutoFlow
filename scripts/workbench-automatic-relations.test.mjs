@@ -129,3 +129,14 @@ test('DFF3 partial quantities publish the complete graph, oversized retries use 
  assert.equal(out.billPublished,1)
  assert.equal(out.failed,0)
 })
+
+test('time budget stops before the next DFF3 request and keeps the committed batch',async()=>{
+ const f=outageFixture(41)
+ let time=0
+ const result=await refreshRelations({db:f.db,batchId:'b',deadlineMs:1000,now:()=>new Date(time),
+  query:async({billNos})=>{time=1000;return response(billNos)},normalize:x=>x})
+ assert.equal(result.requests,1)
+ assert.equal(result.published,20)
+ assert.equal(result.failed,0)
+ assert.equal(result.blockedReason,'relation_time_budget')
+})

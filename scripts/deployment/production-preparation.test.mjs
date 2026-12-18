@@ -40,7 +40,7 @@ test('deployment profiles enable normal operations and contain parseable JSON ma
  for(const file of ['.env.production.example','.env.fop-production-sync.example']){
   const config=parseEnv(readFileSync(new URL('../../deployment/'+file,import.meta.url),'utf8'))
   assert.equal(productionReadiness(config).activationReady,true)
-  assert.equal(config.WORKBENCH_RELATION_REFRESH_LIMIT,'500')
+  assert.equal(config.WORKBENCH_RELATION_REFRESH_LIMIT,'800')
   for(const key of ['FOP_KINGDEE_DEPARTMENT_MAP','FOP_KINGDEE_ORGANIZATION_NUMBERS','FOP_KINGDEE_WAREHOUSE_MAP','FOP_KINGDEE_STOCK_WAREHOUSE_CODE_MAP'])if(config[key])assert.doesNotThrow(()=>JSON.parse(config[key]))
  }
 })

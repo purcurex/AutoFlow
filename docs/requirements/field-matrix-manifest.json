@@ -185,15 +185,15 @@
     },
     {
       "path": "scripts/workbench-automatic-catalog.mjs",
-      "sha256": "012e38356f0d7a97bb430ef19cd37fed0a7ed6e362e6339f20b1e48aa9ca675f"
+      "sha256": "2605b15348e32bd53b5caae47ccc12b99b93533faed7fe8101e37871c516027b"
     },
     {
       "path": "scripts/workbench-automatic-relations.mjs",
-      "sha256": "72414ce194c79ebb382af007b8bb7a81fa500b9e89c7e1855f81c7e4859fa299"
+      "sha256": "02b228cb24abe685a2c23c340ee97bfef8ff87997b26e56852bae43b004c5c34"
     },
     {
       "path": "scripts/workbench-scheduled-sync.mjs",
-      "sha256": "15ac1b19c032f27826f492480e56213f4d3d0ebcc754b933fc362411c15e1c3e"
+      "sha256": "786171d22b3eefee4448ed70d04dd03f7c61b21a6723ce388c60f56273b2087c"
     }
   ]
 }

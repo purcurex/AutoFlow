@@ -194,7 +194,15 @@ test('production refuses persisted origin or org drift before authentication and
  const f=fixture({deploymentScope});assert.equal((await runScheduledCycle({...f.options,config:c})).status,'succeeded')
 })
 test('catalogues and relation work run after entities under the same scheduler lock',async()=>{
- const f=fixture(),result=await runScheduledCycle({...f.options,runSupplemental:async({batchId,prepared})=>{assert.equal(batchId,'batch');assert.ok(prepared);f.events.push('catalogues');return {catalogues:[{status:'succeeded'}],relations:{published:1}}}})
+ const f=fixture(),result=await runScheduledCycle({...f.options,
+  runSupplemental:async()=>{f.events.push('catalogues');return {catalogues:[{status:'succeeded'}]}},
+  publishRead:async()=>({revision:1}),
+  runRelations:async({batchId,prepared})=>{
+   assert.equal(batchId,'batch')
+   assert.ok(prepared)
+   assert.ok(!f.events.includes('release'))
+   return {published:1}
+  }})
  assert.equal(result.status,'succeeded');assert.ok(f.events.indexOf('catalogues')>f.events.indexOf(ENTITIES.at(-1)));assert.equal(result.supplemental.relations.published,1)
 })
 test('supplemental entity failures remain visible and global auth failure prevents calls',async()=>{
@@ -318,4 +326,59 @@ test('expensive relation timeouts defer to the durable queue without immediate d
  let calls=0,sleeps=0
  const result=await scheduledPageQuery({parameters:{operation:'bill-relations',orderNo:'TO1'},query:async()=>{calls++;return {report:{success:false,errorCategory:'timeout',httpStatus:null}}},enabled:()=>true,sleep:async()=>{sleeps++}})
  assert.equal(calls,1);assert.equal(sleeps,0);assert.equal(result.report.errorCategory,'timeout')
+})
+
+test('normal read publication precedes optional relation work, only new snapshots need a second commit',async()=>{
+ for(const published of [0,20]){
+  const sequence=[]
+  const result=await runScheduledCycle({...fixture().options,
+   runSupplemental:async()=>{sequence.push('catalogues');return {catalogues:[]}},
+   publishRead:async()=>{sequence.push('publish');return {revision:sequence.length}},
+   runRelations:async({deadlineMs,prepared})=>{
+    assert.ok(prepared)
+    assert.equal(deadlineMs,now().getTime()+300000)
+    sequence.push('relations')
+    return {published}
+   }})
+  assert.equal(result.status,'succeeded')
+  assert.deepEqual(sequence,['catalogues','publish','relations',...(published?['publish']:[])])
+  assert.equal(result.readPublication.revision,2)
+  assert.equal(result.supplemental.relations.readPublication?.revision,published?4:undefined)
+ }
+})
+
+test('optional relation errors and publication failures do not invalidate the main snapshot',async()=>{
+ for(const failure of ['source','commit']){
+  let publications=0
+  const result=await runScheduledCycle({...fixture().options,
+   publishRead:async()=>{if(++publications===2)throw Error('commit failed');return {revision:1}},
+   runRelations:async()=>{
+    if(failure==='source')throw Object.assign(Error('timestamp_source_rate_limited'),{retryAfterMs:7200000})
+    return {published:1}
+   }})
+  assert.equal(result.status,'succeeded')
+  assert.equal(result.failureCount,0)
+  assert.equal(result.readPublication.revision,1)
+  assert.equal(result.supplemental.relations.status,'deferred')
+  assert.equal(result.supplemental.relations.blockedReason,failure==='source'?'timestamp_source_rate_limited':'relation_publication_pending')
+  if(failure==='source'){
+    assert.equal(result.nextAttemptAt,new Date(now().getTime()+7200000).toISOString())
+    const retry=fixture({state:result})
+    const skipped=await runScheduledCycle({...retry.options,now:()=>new Date(now().getTime()+3600000)})
+    assert.equal(skipped.status,'not_due')
+    assert.equal(skipped.nextAttemptAt,result.nextAttemptAt)
+  }
+ }
+})
+
+test('incomplete sync or insufficient time before the next slot skips relation work',async()=>{
+ for(const failed of [true,false]){
+  let count=0
+  const result=await runScheduledCycle({...fixture().options,now:()=>new Date('2026-11-18T02:59:00Z'),
+   runSupplemental:async()=>({catalogues:failed?[{status:'partial'}]:[]}),
+   publishRead:async()=>({revision:1}),runRelations:async()=>{count++}})
+  assert.equal(count,0)
+  assert.equal(result.status,failed?'failed':'succeeded')
+  if(!failed)assert.equal(result.supplemental.relations.blockedReason,'relation_time_budget')
+ }
 })

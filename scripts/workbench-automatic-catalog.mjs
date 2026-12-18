@@ -104,8 +104,13 @@ export async function runAutomaticCatalogues({config,db,batchId,prepared,enabled
    await rebuildCollectedChain(q,batchId)
   })
  }
+ return {catalogues:reports}
+}
+
+// Called under the same worker lock only after the main read snapshot commits.
+export async function runAutomaticRelations({config,db,batchId,prepared,enabled,deadlineMs,now=()=>new Date()}){
+ const rt=syncRuntimeRequire(config)
  await seedRelationCompensation(db,batchId)
  const {normalizeApiRelations}=rt('workbench-replica/collected-api-relations')
- const relations=await refreshRelations({db,batchId,query:prepared.query,...relationRefreshOptions(config),normalize:normalizeApiRelations,enabled:()=>enabled()&&!getSourceBlock()})
- return {catalogues:reports,relations}
+ return refreshRelations({db,batchId,query:prepared.query,...relationRefreshOptions(config),normalize:normalizeApiRelations,enabled,deadlineMs,now})
 }

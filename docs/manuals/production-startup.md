@@ -57,9 +57,11 @@ readlink -f "/proc/$pid/cwd"
 
 ## 启动后的增量验收
 
-　　按[生产增量更新手册](HyperZone生产部署指导手册.html)第 05、06 节分别核查自动同步和单据关联。同时更新前端、后端和同步脚本，重启服务。确认生产已订阅 `POST /kapi/v2/hzkj/hzkj_leadmana/openapi/links/query`。履约、备货每批最多 20 个单号，历史关联随正常增量分轮补齐，无需移库或清空队列。确认调度时间推进后，对照关系冷却、缺失任务、采集区和已发布区，抽查履约单与备货单。单看首页更新时间或 pending 为零无法判断关联是否齐全。
+　　按[生产增量更新手册](HyperZone生产部署指导手册.html)第 05、06 节分别核查自动同步和单据关联。同时更新前端、后端和同步脚本，重启服务。确认生产已订阅 `POST /kapi/v2/hzkj/hzkj_leadmana/openapi/links/query`。履约、备货每批最多 20 个单号，主数据发布后分轮补齐历史关联，无需移库或清空队列。确认调度时间推进后，对照关系冷却、缺失任务、采集区和已发布区，抽查履约单与备货单。单看首页更新时间或 pending 为零无法判断关联是否齐全。
 
 　　DFF3 默认使用 `WORKBENCH_RELATION_LEVEL=ENTRY`，可设为 `BILL` 仅查单据。沿用已有表结构。核对 `entryPublished`、`billPublished` 与 `quantityPartial`，分别抽查履约分录数量和备货采购链的来源。数量部分确认时保留已核实的单据关系。
+
+　　关系补采默认上限为每轮 800 张。旧配置显式设置 500 时，将 `WORKBENCH_RELATION_REFRESH_LIMIT` 调至 800 或移除此覆盖项。优先处理缺快照单据，已验证且无变化的单据持续复用。检查 `relations.missingPublished`、`relations.pendingMissing` 和 `relations.readPublication`，分别确认首次补齐数、剩余缺快照数及发布结果。
 
 ## 排查端口占用或启动失败
 
