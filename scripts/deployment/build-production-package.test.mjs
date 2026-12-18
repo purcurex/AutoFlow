@@ -16,6 +16,10 @@ test('package whitelist excludes real config, source captures, uploads and execu
   write('backend/dist/src/database/slow-query-logger.js','exports.logger = true');
   write('backend/dist/src/app.module.js', 'require("./database/slow-query-logger")');
   const result=await buildProductionPackage({root,version:'test-release',sourceRevision:'fixture',allowDirty:true})
+  const readme=readFileSync(join(result.directory,'README.txt'),'utf8')
+  assert.match(readme,/migrate-compiled\.mjs plan/)
+  assert.match(readme,/migrate-compiled\.mjs upgrade/)
+  assert.doesNotMatch(readme,/restore-empty-database\.mjs/)
   const manifest=JSON.parse(readFileSync(join(result.directory,'release-manifest.json'),'utf8'))
   assert.ok(existsSync(join(result.directory,'backend/dist/src/database/slow-query-logger.js')));
   assert.ok(existsSync(join(result.directory,'backend/dist/src/database/workbench-schema.js')));assert.ok(existsSync(result.archive));assert.match(readFileSync(result.archive+'.sha256','utf8'),/^[a-f0-9]{64} /)

@@ -12368,6 +12368,8 @@ CREATE TABLE public.local_opportunities (
     deleted_by uuid,
     customer_id uuid,
     customer_store_id text,
+    local_customer_code character varying(8) NOT NULL,
+    CONSTRAINT chk_local_customer_code CHECK (((local_customer_code)::text ~ '^SJ[0-9]{6}$'::text)),
     CONSTRAINT chk_local_opportunities_deletion CHECK (((deleted_at IS NULL) = (deleted_by IS NULL))),
     CONSTRAINT local_opportunities_country_check CHECK ((((country)::text = ''::text) OR ((country)::text ~ '^[A-Z]{2}$'::text))),
     CONSTRAINT local_opportunities_currency_check CHECK (((currency)::text = 'USD'::text)),
@@ -12379,6 +12381,25 @@ CREATE TABLE public.local_opportunities (
     CONSTRAINT local_opportunities_store_url_check CHECK ((((store_url)::text = ''::text) OR ((store_url)::text ~* '^https?://'::text))),
     CONSTRAINT local_opportunities_version_check CHECK ((version >= 1))
 );
+
+
+--
+-- Name: local_opportunity_customer_code_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.local_opportunity_customer_code_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    MAXVALUE 999999
+    CACHE 1;
+
+
+--
+-- Name: local_opportunity_customer_code_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.local_opportunity_customer_code_seq OWNED BY public.local_opportunities.local_customer_code;
 
 
 --
@@ -12834,6 +12855,13 @@ CREATE TABLE public.workflow_steps (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
+
+
+--
+-- Name: local_opportunities local_customer_code; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.local_opportunities ALTER COLUMN local_customer_code SET DEFAULT ('SJ'::text || lpad((nextval('public.local_opportunity_customer_code_seq'::regclass))::text, 6, '0'::text));
 
 
 --
@@ -14033,6 +14061,14 @@ ALTER TABLE ONLY public.fop_handoffs
 
 ALTER TABLE ONLY public.lead_contacts
     ADD CONSTRAINT uq_lead_contacts_lead_type_value UNIQUE (lead_id, type, value);
+
+
+--
+-- Name: local_opportunities uq_local_customer_code; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.local_opportunities
+    ADD CONSTRAINT uq_local_customer_code UNIQUE (local_customer_code);
 
 
 --

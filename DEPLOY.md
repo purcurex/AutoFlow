@@ -62,37 +62,26 @@ SMTP_PASS=
 
 Production must provide `JWT_SECRET`. Do not rely on a fallback secret.
 
-## 3. Database
+## 3. Upgrade the existing production database
 
-The current local Docker PostgreSQL container is `hyperzone`, and the existing development database may still be named `noteflow` until a formal migration is performed.
+For the running HyperZone site, follow the [production update guide](docs/manuals/HyperZone生产部署指导手册.html). Keep the current database, credentials, uploads, grants and sync checkpoints. Leave both `DB_SYNCHRONIZE` and `DB_MIGRATIONS_RUN` set to `false`.
 
-Recommended production database name:
+From the new release root, using the production service configuration, run the read-only check.
 
-```text
-autoflow
+```sh
+node scripts/deployment/migrate-compiled.mjs plan
 ```
 
-Create database example:
+- On error, stop and reconcile the package, target and migration history.
+- With no pending migrations, switch the application release directly. No database export or restore is needed.
+- With pending migrations, review the listed changes, verify the recovery point and drain writes and workers for incompatible changes. Run the following once from a single release job before switching. Confirm the plan is clear.
 
-```powershell
-createdb autoflow
+```sh
+node scripts/deployment/migrate-compiled.mjs upgrade
+node scripts/deployment/migrate-compiled.mjs plan
 ```
 
-Before renaming or migrating an existing database:
-
-1. Create a backup.
-2. Confirm the app can connect to the new database.
-3. Run schema migration scripts.
-4. Verify login, workflow, lead, outreach, and legacy record flows.
-
-Apply versioned migrations before starting the new backend version:
-
-```powershell
-npm.cmd run db:migration:show
-npm.cmd run db:migrate
-```
-
-Production should keep `DB_SYNCHRONIZE=false`. Use `DB_MIGRATIONS_RUN=true` only when startup-time migrations are an intentional deployment policy; otherwise run `db:migrate` as a separate release step.
+Keep published migrations immutable. Add compatible structures first, backfill in resumable batches when necessary and remove obsolete structures in a later release after the rollback window. Roll back application code only when compatible with the resulting schema. Preserve subsequent production writes.
 
 ## 4. Runtime
 

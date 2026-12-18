@@ -25,7 +25,7 @@
     "RECONCILE"
   ],
   "upstreamCalled": false,
-  "sha256": "2a3df281964e0534a4a5a9478698d6938153125b16b597c61ac480ff89e09c95",
+  "sha256": "5043990d076bcf4b9168329a518f150417bdf64c3189df2f487602e1fbb5a203",
   "inputHashes": {
     "docs/requirements/HyperZone23清单字段对照表.html": "7177420f699d7b6b6926deea7fc503585e658a1f0c5ef7ff320f8eac835a9dd3",
     "docs/requirements/field-matrix-manifest.json": "f6aff70eb9bda73ab63447843bc336bc490547ee66c0dad5ffc9c8bc560a4ec4",
@@ -37,7 +37,7 @@
     "docs/openapi/fop-query-timestamp-capabilities.json": "54b69dba66087f11bcd9bca02605f270166ae09ace0b5ec19f6043081c224670",
     "docs/openapi/fop-timestamp-paged-profile.example.json": "a02f8f18bfb3c17e37f529f02a8c5e1a96696705790e924be623dabeccad332e",
     "docs/requirements/employee-directory-verification.json": "4185a5f0f631305367a020580ad7a6dcd370f0bf7c777f5c1083625cfdd533dc",
-    "docs/requirements/source/fop-sync-requirements.html": "8eda720e48071bb9668177745fdc9955510491aa6c05dffbed117fee7e220d92",
+    "docs/requirements/source/fop-sync-requirements.html": "cc93e654adc4548130eb0b3878a43bfbc0c66468c52eb81abc0fc761a2a24ecc",
     "docs/openapi/fop-replica-service-contract.json": "dea91ec0ad74f1052ae5df3ebbd98421234bd3b4da938e84e2650eca237055ca",
     "docs/openapi/fop-replica-domain.schema.json": "4fdb70bbeef469384d0392adca51da6a16a3083de448a1e29a46512ecce31afb",
     "docs/openapi/fop-timestamp-sync-contract.json": "9f987775d482e4523f0b63a626f4916882c45f6871d714090f3539fe69927915",
@@ -304,8 +304,8 @@
     "frontend/src/utils/export.ts": "6e9a04a5b35c29f6667ed9b4c6142a023c3a101cd7fc661d023ea951d034ae9b",
     "frontend/src/tests/SettingsView.test.ts": "9b5e51b4999b64f0d58678bdb40850a6d050cb807cad2f6400287ecb6fd58010",
     "frontend/src/tests/legacy-records.test.ts": "fd5dd4353944c20f5083114930c80ea74f01431837dcd433ba26a2ee5b80ac1e",
-    "deployment/database/schema-reference.sql": "080461e5c3c5f328dea36a39221726a7f404041f4d00ed004939c269cae88428",
-    "deployment/database/migration-inventory.json": "1b0b5c5fceb23ac6618c888de840c351b7a1e8e2ee1da61c95384f1de18fc007",
+    "deployment/database/schema-reference.sql": "a1a3b219f0e73d78c1dbee6a7290cc90f5440a681352a1c95a4db69d94deac7f",
+    "deployment/database/migration-inventory.json": "407efec3a1d371153402a755e90a948751c6215681a389dae4f06201a3df0ed9",
     "backend/src/modules/fop-data/fop-rate-limit.ts": "7ae88291f0ec3f1126cb53d834822142ea211d496b1b184440e07dc7a8b8db87",
     "backend/src/modules/fop-data/fop-rate-limit.spec.ts": "35d2e93e3bef1945201c8c86bcba91a4def972c133e763cc6725a4f421ff9041",
     "backend/src/database/migrations/1795650000000-FopApiBudgets.ts": "22037bf4d9e98356dede9dd76ba3290c4444e8368d6aed7f07adb3f6c5775681",
@@ -384,9 +384,9 @@
     "frontend/src/utils/countries.ts": "23d8bbdcb124348da7fdb001e9d105a5a58c71dd4347de81e96015bedcc3fbd6",
     "frontend/src/utils/countryFlags.ts": "b1ed39c908b1b3926698ca49abd0ef99947f8371967365f787fe58ff169dad07",
     "docs/requirements/production-release-verification.json": "f203bd71e50e76edc45e6eed1033e40df90e6f1b492102bf5a2e024d94e85f77",
-    "scripts/deployment/build-production-package.mjs": "fc0637d4402fbba6d9a239fbcb068d23790910eee6686038e0c0e833f3e7d599",
-    "scripts/deployment/build-production-package.test.mjs": "3c64902a228305b3c8e860145ebdb64320ce25a3f0fbf53fd6a081d12793511a",
-    "scripts/deployment/migrate-compiled.mjs": "974d74a16cea5116fa4dac9a0bcd8c9a4fa15e60c8967f1877ab99a8511106e1",
+    "scripts/deployment/build-production-package.mjs": "b4998f1ad893f33cffee8af46cbc3bd52e2f86841cf6b37167cf127177536c8e",
+    "scripts/deployment/build-production-package.test.mjs": "56c68d65cc86a4b7a192158164e39ad9abcab3a6ebecc52437e207d3693f2fe1",
+    "scripts/deployment/migrate-compiled.mjs": "71ae70dceda1e916106cff763d0effee933dcdb6adf81c1a1ee83b739892b169",
     "scripts/deployment/initialize-production.mjs": "d999cf6865c3fc152b503adc3a4e4784fe9ae351b509e2675452e53aaf6b0ebf",
     "scripts/deployment/production-readiness.mjs": "d84245b0adf5b5a94425880074a7e7ad90ae75c654aa636e77929ed098c43abf",
     "scripts/deployment/production-preparation.test.mjs": "d6cbf6a82d5571deb7a116fcae535b12b70053c4b468ed4e0bf31c321db11037",
@@ -407,7 +407,7 @@
     "deployment/account-bindings.template.csv": "86df21e10f01676b02558bc9af12e07cc8729b9866f740b5c6dd56919d33b1a3",
     "deployment/hyperzone.service.example": "57a419bbacfe13577a49415a95fb3ca6cfd90e510e1adc423d594ea8bfd6b1b7",
     "deployment/nginx.conf.example": "879cbb72ba0ea2708d6637115dfe8eb57afe0def349d9f2739b1c419c7097c18",
-    "docs/manuals/source/production-deployment.body.html": "0e4361aa1e0d6fc44f9c05c2616fb2867bdeba1bb9c4a8ec0dc196365be7a282",
-    "docs/manuals/HyperZone生产部署指导手册.html": "c5c237e9b2b375be014dfb8cd114d037aaff31aec4b6424373649a543b64adf1"
+    "docs/manuals/source/production-deployment.body.html": "feec209ca9089a41e7df6b8fcdc2efc80e0972ec85ce7ef1781b0d30215a5c86",
+    "docs/manuals/HyperZone生产部署指导手册.html": "58650a099a8d6353ccbcb84664e5510580ef2ac5255cdf27c8e50977abf410e5"
   }
 }

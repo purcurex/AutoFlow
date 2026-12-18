@@ -1,5 +1,5 @@
 param(
-  [ValidateSet('show', 'run', 'revert')]
+  [ValidateSet('plan', 'upgrade', 'show', 'run', 'revert')]
   [string]$Action = 'show',
   [switch]$ConfirmRevert
 )

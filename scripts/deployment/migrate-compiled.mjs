@@ -1,8 +1,8 @@
 import 'reflect-metadata'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { config } from 'dotenv'
-import { DataSource } from 'typeorm'
+import { DataSource, MigrationExecutor } from 'typeorm'
 
 const action = process.argv[2] || 'show'
 const confirmedRevert = process.argv.includes('--confirm-revert')
@@ -36,33 +36,84 @@ const dataSource = new DataSource({
   migrations: [normalizeGlob(resolve(backendRoot, 'dist', 'src', 'database', 'migrations', '[0-9]*.js'))],
   migrationsTableName: 'typeorm_migrations',
   synchronize: false,
+  // An inspection must not install extensions or create a migration table.
+  installExtensions: action === 'run',
   logging: false,
 })
 
-async function appliedMigrations() {
+const sameMigration = (a, b) => a?.name === b.name && String(a.timestamp) === String(b.timestamp)
+
+async function inspect(runner, migrations, strict) {
+  const [target] = await runner.query(`SELECT current_database() AS db, current_schema() AS schema,
+    to_regclass('public.typeorm_migrations') IS NOT NULL AS tracked`)
+  console.log(`Database connection: ok (${target.db})`)
+  if (strict && ['postgres', 'template0', 'template1'].includes(target.db)) throw Error('maintenance_database')
+  if (strict && target.schema !== 'public') throw Error('migration_schema_mismatch')
+  const applied = target.tracked ? await runner.query(
+    'SELECT "timestamp", name FROM public.typeorm_migrations ORDER BY "timestamp"'
+  ) : []
+  // Several historical migrations share a timestamp. Never rely on their SQL row order.
+  const expected = new Map(migrations.map(m => [m.name,m]))
+  const recorded = new Map(applied.map(m => [m.name,m]))
+  const pending = migrations.filter(m => !sameMigration(recorded.get(m.name),m))
+  if (strict) {
+    if (!applied.length) throw Error('migration_history_missing')
+    const file = resolve(root, 'deployment/database/migration-inventory.json')
+    const inventory = JSON.parse(readFileSync(file, 'utf8'))
+    const packaged = new Map(inventory.migrations.map(m => [m.name,m]))
+    if (!migrations.length || inventory.count !== migrations.length ||
+        inventory.migrations.length !== migrations.length ||
+        migrations.some(m => !sameMigration(packaged.get(m.name),m))) {
+      throw Error('migration_package_mismatch')
+    }
+    const conflict = applied.find(row => !sameMigration(expected.get(row.name),row))
+    const gap = pending.find(m => m.timestamp < Number(applied.at(-1).timestamp))
+    if (conflict || gap || recorded.size !== applied.length) {
+      throw Error('migration_history_mismatch: ' + (conflict?.name ?? gap?.name ?? 'duplicate'))
+    }
+  }
+  console.log(`Registered migrations: ${migrations.length}`)
+  console.log(`Applied migrations: ${applied.length}`)
+  console.log(`Pending migrations: ${pending.length ? 'yes' : 'no'}`)
+  for (const m of pending) console.log('  - ' + m.name)
+  return pending
+}
+
+async function existingDatabase() {
+  const runner = dataSource.createQueryRunner()
+  const apply = action === 'upgrade'
+  let locked = false
   try {
-    return await dataSource.query(
-      'SELECT "timestamp", "name" FROM "typeorm_migrations" ORDER BY "timestamp" ASC',
-    )
-  } catch (error) {
-    if (error?.code === '42P01') return []
-    throw error
+    // The same connection owns the lock and runs every migration, including its commits.
+    if (apply) {
+      const [row] = await runner.query("SELECT pg_try_advisory_lock(hashtextextended('hyperzone:release-migrations',0)) AS acquired")
+      locked = row.acquired
+      if (!locked) throw Error('migration_already_running')
+    } else {
+      await runner.query('BEGIN READ ONLY')
+    }
+    const executor = new MigrationExecutor(dataSource, runner)
+    const migrations = executor.getMigrations()
+    const pending = await inspect(runner, migrations, action !== 'show')
+    if (!apply) return
+    executor.transaction = 'each'
+    const executed = pending.length ? await executor.executePendingMigrations() : []
+    console.log(`Executed migrations: ${executed.length}`)
+    for (const m of executed) console.log('  + ' + m.name)
+    if (pending.length && (await inspect(runner, migrations, true)).length) throw Error('migration_still_pending')
+  } finally {
+    try {
+      if (locked) await runner.query("SELECT pg_advisory_unlock(hashtextextended('hyperzone:release-migrations',0))")
+      if (!apply) await runner.query('ROLLBACK')
+    } finally {
+      await runner.release()
+    }
   }
 }
 
 async function main() {
   await dataSource.initialize()
-  const registered = dataSource.migrations.length
-
-  if (action === 'show') {
-    const applied = await appliedMigrations()
-    const hasPending = await dataSource.showMigrations()
-    console.log(`Database connection: ok`)
-    console.log(`Registered migrations: ${registered}`)
-    console.log(`Applied migrations: ${applied.length}`)
-    console.log(`Pending migrations: ${hasPending ? 'yes' : 'no'}`)
-    return
-  }
+  if (['show','plan','upgrade'].includes(action)) return existingDatabase()
 
   if (action === 'run') {
     const executed = await dataSource.runMigrations({ transaction: 'each' })
@@ -81,7 +132,7 @@ async function main() {
     return
   }
 
-  throw new Error(`Unsupported action "${action}". Use show, run, or revert.`)
+  throw new Error(`Unsupported action "${action}". Use plan or upgrade for an existing deployment. Other actions: show, run, revert.`)
 }
 
 main()

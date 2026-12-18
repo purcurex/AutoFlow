@@ -1,175 +1,103 @@
-<style>.cover h1{text-wrap:balance}.sidebar h2{font-size:18px}</style>
-<h2 id="restore-local-baseline-20261207">本次方案：以本地备份恢复生产空库 · 2026-12-07</h2>
-<p>本次按用户指定，以local-db-20261207T032735Z.zip中的数据为生产基准，旧生产库数据不合并。采用“恢复新空库、核验、应用切换”的顺序，原库停止使用。此方案替代本次仅补生产缺失迁移的路径；其他环境仍按各自发布要求处理。当前未连接或改动生产数据库。</p>
-<table><thead><tr><th>项目</th><th>确定内容</th></tr></thead><tbody>
-<tr><td>备份时间</td><td>2026-12-06 22:27:35—22:29:52（America/New_York）；对应UTC为2026-12-07 03:27:35—03:29:52。数据来自导出起始阶段取得的一致性快照，不是导出结束时刻的全部数据。</td></tr>
-<tr><td>数据库与工具</td><td>来源autoflow_local_demo，PostgreSQL 16.15。目标建议PostgreSQL 16，客户端pg_restore使用16或更高版本；更高版本需另核验应用兼容性。需Node.js 22及项目生产依赖，pg_restore、psql、createdb在命令路径中。</td></tr>
-<tr><td>包含内容</td><td>表、字段、索引、约束、函数、触发器、视图、序列、业务数据、业务账号与密码散列、权限、员工绑定、增量水位、87条迁移记录及完整已发布查询区。无需先跑建表SQL、空库迁移或管理员初始化。</td></tr>
-<tr><td>另行准备</td><td>PostgreSQL登录角色及目标数据库、服务器.env与密钥、SMTP、域名／HTTPS和uploads附件。数据库登录角色不等于应用业务账号。数据库原占用约16.2 GB；备份、目标库、临时空间和WAL同时存在，先检查磁盘余量并预留空间。</td></tr>
+<h2 id="scope">01 · 选择发布方式</h2>
+<blockquote><p><strong>每次发布沿用线上数据库。</strong> 先在新版本目录执行只读检查。无待执行迁移时，直接切换应用。存在待执行迁移时，按清单在原库升级一次。订单、账号、权限、附件及同步水位持续保留。</p></blockquote>
+<table><thead><tr><th>检查结果</th><th>执行路径</th></tr></thead><tbody>
+<tr><td>无数据库变更 · no</td><td>第 02 节核对新包 → 跳过第 03 节 → 第 04 节切换应用 → 第 05 节验收。沿用日常备份，无需为此导出、传输或恢复数据库。</td></tr>
+<tr><td>有数据库变更 · yes</td><td>第 02 节核对待执行清单 → 第 03 节确认恢复点、执行迁移并复查 → 第 04、05 节切换和验收。</td></tr>
+<tr><td>检查失败或清单异常</td><td>保持当前版本运行，核对目标库、发布包及迁移记录。不得改接空库、导入本地备份或手工补写迁移历史。</td></tr>
 </tbody></table>
-<h3>1．暂停应用写入和同步，准备新空库</h3>
-<p>停止旧生产Web、采集worker、计划任务及其他写入进程。目标库命名为autoflow_restore_20261207，应用数据库角色示例为autoflow；使用已有目标角色，或由DBA创建具有LOGIN权限的角色并安全设置密码。角色应成为新库所有者，以同一角色恢复并运行应用。这里不执行旧库删除命令，恢复脚本也不会删除或清空任何库。</p>
-<pre><code># 由具有CREATEDB权限的数据库管理账号执行；已有角色无需重复创建
-createuser -h DB_HOST -p 5432 -U DB_ADMIN --login --pwprompt autoflow
-createdb -h DB_HOST -p 5432 -U DB_ADMIN --owner=autoflow --template=template0 --encoding=UTF8 autoflow_restore_20261207</code></pre>
-<p>以上用户名、主机与端口按目标服务器替换，不将示例DB_HOST和DB_ADMIN原样运行。密码使用交互输入或受保护的PGPASSFILE，不写进脚本。目标库必须保持空且无其他写入；不提前创建业务表、不导入schema-reference.sql、不执行initialize-production.mjs。</p>
-<h3>2．校验ZIP、解压并恢复</h3>
-<p>ZIP校验值为<code>1fb020578de09e60333e582846f4ad1f46ab2ceafd6d35248640e0554f4e3ad5</code>。解压后文件为<code>local-db-20261207T032735Z/autoflow_local_demo.dump</code>，dump校验值为<code>82e9552bc8cf8886a241999d5e5c012015d3de16e8c7d2120f08669249d17efd</code>。Linux使用sha256sum，macOS使用shasum -a 256，Windows使用Get-FileHash -Algorithm SHA256；先校验传输完整性。</p>
-<pre><code># Linux / macOS：在部署根目录执行，安装项目生产依赖后运行
-unzip /path/to/local-db-20261207T032735Z.zip -d /path/to/restore
-export PGHOST='DB_HOST'
-export PGPORT='5432'
-export PGUSER='autoflow'
-export PGDATABASE='autoflow_restore_20261207'
-export PGPASSFILE='/protected/path/pgpass'
-node scripts/deployment/restore-empty-database.mjs \
-  --dump /path/to/restore/local-db-20261207T032735Z/autoflow_local_demo.dump \
-  --sha256 82e9552bc8cf8886a241999d5e5c012015d3de16e8c7d2120f08669249d17efd</code></pre>
-<pre><code># Windows PowerShell：在部署根目录执行；PostgreSQL客户端bin需在PATH内
-Expand-Archive -LiteralPath C:\backup\local-db-20261207T032735Z.zip -DestinationPath C:\restore
-$env:PGHOST='DB_HOST'
-$env:PGPORT='5432'
-$env:PGUSER='autoflow'
-$env:PGDATABASE='autoflow_restore_20261207'
-$env:PGPASSFILE='C:\protected\pgpass.conf'
-node scripts/deployment/restore-empty-database.mjs --dump C:\restore\local-db-20261207T032735Z\autoflow_local_demo.dump --sha256 82e9552bc8cf8886a241999d5e5c012015d3de16e8c7d2120f08669249d17efd</code></pre>
-<p>脚本先校验文件、PG连接参数、目标版本及空库条件，使用pg_restore的--no-owner、--no-privileges、--no-tablespaces、--single-transaction和--exit-on-error执行恢复；对象归属目标连接角色，无需创建原本机autoflow_demo角色。恢复事务成功后执行ANALYZE并检查结构。恢复阶段失败自动回滚；若日志已显示restore_committed_analyzing，之后的统计或核验失败代表数据库已恢复，需要处理对应问题，不能直接重复向非空库导入。脚本不会调用FOP，也不自动开启服务。</p>
-<h4>Docker环境可选方式</h4>
-<p>若目标按本项目Compose部署，PostgreSQL容器默认名为hyperzone，宿主机未安装PG客户端时可在容器内执行以下命令。与上面的Node脚本方式二选一，不重复导入。先在宿主机完成ZIP和dump校验，再复制；autoflow替换为实际数据库角色。createdb必须成功创建新库才继续，任何命令失败即停止，不向已有库强行恢复。</p>
-<pre><code>docker cp /path/to/autoflow_local_demo.dump hyperzone:/tmp/hyperzone-restore.dump
-docker exec hyperzone createdb -U autoflow --owner=autoflow --template=template0 --encoding=UTF8 autoflow_restore_20261207
-docker exec hyperzone pg_restore -U autoflow -d autoflow_restore_20261207 --no-owner --no-privileges --no-tablespaces --single-transaction --exit-on-error /tmp/hyperzone-restore.dump
-docker exec hyperzone psql -U autoflow -d autoflow_restore_20261207 -v ON_ERROR_STOP=1 -c ANALYZE
-docker cp deployment/database/upgrade-preflight-20261206.sql hyperzone:/tmp/hyperzone-restore-check.sql
-docker exec hyperzone psql -U autoflow -d autoflow_restore_20261207 -v ON_ERROR_STOP=1 -f /tmp/hyperzone-restore-check.sql</code></pre>
-<p>完成恢复和检查后删除容器内临时dump副本，宿主机原始ZIP及校验文件继续保存。Docker方式使用同一组pg_restore参数，但不经过Node脚本的自动前后检查；需按本手册逐项核对。以上Docker命令尚未在目标生产服务器执行。</p>
-<h3>3．检查恢复结果并匹配应用版本</h3>
-<p>先执行deployment/database/upgrade-preflight-20261206.sql，核对结构缺项为空、商机新增字段存在、15张发布表及有效发布记录存在、索引有效、迁移记录包含87条备份基线。备份期间同步可能正在进行，public采集区和已发布区不必数值完全一致；保持其原水位及待处理状态，由恢复后的调度继续完成，不能清空标记后强制发布。</p>
-<pre><code># 继续使用上述PG连接配置
-psql -X -v ON_ERROR_STOP=1 -f deployment/database/upgrade-preflight-20261206.sql
-# 后续命令读取部署环境／backend/.env中的DB_*，须确认与PG_*指向同一目标库
-node scripts/deployment/migrate-compiled.mjs show
-# 若应用也是87条迁移版本，则不需重复建表；若部署更高版本，只执行明确缺失的后续迁移
-node scripts/deployment/migrate-compiled.mjs run
-node scripts/deployment/migrate-compiled.mjs show</code></pre>
-<p>应用代码至少包含PublishedWorkbenchReads1796510000000与CrmCustomerBinding1796600000000两条迁移及对应业务实现。恢复出来的账号、客户、商机和权限直接沿用，不重新批量初始化客户商机，不导入旧生产账号目录覆盖本次基准。首次验证管理员及普通业务员登录、客户归属、首页计数、五工作台列表、图表和附件访问；先核对已发布版本，再恢复增量。</p>
-<h3>4．生产连接与同步恢复</h3>
-<p>在生产.env设置新的DB_DATABASE和目标数据库账号，保留DB_SYNCHRONIZE=false、DB_MIGRATIONS_RUN=false、ENABLE_ADMIN_BOOTSTRAP=false、WORKBENCH_READ_MODE=local、WORKBENCH_COLLECTED_ENABLED=true、WORKBENCH_MOCK_ENABLED=false。设置NODE_ENV=production及正式JWT_SECRET、SMTP与资产地址；数据库备份不提供这些服务器配置。若JWT密钥与原环境不同，用户重新登录；FOP Token缓存按接口凭据和有效期复用，客户端密钥变更或缓存失效时由正常认证重新获取。</p>
-<p>首次本地查询验证期间，设置FOP_QUERIES_PAUSED=true、WORKBENCH_SYNC_ENABLED=false、WORKBENCH_AUTOMATIC_CALLS_ENABLED=false、WORKBENCH_TIMESTAMP_SYNC_ENABLED=false，并保持外部采集worker停止。业务执行开关FOP_MANUAL_APPROVAL_ENABLED、FOP_MANUAL_INVENTORY_ENABLED、FOP_MANUAL_SUPPLIER_CONTACT_ENABLED也先为false。正式FOP源站、租户、公司及统一代理身份必须与备份中已持久化范围一致；若不同，先建立对应独立采集范围，不能只修改URL继续沿用原水位。</p>
-<p>核验源范围和凭据后，按正常配置恢复上述开关，运行scripts/workbench-scheduled-sync.mjs的无参数预检，再以--execute完成一轮增量；确认成功发布后启用常驻worker。查询继续使用上一完整发布区，首次增量从备份原水位追平，不重置水位、不以当前时间替换备份检查点。若本机仍同步同一FOP源站，生产接管时应停止本机采集或协调两端限流预算，避免两个数据库的独立限流叠加。</p>
-<p>恢复脚本会进入后续生产包，SQL检查文件另随本次恢复工具包提供。实际生产主机、账号及路径在执行时填写；本轮提供方案与本机演练，不表示已在目标生产服务器恢复。</p>
-<h3>5．本次完整恢复验证结果</h3>
-<p>已将指定SHA256对应的实际dump恢复到本机独立空库：87条迁移记录、134张表（public 119张、hz_workbench_read 15张）、36个业务账号、492条商机、506条客户引用、82,008笔采集订单及82,008笔已发布订单，1条发布版本。结构缺项0、源表与副本列结构差异0、无效索引0；恢复后ANALYZE完成。错误校验值及重复向非空库恢复均已验证被拒绝，原数据保留。新库占用约12.7 GB；这是本机演练结果，目标服务器容量和耗时需另核对。</p>
-<p>机器可读结果在恢复工具包restore-rehearsal.json，工程证据保存在.runtime/restore-empty-20261207/verification.json。生产包包含恢复脚本的测试通过；未调用FOP、未修改当前业务库、未触达生产服务器。Docker命令及目标服务器环境尚未实测。</p>
-<h2 id="current-operation">当前切换前配置 · 2026-12-04</h2>
-<p>正常运行配置已恢复：FOP查询、自动与手工增量开启，审核、即时／备货库存查询、供应商联系入口开启；关系补采预算每轮500条。保留本地数据权限、源站与组织校验、共享API限流、单轮串行、10分钟合并及日夜调度、失败退避、事务水位和操作幂等。</p>
-<p>正式FOP租户／组织编码hyperzone、公司100000，统一集成账号执行采集。四项只读联调成功：即时库存、备货库存、供应商采购单、履约审核前置查询；即时库存本次样本为空，未提交真实审核。当前本地Web仍采用development，采集worker为production；正式Web待填写SMTP_HOST、SMTP_USER、SMTP_PASS，并完成目标服务器域名、HTTPS、备份恢复及业务验收。开关开启不代表未提供的接口或字段已补齐。</p>
-<pre><code># 配置、迁移和活动批次准备完成后检查；命令不会访问FOP
-node scripts/deployment/production-readiness.mjs --require-runtime</code></pre>
-<p>检查分别返回databaseReady、sourceConfigurationReady、activationReady及runtimeConfigurationReady；缺项仅列变量名，不输出凭据。JSON映射使用单引号包裹合法对象，如FOP_KINGDEE_ORGANIZATION_NUMBERS='{"100000":"hyperzone"}'；部门和仓库未确认映射保留{}，不用测试ID替代。</p>
-<h2 id="database-build">当前数据库构建核验</h2>
-<p>当前结构基准为85项迁移、115张表；具体索引、约束数量及验证日期以包内deployment/database/migration-inventory.json为准。编译迁移为唯一建库入口，重复执行不重复建表。数据库备份恢复后保留typeorm_migrations及同步水位。</p>
-<p>源码迁移位于backend/src/database/migrations，生产执行scripts/deployment/migrate-compiled.mjs的show、run、show。先创建空数据库并配置backend/.env，升级保留typeorm_migrations记录。schema-reference.sql仅供结构核对，不作为初始化入口。</p>
-<p>开发环境运行npm run build后，设置DB_HOST、DB_PORT、DB_USERNAME、DB_PASSWORD、DB_DATABASE并执行npm run db:verify-build。验证账号需有创建数据库权限；脚本只在新建临时库执行迁移及初始化测试，结束自动删除临时库，不写入原业务库。PG_DUMP_PATH可指定PostgreSQL客户端路径。打包校验迁移数量与源码摘要，迁移变动后须重新验证。</p>
-<p>生产账号、域名、邮件、FOP连接和密钥由目标环境提供。迁移账号须具备目标库建表、索引、约束及所需扩展权限。业务数据跨环境迁移采用备份恢复，保留迁移记录，核对公司、账号绑定与同步水位后启用同步。</p>
-<h2 id="release">01 · 交付范围与部署准备</h2>
-<p>本手册用于HyperZone智能办公平台的全新生产环境部署。交付包包含前后端编译产物、全部数据库迁移、同步worker、生产配置模板、初始化命令、参数与账号绑定清单及文件校验清单。不含测试业务数据、真实凭据、用户密码或node_modules；在目标服务器按锁文件安装生产依赖。唯一业务契约仍为《HyperZone智能办公平台项目开发需求说明书》。</p>
-<p>当前版本包含生产接口适配、数据库共享Token管理、创建时间与修改时间增量采集及工作台查询优化。生产API已联通；目标服务器仍需配置邮件、域名和HTTPS，完成备份恢复、权限与业务验收。本包基于当前工作区构建，版本与源码提交标识见release-manifest.json。</p>
+<h3>本期更新 · 12 月 7 日至 12 月 17 日</h3>
+<p>适用于已运行的 Linux 生产站点 <a href="https://auto.hzdrop.com/dashboard" rel="noopener noreferrer">auto.hzdrop.com</a>。12 月 7 日的备份已用于首次上线。下表以业务提交 <code>e38be8c</code> 为基准，本手册新增的 <code>plan</code> 和 <code>upgrade</code> 命令随更新版部署脚本交付，旧包需先更新。</p>
+<table><thead><tr><th>更新内容</th><th>本次部署动作</th></tr></thead><tbody>
+<tr><td>前端与工作台</td><td>整体替换前端资源，覆盖分析图表、移动端业绩、CRM 归属、统一刷新与分页。核查合并后的库存查询、履约审核入口及配货审核入口移除。</td></tr>
+<tr><td>同步与查询</td><td>后端、前端和同步脚本使用同一版。保留现有连接及水位，启用按变化发布、缓存复用、发运单缺失 ID 复核。</td></tr>
+<tr><td>生产数据库</td><td>原始备份记录 87 项，本版注册 92 项。最多补 5 项，含查询版本、增量发布、采购索引及商机客户编码。单据关系功能沿用已有表及触发器。</td></tr>
+</tbody></table>
 
-<h2 id="inputs">02 · 上线准备清单</h2>
-<table><thead><tr><th>准备事项</th><th>必须提供或确认</th><th>验收依据</th></tr></thead><tbody>
-<tr><td>生产范围</td><td>租户ID、公司/组织ID、组织编码；FOP_REPLICA与FOP_KINGDEE对应值一致。所有ID按文本保存，不能使用测试环境值。</td><td>生产配置预检＋真实身份响应核验。</td></tr>
-<tr><td>统一集成账号</td><td>目标公司必要实体全量读取权限；应用订阅、HTTPS源站、identity、accountId、clientId、clientSecret、用户名及认证用户ID。两组KINGDEE/OPENAPI使用同一套自动认证配置，不预置accessToken。</td><td>身份范围接口与业务查询均成功；HTTP 519/2505需FOP补订阅。</td></tr>
-<tr><td>用户与组织</td><td>生产管理员、部门树、账号邮箱、员工、岗位角色、业务数据范围及下章绑定ID。</td><td>管理员、部门经理、业务员各至少一人验证可见与不可见数据。</td></tr>
-<tr><td>服务器</td><td>64位系统、Node.js 22、PostgreSQL 16。交付演练版本见验收记录。单应用实例配单worker，默认同步堆上限8GB；建议预留16GB及以上整机内存，最终以实际全量压测确定。</td><td>前端、API、数据库、worker峰值内存与磁盘空间均满足；8GB堆不等于整机占用上限。</td></tr>
-<tr><td>网络和访问</td><td>域名、TLS证书、反向代理、FOP出站白名单、数据库私网连接。仅开放HTTPS业务入口，数据库与3000端口不公开。</td><td>真实域名访问、证书、API路由和上传限制验证。</td></tr>
-<tr><td>基础配置</td><td>数据库连接与TLS、随机JWT密钥、SMTP、初始管理员密码；密钥通过服务器私密配置交付，不填入Git或普通表格。</td><td>production-readiness数据库阶段通过。</td></tr>
-<tr><td>运维</td><td>数据库与uploads备份、保留周期、RPO/RTO、恢复目标机、告警接收人、维护窗口、磁盘和数据库连接监控。</td><td>备份实际恢复成功；故障告警有人接收和处理。</td></tr>
-<tr><td>业务来源</td><td>客户注册、备货、采购、收货、RMA、采购退货及档案的首次生产采集路径和覆盖确认；四实体外增量契约仍需逐项核验。</td><td>每张待办以生产样本验收；缺失不等于业务零。</td></tr>
-</tbody></table>
-<p>逐项填写deployment/production-inputs.csv。启动验证、业务联调、依赖安全审计、源端数据完整性和容量验证分别记录结果；待填资料与后续事项见第07章。</p>
-<h2 id="bindings">03 · 账号绑定ID清单</h2>
-<table><thead><tr><th>字段</th><th>来源及用途</th></tr></thead><tbody>
-<tr><td>生产本地账号UUID</td><td>生产创建账号后由本项目生成；对应users.id，不复制测试账号UUID。</td></tr>
-<tr><td>生产本地员工/部门UUID</td><td>生产组织目录生成；对应organization_employees.id、organization_nodes.id，关联account_id、department_id与workspace owner。</td></tr>
-<tr><td>FOP租户与组织ID</td><td>FOP管理员提供固定生产值；租户隔离与公司范围核验。</td></tr>
-<tr><td>FOP认证用户ID</td><td>认证主体userId，对应users.fop_user_id；不能用员工记录ID或用户名猜测。</td></tr>
-<tr><td>FOP人员记录ID</td><td>目录返回employeeId/id，用于定位人员记录。</td></tr>
-<tr><td>FOP员工主档ID</td><td>目录返回masterId，作为来源业务员与本地账号关联的稳定标识。</td></tr>
-<tr><td>FOP工号</td><td>employeeNumber，必须真实工号，不能以ID或用户名替代。</td></tr>
-<tr><td>FOP任职ID</td><td>membershipId，核验当前组织任职关系。</td></tr>
-<tr><td>FOP部门ID</td><td>来源部门标识；与本地部门映射后确定经理和部门范围。</td></tr>
-<tr><td>本地角色及范围</td><td>系统admin/user；业务admin、department_manager、salesperson或none；五工作台角色；self/department展示范围。经理范围和管理员资格必须负责人确认。</td></tr>
-</tbody></table>
-<p>每人一行填写deployment/account-bindings.template.csv，ID列在表格软件中先设为“文本”。另交付的逐人待填表仅以当前36个有效本地账号作为人员参考，包含本地参考ID；生产ID栏均留空，复核离职、停用及重复账号后再开通。该人员表包含内部账号信息，单独私密保存，不进入公共资源包或Git。</p>
-<p>正式账号在组织管理中创建并绑定，沿用目录真实核验流程：管理员读取GET /api/users/fop-employees，PUT /api/users/:id/fop-binding提交employeeNumber、employeeId、membershipId，由后端验证并保存其他ID。目录接口未接通时保持未绑定，不直接SQL写入“已验证”标识。普通清单权限在本地按业务员、账号、部门和角色计算；不要求每名普通用户拥有FOP全量读取权限。</p>
-<h2 id="install">04 · 安装与空库构建</h2>
-<p>以下命令均在解压后的资源包根目录执行。Linux使用node/npm；Windows将npm替换为npm.cmd，或使用随包PowerShell入口。生产依赖含平台二进制，必须在目标服务器安装，不能复制macOS的node_modules。</p>
-<pre><code># 解压前核验ZIP的SHA256（Linux）
-sha256sum -c HyperZone-Production-VERSION.zip.sha256
-# Windows: Get-FileHash -Algorithm SHA256 .\HyperZone-Production-VERSION.zip
+<h2 id="prepare">02 · 核对新包与只读检查</h2>
+<p>以下命令按服务器原有 systemd 配置编写。在同一个 Bash 会话中用运维账号执行，任一步报错先停止。先记录当前版本目录、启动命令和配置覆盖文件，确认进程使用的数据库与备份目标一致。</p>
+<pre><code>export PATH=/opt/autoflow-node22/bin:$PATH
+UNIT=hyperzone.service
+OLD=$(systemctl show "$UNIT" -p WorkingDirectory --value)
+OVERRIDE=/etc/systemd/system/hyperzone.service.d/99-release-directory.conf
+systemctl show "$UNIT" -p User -p WorkingDirectory -p ExecStart
+readlink -f "$OLD/uploads"
+node -v</code></pre>
+<p>使用包含本次更新的完整生产 ZIP 和对应的 SHA-256 校验文件。先在包所在目录核对校验值，再解压到 <code>/opt/hyperzone/releases/</code> 下的新目录。保留旧目录。进入包含 <code>release-manifest.json</code> 的新包根目录，核对版本、Node.js 22 与本次发布清单。以下步骤使用新包内的脚本，后续版本的迁移总数以随包清单为准。</p>
+<pre><code>NEW=$(pwd -P)
 node scripts/deployment/verify-package.mjs
-npm ci --omit=dev
-# 将deployment/.env.production.example复制为backend/.env，填写数据库、JWT、SMTP等
-node scripts/deployment/production-readiness.mjs
-node scripts/deployment/migrate-compiled.mjs show
-node scripts/deployment/migrate-compiled.mjs run
-node scripts/deployment/migrate-compiled.mjs show</code></pre>
-<p>数据库先由运维创建独立空库和迁移账号；可采用现有PostgreSQL或deployment/docker-compose.postgres.yml，并填写postgres.env。DB_SYNCHRONIZE=false、DB_MIGRATIONS_RUN=false保持不变。迁移按each执行，允许并发索引在事务外创建；重复执行仅运行未应用迁移。若并发索引中断，先检查pg_index.indisvalid和迁移表，定位无效索引并由DBA修复后重试，不直接重跑全部DDL。包内schema-reference.sql仅供结构核对，禁止与迁移同时导入。</p>
-<pre><code># 初始管理员：在backend/.env中填入ADMIN_BOOTSTRAP_EMAIL、USERNAME、PASSWORD与PRODUCTION_ORGANIZATION_NAME
-# 密码至少6位，包含字母和数字，最多72字节；ENABLE_ADMIN_BOOTSTRAP保持false
-node scripts/deployment/initialize-production.mjs admin --execute
-# 命令成功后删除ADMIN_BOOTSTRAP_PASSWORD，保留管理员邮箱用于创建批次
-node scripts/deployment/verify-runtime.mjs</code></pre>
-<p>账号密码统一为至少6位，包含英文字母和数字，UTF-8编码长度最多72字节。不要求大小写混合或特殊符号，允许使用特殊符号。规则适用于部署初始化、注册、员工开户和密码重置；已有账号的登录密码不因规则调整而变更。</p>
-<p>管理员命令创建本地管理员和组织根节点，密码仅散列入库，不创建任何FOP身份绑定。重复命令不重置已有密码；账号冲突会拒绝执行。verify-runtime在独立端口启动验证实例，强制暂停源端调用和自动同步，只检查数据库、打包前端与HTTP安全响应；验证后退出。</p>
-<h2 id="source">05 · 生产范围、首次采集与增量启用</h2>
-<p>收到正式固定值及凭据后填写backend/.env：NODE_ENV与WORKBENCH_TIMESTAMP_ENVIRONMENT均为production；两组认证配置一致，源站必须HTTPS且与允许源站完全一致。FOP_KINGDEE_ORGANIZATION_NUMBERS按JSON对象填写，例如{"生产公司ID":"生产组织编码"}，不是组织编码数组。填写FOP_DATA_MODE=kingdee、目录及实际办理所需已发布API，空接口留空并记录影响，不填写猜测地址。</p>
-<pre><code># 应用服务尚未启动；模板已采用正常功能开关，先验证配置并创建活动批次
-node scripts/deployment/production-readiness.mjs --require-source
-node scripts/deployment/initialize-production.mjs batch --execute</code></pre>
-<p>batch命令按正式生产范围创建一个空活动采集批次，仅记录准备时间；采集时间、水位、订单与权限验证结果在相应操作完成后写入。同范围重跑复用；不同公司、组织编码或账号归属冲突拒绝。首次采集前工作台显示待初始化，业务数量在采集完成后统计。</p>
-<pre><code># 完成配置、源端订阅与身份范围确认后，核对以下正常运行值
-FOP_QUERIES_PAUSED=false
-WORKBENCH_COLLECTED_ENABLED=true
-WORKBENCH_AUTOMATIC_CALLS_ENABLED=true
-WORKBENCH_SYNC_ENABLED=true
-WORKBENCH_TIMESTAMP_SYNC_ENABLED=true
-WORKBENCH_READ_MODE=local
-WORKBENCH_MOCK_ENABLED=false
-FOP_MANUAL_APPROVAL_ENABLED=true
-FOP_MANUAL_INVENTORY_ENABLED=true
-FOP_MANUAL_SUPPLIER_CONTACT_ENABLED=true
-WORKBENCH_RELATION_REFRESH_LIMIT=500
-# 先在应用服务未启动时显式执行一轮；生产值完整前不要执行
-node --max-old-space-size=8192 scripts/workbench-scheduled-sync.mjs --execute
-# 核查完成后再启动常驻服务
-npm start</code></pre>
-<p>首次无水位时按已接入实体执行初始化；已有水位则按创建时间与修改时间目录合并、去重后查询正文并落库，定期核对依照当前调度代码执行。每日UTC+8共30时点：08:00至20:00每30分钟，20:00至次日08:00每2小时，后台每15秒只查本地是否到期，请求起始间隔不低于500毫秒。正常查询、详情、统计和导出读本地；审核、办理和特定库存查询实时访问FOP。失败不推进水位，实体独立退避；429及长503按源端冷却停止本轮。重启不清水位、不复制另一环境的批次，不循环人工执行全量。</p>
-<p>工作台所有有效账号的“刷新”均可提交公司范围增量采集需求，统一集成账号执行；同公司串行，最多一个运行和一个合并等待任务，启动间隔至少10分钟。距离下次自动时点不超过10分钟时并入自动轮次，其他请求到最小间隔后执行。等待时间固定，不因后续点击顺延。当前轮达到10分钟仍未完成时取消等待任务，之后点击不追加源端任务，当前轮持续执行；结束后接受新的有效请求并安排未来自动时点。超过计划执行时间10分钟的自动时点与等待任务不补跑，前端跟随统一任务显示“同步进行中”，完成后显示“采集完成”；尚未启动时显示“等待自动同步”，真实失败仍提示“采集未完成”。失败退避和增量水位保留。数据查看权限保持按账号筛选，前端显示简短进度并自动更新清单。</p>
-<p>检查每实体水位、运行记录、最后成功时间、错误码、待关联数量，以及实际业务样本。普通分页上限1000页/10万条，超限失败保留旧数据；生产数据超过上限时必须先完成分窗或稳定游标适配。其他目录数据按已接入自动调度采集并逐项核对覆盖，不得将未核验的测试数据视为生产采集结果；本项目本地库由生产备份恢复后持续接入生产增量，迁移时沿用已核验的生产范围与水位。</p>
-<h2 id="operations">06 · 常驻运行、备份与回退</h2>
-<p>本次备份为增量采集后的完整PostgreSQL压缩快照，不是WAL增量备份。数据库压缩包与应用资源包分别保存；先核对SHA256，再解压并恢复到新库。备份不含uploads文件或服务器私密配置，二者另行保留。JWT密钥控制应用登录会话；FOP Token缓存加密使用FOP客户端密钥，密钥变更或缓存失效时由正常认证重新获取Token。</p>
-<p>Linux可使用deployment/hyperzone.service.example，修改安装路径、Node路径与系统服务账号后安装；Nginx模板须补正式域名和证书。工作目录必须为backend，.env权限600。uploads放持久目录，以链接接入各版资源目录。当前先部署单应用实例；数据库锁只避免同步重叠，不能代替完整的多实例容量与调度验证。</p>
-<p>Windows使用scripts/deployment/start-production.ps1启动；通过受管理服务或运维任务托管，设置崩溃重启与日志轮转，勿依赖交互终端长期在线。上线前核验健康接口、HTTPS首页及浏览器静态资源；业务API跨域、上传路径和备份权限随目标机验证。</p>
-<pre><code># 使用受保护的PGPASSFILE或交互密码，不在命令行/仓库写密码
-pg_dump -h DB_HOST -p 5432 -U MIGRATION_USER -d DATABASE -Fc -f backup.dump
-# 恢复到新建的独立数据库，勿覆盖在线库
-createdb -h DB_HOST -p 5432 -U MIGRATION_USER RESTORE_DATABASE
-pg_restore -h DB_HOST -p 5432 -U MIGRATION_USER -d RESTORE_DATABASE --no-owner --no-privileges backup.dump
-# uploads与配置另行加密备份，数据库备份不能替代附件备份</code></pre>
-<p>升级前等当前同步批次结束，停止服务，备份数据库、uploads和旧版本配置，再切换资源目录并执行迁移。失败时停止新服务，恢复旧资源与对应备份数据库；不要对数据变更后的库盲目执行迁移down。恢复目标库先核验迁移记录、订单数量、权限与采集水位，再开放入口并恢复调度。原始事实、水位和待补任务不能因回退而单独删除。</p>
-<h2 id="acceptance">07 · 部署验收与待完成项</h2>
-<p><strong>部署验证依据：</strong>当前资源清单见release-manifest.json，空库构建与重复迁移结果见deployment/database/migration-inventory.json，本次备份包内backup-manifest.json记录导出范围和文件校验；实际恢复演练结果单独记录于恢复工具包restore-rehearsal.json，不将归档可读等同于数据库完整恢复。历史验证记录不等同于本次目标服务器验收。</p>
-<p>当前工作区应执行前后端构建、统一需求校验和部署打包验证；完整业务回归、端到端测试及依赖审计以实际执行记录为准，不将历史测试数字标注为当前版本结果。</p>
-<p>目标服务器部署后检查生产参数、账号绑定、业务来源覆盖、容量及恢复结果；部署前按锁文件执行依赖审计并处理实际告警。</p>
-<table><thead><tr><th>验收项</th><th>合格标准</th></tr></thead><tbody>
-<tr><td>资源包</td><td>SHA256匹配，文件manifest可核对，无.env私密文件、数据库备份、测试业务数据、密码和源码测试脚本；仅生产依赖可运行。</td></tr>
-<tr><td>数据库</td><td>空库完整迁移及重复执行通过；管理员与空批次幂等；备份恢复后记录一致，无自动schema同步。</td></tr>
-<tr><td>真实初始化</td><td>正式源站身份核验、公司范围正确，四实体完整采集且事务提交；逐工作台其余来源另做覆盖验收。</td></tr>
-<tr><td>权限</td><td>普通业务员仅见本人，部门经理仅见授权部门，管理员范围正确；停用、解绑、转部门后结果及时收敛，导出同口径。</td></tr>
-<tr><td>操作</td><td>履约/配货审核、库存查询和其他实际办理逐项真实测试；执行结果读回，超时不能盲目重复业务操作。</td></tr>
-<tr><td>恢复和容量</td><td>网络超时、401/612、429、进程中断及恢复不会丢水位或重复办理；实际数据规模全量/增量耗时、内存、磁盘及查询延迟达到业务要求。</td></tr>
-<tr><td>业务缺口</td><td>客户、备货、采购、收货、RMA、退货、档案覆盖；删除识别、同秒稳定分页、创建/修改时间更新范围；缺失关联和未知状态有责任人核对。</td></tr>
+node -p "require('./release-manifest.json').sourceRevision"
+node -p "require('./deployment/database/migration-inventory.json').count"
+npm ci --omit=dev</code></pre>
+<p>由有目录写权限的发布账号安装依赖。沿用生产 <code>backend/.env</code> 或其原有安全挂载，保留数据库、JWT、FOP、SMTP、组织编码和 <code>PORT=3001</code>。将新包的 <code>backend/uploads</code> 接入现有持久化附件目录。确认 <code>hyperzone</code> 用户能读取程序、配置，能写入附件和同步运行目录。若旧版附件在发布目录内，先备份并在停机后完成最终复制。</p>
+<ul>
+<li>维持 <code>DB_SYNCHRONIZE=false</code>、<code>DB_MIGRATIONS_RUN=false</code>，由下一节显式执行迁移。</li>
+<li>核查 <code>WORKBENCH_READ_MODE=local</code>、<code>WORKBENCH_MOCK_ENABLED=false</code>、<code>FOP_QUERIES_PAUSED=false</code>。采集、自动调用、同步和时间戳同步四个开关均为 true。关系补查预算 <code>WORKBENCH_RELATION_REFRESH_LIMIT=500</code>。</li>
+<li>确认生产集成账号已获 <code>POST /kapi/v2/hzkj/ocbsoc/openapi/bill-relations/query</code> 权限。保留备货与即时库存两个接口配置。按需配置 <code>WORKBENCH_SYNC_WECOM_WEBHOOK</code> 接收同步失败告警。</li>
+</ul>
+<p>在新包根目录以服务用户执行检查。若 systemd 另行注入环境变量，检查和迁移时也要使用相同配置。先确认 <code>databaseReady</code> 和 <code>sourceConfigurationReady</code> 均为 true，核查列出的阻塞项。配置检查不验证源端授权。</p>
+<pre><code>hz_node() { sudo -u hyperzone /opt/autoflow-node22/bin/node "$@"; }
+hz_node scripts/deployment/production-readiness.mjs --require-source
+hz_node scripts/deployment/migrate-compiled.mjs plan</code></pre>
+
+<p><code>plan</code> 只读核对包内清单、已编译迁移和现网 <code>public.typeorm_migrations</code>，按名称和时间戳列出待执行项。需确认命令成功退出，再按第 01 节选择路径。该检查不验证业务行或手工修改过的表结构。</p>
+<h2 id="upgrade">03 · 仅有数据库变更时执行</h2>
+<p>每次迭代新增带版本号的迁移文件，保留已发布脚本。先增加兼容字段或表，按需分批回填并核对数据，完成读写切换并度过回退期后，再另行发布删除旧结构的迁移。涉及长时间锁表的更新应先在隔离环境演练。</p>
+<h3>本期最多补齐五项</h3>
+<p>生产库若已执行前四项，检查只会列出商机编码这一项。仅执行检查列出的内容，以下表格用于核对影响。</p>
+<table><thead><tr><th>迁移名称</th><th>本版变化</th></tr></thead><tbody>
+<tr><td>LocalQueryRevisions1796810000000</td><td>记录授权和业务链变化，更新本地查询缓存版本。</td></tr>
+<tr><td>IncrementalReadPublication1796820000000</td><td>增加发布状态、变化主键记录及触发器，支持整轮完成后增量发布。</td></tr>
+<tr><td>ProcurementReadIndexes1796821000000</td><td>为工作库与已发布查询区建立采购待办和待发货索引。</td></tr>
+<tr><td>ProcurementGroupReadIndex1796822000000</td><td>为两个区域补充采购分组查询索引。</td></tr>
+<tr><td>OpportunityCustomerCodes1796950000000</td><td>锁定商机表并为历史商机回填 SJ 加六位数字的客户编码，保留原单号及 ID。</td></tr>
 </tbody></table>
-<p>本次验证环境为本地隔离环境；正式服务器配置、生产凭据及业务数据验收由部署人员按本手册另行执行。机器可读工程证据见docs/requirements/production-release-verification.json；当前完成项与未完成项同步记入唯一需求说明书。</p>
+<h3>一次执行，完成后复查</h3>
+<p>确认生产备份或可用的时间点恢复能力覆盖升级前状态，记录当前应用版本、配置和附件位置。若现有备份策略无法覆盖本次风险，先补充生产备份。恢复点仅用于故障处置。</p>
+<p>本期若涉及采购索引或商机回填，预留磁盘和锁表时间，进入维护窗口，暂停业务写入并等同步完成。停止服务，核实独立同步进程也已停止。后续经验证兼容在线运行的迁移，可在切换前由单个发布任务执行。</p>
+<pre><code>sudo systemctl stop "$UNIT"
+systemctl is-active "$UNIT"</code></pre>
+<p>确认服务为 <code>inactive</code> 后，在新包根目录执行。<code>upgrade</code> 获取数据库发布锁，重新检查版本，只执行尚未应用的迁移。禁止导入 <code>schema-reference.sql</code>、初始化管理员或重建采集批次。</p>
+<pre><code>hz_node scripts/deployment/migrate-compiled.mjs upgrade
+hz_node scripts/deployment/migrate-compiled.mjs plan</code></pre>
+<p>本期验收值为注册 92、已应用 92、<code>Pending migrations: no</code>。后续版本按对应清单核对。迁移逐项提交，若失败，先保持维护状态，按第 06 节处理。</p>
+
+<h2 id="switch">04 · 切换服务与检查站点</h2>
+<p>将下方输出的完整路径填入覆盖文件中 <code>[Service]</code> 的 <code>WorkingDirectory</code>，保留其他配置。若 <code>ExecStart</code> 或反向代理静态目录固定指向旧版本，一并改为同版路径并检查配置。</p>
+<pre><code>printf 'WorkingDirectory=%s/backend\n' "$NEW"
+sudoedit "$OVERRIDE"
+sudo systemctl daemon-reload
+systemctl show "$UNIT" -p WorkingDirectory -p ExecStart</code></pre>
+<p>核对新路径，等在途同步完成。使用 restart 切换运行中的服务或启动已停止的服务。后端会启动同步进程，不要另设第二个定时任务。</p>
+<pre><code>sudo systemctl restart "$UNIT"
+systemctl status "$UNIT" --no-pager
+pid=$(systemctl show "$UNIT" -p MainPID --value)
+sudo readlink -f "/proc/$pid/cwd"
+curl -fsS --retry 10 --retry-connrefused --retry-delay 1 \
+  http://127.0.0.1:3001/api/health
+sudo journalctl -u "$UNIT" -n 80 --no-pager</code></pre>
+<p>确认进程目录为新版 <code>backend</code>，健康接口返回 <code>status=ok</code>、<code>database=up</code>。打开生产站点并重新加载页面。若提示动态模块加载失败，核对入口文件和 <code>assets</code> 的版本及代理缓存，避免新旧资源混用。</p>
+
+<h2 id="verify">05 · 验收增量同步与业务页面</h2>
+<p>北京时间每天 00:00、04:00 和 08:00 至 20:00 各整点自动同步。等待下一计划时点，或在 PC 首页点击一次刷新验证本轮处理。显示“同步中”时沿用上一版数据。手动同步成功后，仍需确认下一次自动调度。</p>
+<pre><code>SELECT metadata #&gt;&gt; '{timestampSchedule,trigger}' AS trigger_type,
+       metadata #&gt;&gt; '{timestampSchedule,lastStatus}' AS status,
+       metadata #&gt;&gt; '{timestampSchedule,lastFinishedAt}' AS finished_at,
+       metadata #&gt;&gt; '{timestampSchedule,nextAttemptAt}' AS next_at,
+       metadata #&gt; '{timestampSchedule,readPublication}' AS publication,
+       metadata #&gt; '{timestampSchedule,supplemental,relations}' AS relations,
+       metadata -&gt; 'relationRefreshCircuit' AS cooldown
+FROM public.hz_fop_collected_batches
+WHERE state='active' AND tenant_id='hyperzone' AND company_id='100000';</code></pre>
+<table><thead><tr><th>核查项</th><th>通过条件与异常处理</th></tr></thead><tbody>
+<tr><td>自动同步</td><td>目标公司仅一条活动批次。计划时点后出现 automatic、succeeded 和新的完成时间，publication 有结果。无业务变化时发布版本可保持不变。若长期停留在旧时间，查服务日志、目录错误和源端冷却。</td></tr>
+<tr><td>单据关系</td><td>按单号逐笔查询，默认每轮最多 500 张。有积压时连续查看 requested、published、pending 及 failed。到期后会自动重试，无需人工全量补采。抽查履约与备货单的采购、发运或出库关系。持续失败时查队列 last_error 和 FOP 授权。</td></tr>
+<tr><td>首页与工作台</td><td>登录进入 Dashboard，核对分析图表、移动端本月业绩及清单。重启后清单首次打开默认每页 100 条。首页和工作台刷新跟随同一任务，切页不重复提交。</td></tr>
+<tr><td>库存和权限</td><td>选单后仅查该单 SKU，备货及即时库存同屏。未选单时先输入条件。核对本人和部门数据范围、履约审核入口及配货审核入口移除。验收无需提交真实审核。</td></tr>
+<tr><td>CRM 与附件</td><td>抽查历史商机客户编码、线索归属和旧附件下载。选配企业微信告警时单独确认送达。</td></tr>
+</tbody></table>
+
+<h2 id="rollback">06 · 异常回退</h2>
+<ul>
+<li><strong>应用或资源异常</strong>　暂停访问及同步，确认旧版兼容现有表结构后，恢复原覆盖文件、启动路径、配置和静态资源。执行 <code>systemctl daemon-reload</code> 后启动原服务，重查端口、健康接口和同步状态。</li>
+<li><strong>数据库迁移异常</strong>　保存日志，执行 plan 核对已提交项，优先修复后续跑 upgrade，避免连续执行 revert。必须回库时，由 DBA 将生产数据按升级前恢复点还原到隔离库，核对期间新增业务和水位，确认数据衔接后再切换。保留故障库及日志。</li>
+</ul>

@@ -31,7 +31,7 @@ export async function buildProductionPackage({root=rootDefault,version,sourceRev
  cpSync(join(root,'deployment/.env.production.example'),join(directory,'backend/.env.example'))
  mkdirSync(join(directory,'backend/uploads'),{recursive:true})
  writeFileSync(join(directory,'backend/uploads/README.txt'),'Persistent uploads. Keep outside release replacement; back up separately.\n')
- writeFileSync(join(directory,'README.txt'),'Open docs/manuals/HyperZone生产部署指导手册.html.\nInstall Node.js 22 and PostgreSQL 16; run npm ci --omit=dev on the target host.\nNo secrets, accounts or business data are included. Production values and source acceptance remain pending.\n')
+ writeFileSync(join(directory,'README.txt'),'Open docs/manuals/HyperZone生产部署指导手册.html.\nExisting installation: retain the production database, backend/.env and uploads. Use Node.js 22 and PostgreSQL 16. Run npm ci --omit=dev from the release root.\nCheck the target with node scripts/deployment/migrate-compiled.mjs plan. Stop on any error. Only for pending changes, follow the manual and run node scripts/deployment/migrate-compiled.mjs upgrade once before switching versions.\nNo database restore or initialization is part of a routine release. No secrets, accounts or business data are included.\n')
  verifyRuntimeFiles(directory)
  const files=walk(directory).map(p=>({path:relative(directory,p).replaceAll('\\','/'),sha256:digest(p)})).sort((a,b)=>a.path.localeCompare(b.path))
  const manifest={schemaVersion:1,version,sourceRevision:sourceRevision??null,workingTreeSnapshot:allowDirty,builtAt:new Date().toISOString(),nodeVersion:process.version,dependencyInstall:'npm ci --omit=dev on target platform',productionLiveValidated:false,files}

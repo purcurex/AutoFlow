@@ -1,7 +1,7 @@
 {
-  "asOf": "2026-12-09T10:48:53.071Z",
+  "asOf": "2026-12-17T07:53:26.509Z",
   "initialization": "Run compiled migrations, do not import schema-reference.sql as initialization.",
-  "count": 91,
+  "count": 92,
   "migrations": [
     {
       "timestamp": "1784700000000",
@@ -366,6 +366,10 @@
     {
       "timestamp": "1796822000000",
       "name": "ProcurementGroupReadIndex1796822000000"
+    },
+    {
+      "timestamp": "1796950000000",
+      "name": "OpportunityCustomerCodes1796950000000"
     }
   ],
   "sourceHashes": {
@@ -459,14 +463,15 @@
     "1796810000000-LocalQueryRevisions.ts": "87441f056b0fa3e9d6ada29019d8bc972afb138bbf832cfbf85965d5943d4eaf",
     "1796820000000-IncrementalReadPublication.ts": "8e7708664759abe623b47cfd987adbb8fccfeef30659fc99625a908223a2e383",
     "1796821000000-ProcurementReadIndexes.ts": "08170f3f74b456e71225a9ed6bcf51e1c3f7a81179780735eccbe960edf1e7ab",
-    "1796822000000-ProcurementGroupReadIndex.ts": "d53a36670671b0ecef1cb3d069a613e8623d65077c56bf22ce0f35eac858c991"
+    "1796822000000-ProcurementGroupReadIndex.ts": "d53a36670671b0ecef1cb3d069a613e8623d65077c56bf22ce0f35eac858c991",
+    "1796950000000-OpportunityCustomerCodes.ts": "71958f467e06b18e18b96375fd7c1238d4ce969ee8e8b4f5badd04883220a50a"
   },
   "verification": {
     "emptyDatabase": true,
     "rerunExecuted": 0,
     "tables": 122,
-    "indexes": 435,
-    "constraints": 713,
+    "indexes": 436,
+    "constraints": 715,
     "seedUsersBeforeBootstrap": 0,
     "bootstrapVerified": true,
     "invalidIndexes": 0,
