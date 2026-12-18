@@ -19,7 +19,7 @@ const directory=ids=>({report:{success:true},raw:JSON.stringify({status:true,err
 test('reconciles a stale persisted ID against the current directory and resumes without deleting local records',async()=>{
  const a=setup({ids:['1','2','3'],offset:0});const published=[],calls=[]
  const r=await compensateDispatches({config,...a,batchId:'b',now,query:async p=>{calls.push(p);return p.operation==='bill-ids'?directory(['1','3']):response(p.ids.filter(id=>id!=='2'))},publish:async rows=>published.push(...rows)})
- assert.equal(r.status,'succeeded');assert.equal(r.processed,2);assert.deepEqual(published.map(r=>r.id),['1','3']);assert.equal(a.writes.at(-1).directoryRetiredCount,1);assert.equal(calls.length,2)
+ assert.equal(r.status,'succeeded');assert.equal(r.processed,2);assert.deepEqual(published.map(r=>r.id),['1','3']);assert.equal(a.writes.at(-1).directoryRetiredCount,1);assert.equal(calls.length,3)
 })
 test('keeps rejecting incomplete details when the fresh directory still contains the missing ID',async()=>{
  const a=setup({ids:['1','2'],offset:0});const r=await compensateDispatches({config,...a,batchId:'b',now,query:async p=>p.operation==='bill-ids'?directory(['1','2']):response(['1']),publish:async()=>assert.fail('must not publish')})
@@ -33,16 +33,4 @@ test('manual retry bypasses local compensation backoff while automatic calls ret
  const state={ids:['1'],offset:0,nextAttemptAt:'2026-12-05T11:00:00Z'}
  const automatic=await compensateDispatches({config,...setup(state),batchId:'b',now,query:async()=>assert.fail('automatic backoff'),publish:async()=>{}});assert.equal(automatic.status,'backoff')
  const manual=await compensateDispatches({config,...setup({...state}),batchId:'b',now,manual:true,query:async p=>response(p.ids),publish:async()=>{}});assert.equal(manual.status,'succeeded');assert.equal(manual.processed,1)
-})
-
-test('explicit notFoundIds require exact coverage and fresh directory confirmation',async()=>{
- for(const [change,ok] of [[{complete:true,notFoundIds:['2']},true],[{complete:false},false],[{notFoundIds:['2']},false],[{complete:true,notFoundIds:['1']},false],[{complete:true,notFoundIds:['2','2']},false],[{lastPage:false},false],[{totalCount:2},false]]){
-  const a=setup({ids:['1','2'],offset:0}),published=[]
-  const body=JSON.parse(response(['1']).raw)
-  Object.assign(body.data,change)
-  const result=await compensateDispatches({config,...a,batchId:'b',now,query:async p=>p.operation==='bill-ids'?directory(['1']):{report:{success:true},raw:JSON.stringify(body)},publish:async rows=>published.push(...rows)})
-  assert.equal(result.status,ok?'succeeded':'failed')
-  assert.equal(published.length,ok?1:0)
-  if(!ok)assert.deepEqual(a.writes.at(-1).ids,['1','2'])
- }
 })

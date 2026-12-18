@@ -1,4 +1,4 @@
-import {validateCatalogueDirectory,validateDispatchBatch} from './workbench-authorized-catalog-capture.mjs'
+import {validateCatalogueDirectory,validateCatalogueIdBatch} from './workbench-authorized-catalog-capture.mjs'
 import {syncScope,syncRuntimeRequire} from './workbench-sync-runtime.mjs'
 import {sourceTime,stageDispatchRepair,validateDispatchRepairFields} from './workbench-dispatch-repair.mjs'
 import {fatalRelationRead} from './workbench-automatic-relations.mjs'
@@ -27,31 +27,32 @@ export async function compensateDispatches({config,db,batchId,query,enabled=()=>
    const pendingProjectionIds=state.pendingProjectionIds??[],directory=new Set(ids)
    state={ids:[...new Set([...dispatchCompensationIds(ids,local),...pendingProjectionIds.filter(id=>directory.has(id))])],pendingProjectionIds,parentChecks:state.parentChecks??{},offset:0,startedAt:now().toISOString(),directoryCount:ids.length,failures:0};await save()
   }
-  const rows=[];let reconciledDirectory,attempted=0
-  while(state.offset+rows.length<state.ids.length&&attempted<limit&&enabled()){
-   const requested=state.ids.slice(state.offset+rows.length,state.offset+rows.length+Math.min(100,limit-attempted))
-   attempted+=requested.length
+  const rows=[];let reconciledDirectory
+  while(state.offset+rows.length<state.ids.length&&rows.length<limit&&enabled()){
+   const requested=state.ids.slice(state.offset+rows.length,state.offset+Math.min(rows.length+100,limit))
    const response=await query({operation:'dispatch',orgNumber:scope.orgNumber,ids:requested,pageNo:1,pageSize:100,saveResponse:true})
-   if(response.report?.requestId)state.lastDetailRequest=response.report
    if(!response.report?.success)throw Error(response.report?.errorCategory??'dispatch_detail_failed')
-   const {rows:details,missing}=validateDispatchBatch(JSON.parse(response.raw),requested,scope)
-   validateDispatchRepairFields(details)
-   if(missing.length){
-    if(!enabled())throw Error('fop_queries_paused')
+   let details
+   try{details=validateCatalogueIdBatch(JSON.parse(response.raw),requested,100,scope)}
+   catch(error){
+    if(error.message!=='catalog_id_batch_incomplete')throw error
+    // Persisted queues can outlive the source directory. Never infer deletion from a short detail response alone.
     if(!reconciledDirectory){
-     const fresh=await query({operation:'bill-ids',orgNumber:scope.orgNumber,billType:'shipment',saveResponse:true})
-     if(!fresh.report?.success)throw Error(fresh.report?.errorCategory??'dispatch_directory_failed')
-     reconciledDirectory=new Set(validateCatalogueDirectory(JSON.parse(fresh.raw),scope.orgNumber,'shipment'))
+    const fresh=await query({operation:'bill-ids',orgNumber:scope.orgNumber,billType:'shipment',saveResponse:true})
+    if(!fresh.report?.success)throw Error(fresh.report?.errorCategory??'dispatch_directory_failed')
+    reconciledDirectory=new Set(validateCatalogueDirectory(JSON.parse(fresh.raw),scope.orgNumber,'shipment'))
     }
-    if(missing.some(id=>reconciledDirectory.has(id)))throw Error('catalog_id_batch_incomplete')
-    const removed=new Set(missing)
+    const absent=requested.filter(id=>!reconciledDirectory.has(id))
+    if(!absent.length)throw error
+    const removed=new Set(absent)
+    // Retain already processed rows and unrelated pending IDs; only reconcile the failed request.
     state.ids=state.ids.filter((id,index)=>index<state.offset+rows.length||!removed.has(id))
-    state.pendingProjectionIds=(state.pendingProjectionIds??[]).filter(id=>!removed.has(id))
-    state.directoryRetiredCount=(state.directoryRetiredCount??0)+missing.length
+    state.directoryRetiredCount=(state.directoryRetiredCount??0)+absent.length
     state.directoryReconciledAt=now().toISOString()
     await save()
+    continue
    }
-   rows.push(...details)
+   rows.push(...validateDispatchRepairFields(details))
   }
   if(rows.length){
    if(!enabled())throw Error('fop_queries_paused')

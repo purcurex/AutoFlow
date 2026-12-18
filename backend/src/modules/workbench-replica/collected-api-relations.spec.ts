@@ -21,27 +21,3 @@ it('accepts unified production root identity but rejects inconsistent legacy or 
  expect(()=>normalizeApiRelations({...current,orderId:'99'},root,at)).toThrow()
  expect(()=>normalizeApiRelations({...current,entity:'hzkj_stock_order_new'},root,at)).toThrow()
 })
-
-it('rejects numeric link IDs before concatenation, even when the string would match',()=>{
- const f=fixture()
- expect(()=>normalizeApiRelations({...f,links:[{...f.links[0],sourceBillId:1}]},root,at)).toThrow('relation_endpoint_invalid')
-})
-it('accepts complete stock roots without downstream documents',()=>{
- const raw={billId:'10',billNo:'S1',billType:'stock',entity:'hzkj_stock_order_new',level:'BILL',complete:true,bills:[bill('hzkj_stock_order_new','10','S1')],links:[]}
- expect(normalizeApiRelations(raw,{kind:'stock',number:'S1',id:'10'},at)).toMatchObject({complete:true,relations:[],quantityComplete:false})
-})
-it('keeps verified links between sweeps only while the published root and queue agree',async()=>{
- const old=new Date(Date.now()-10*86400000).toISOString()
- const raw={...fixture(),billNo:'TO1',billId:'1'}
- const task={requested_version:'3',published_version:'3',checked_at:old,root_number:'TO1'}
- const read=(changes={},version:string|undefined='3')=>readApiRelations({
-  query:jest.fn().mockResolvedValueOnce([{raw,display:{relationVersion:version},captured_at:old}])
-   .mockResolvedValueOnce([{...task,...changes}]).mockResolvedValueOnce([])
- },'b',{source_id:'1',number:'TO1',kind:'fulfillment'})
- expect((await read())?.relations).toHaveLength(2)
- expect(await read({requested_version:'4'})).toBeNull()
- expect(await read({last_error:'relation_response_incomplete'})).toBeNull()
- expect(await read({root_number:'TO9'})).toBeNull()
- expect(await read({},'2')).toBeNull()
- expect(await read({checked_at:new Date().toISOString()})).toBeNull()
-})

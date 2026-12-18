@@ -1,4 +1,3 @@
-import {readApiRelations} from './collected-api-relations'
 import { localResourceVersions } from './local-resource-version'
 import { DataSource } from 'typeorm'
 import { readFileSync } from 'node:fs'
@@ -75,28 +74,6 @@ integration('durable published reads throughout slow FOP collection',()=>{
   await publishReadSnapshot(db,id);expect((await published()).order).toBe('new')
  })
  const resourceVersions=async()=>localResourceVersions((await db.query('SELECT * FROM hz_workbench_read.hz_fop_collected_batches WHERE id=$1',[id]))[0])
- it('publishes identical relation rechecks without invalidating list caches and requeues downstream edits',async()=>{
-  const raw={orderNo:'TO1',billNo:'TO1',billId:'1',entity:'hzkj_orders',level:'BILL',complete:true,
-   bills:[{entity:'hzkj_orders',billId:'1',billNo:'TO1'},{entity:'hzkj_purorderbill',billId:'2',billNo:'PO2'}],
-   links:[{sourceEntity:'hzkj_orders',sourceBillId:'1',targetEntity:'hzkj_purorderbill',targetBillId:'2'}]}
-  const read=()=>snapshots.run(db,()=>readApiRelations(snapshots.reader!,id,{source_id:'1',number:'TO1',kind:'fulfillment'}),async()=>{},true)
-  const earlier=new Date(Date.now()-3*86400000)
-  await db.query(`INSERT INTO hz_fop_collected_entities(batch_id,entity_type,source_id,search_text,display,raw,captured_at)
-   VALUES($1,'api_bill_relations','fulfillment:1','','{"relationVersion":"1"}',$2,$3)`,[id,raw,earlier])
-  await db.query(`INSERT INTO hz_fop_relation_refresh(batch_id,root_kind,root_id,root_number,published_version,checked_at)
-   VALUES($1,'fulfillment','1','TO1',1,$2)`,[id,earlier])
-  await publishReadSnapshot(db,id)
-  expect((await read())?.relations).toHaveLength(1)
-  const before=await resourceVersions(),checked=new Date()
-  await db.query("UPDATE hz_fop_collected_entities SET captured_at=$2,display=display||jsonb_build_object('relationCheckedAt',$3::text) WHERE batch_id=$1 AND entity_type='api_bill_relations'",[id,checked,checked.toISOString()])
-  await db.query("UPDATE hz_fop_relation_refresh SET checked_at=$2 WHERE batch_id=$1 AND root_id='1'",[id,checked])
-  await publishReadSnapshot(db,id)
-  expect((await read())?.builtAt).toBe(checked.toISOString())
-  expect(await resourceVersions()).toEqual(before)
-  await db.query(`INSERT INTO hz_fop_collected_entities(batch_id,entity_type,source_id,search_text,display,raw,captured_at)
-   VALUES($1,'purchase','2','','{}','{}',now())`,[id])
-  expect(await read()).toBeNull()
- })
  it('changes only freight cache versions for dispatch aggregate inserts and deletes',async()=>{
   const before=await resourceVersions()
   await db.query(`INSERT INTO hz_fop_collected_analytics_facts(batch_id,entity_type,source_id,company_id,document_number,facts,raw,captured_at) VALUES($1,'dispatch','f1','100000','FY1','{}','{}',now())`,[id])

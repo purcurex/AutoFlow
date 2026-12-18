@@ -1,4 +1,3 @@
-import { CollectedManualSyncService } from '../src/modules/workbench-replica/collected-manual-sync.service'
 import { CollectedWorkbenchService } from '../src/modules/workbench-replica/collected-workbench.service'
 import { TimestampSchedulerService } from '../src/modules/workbench-replica/timestamp-scheduler.service'
 import { ServiceUnavailableException } from '@nestjs/common'
@@ -24,7 +23,7 @@ const unavailable=()=>{throw new ServiceUnavailableException({code:'workbench_so
 
 /** Pure identity/permission tests do not instantiate replica services or a second database boundary. */
 export function isolateReplicaProviders(builder:TestingModuleBuilder,providerListFixture=false):TestingModuleBuilder {
-  for(const token of [ReplicaSyncService,ReplicaPublisher,ReplicaBootstrapService,ReplicaAuthorizationService,CollectedWorkbenchService,CollectedManualSyncService,TimestampSchedulerService])builder.overrideProvider(token).useValue({})
+  for(const token of [ReplicaSyncService,ReplicaPublisher,ReplicaBootstrapService,ReplicaAuthorizationService,CollectedWorkbenchService,TimestampSchedulerService])builder.overrideProvider(token).useValue({})
   const source={isConfigured:()=>false,barrier:unavailable,groups:unavailable}
   builder.overrideProvider(ReplicaHttpSource).useValue(source)
   builder.overrideProvider(REPLICA_CHANGE_SOURCE).useValue(source)

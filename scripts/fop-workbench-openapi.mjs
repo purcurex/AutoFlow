@@ -11,13 +11,11 @@ import { confirmedFopOrigin } from './fop-confirmed-origin.mjs'
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const origin = 'https://hyperzone.test.kdgalaxy.com'
 const maxBytes = 4 * 1024 * 1024
-export const relationEndpoint='/kapi/v2/hzkj/hzkj_leadmana/openapi/links/query'
-export const relationBatchSize=20
 const routes = Object.freeze({
   'bill-ids': '/kapi/v2/hzkj/ocbsoc/bill-ids/query',
   'fulfillment-ids': '/kapi/v2/hzkj/hzkj_ordercenter/fulfillment-orders/ids',
-  'bill-relations': relationEndpoint,
-  'stock-relations': relationEndpoint,
+  'bill-relations': '/kapi/v2/hzkj/ocbsoc/openapi/bill-relations/query',
+  'stock-relations': '/kapi/v2/hzkj/ocbsoc/openapi/bill-relations/query',
   'current-inventory': '/kapi/v2/hzkj/hzkj_commodity/workbench-inventory-balances/search',
   'order-list': '/kapi/v2/hzkj/hzkj_ordercenter/hzkj_orders/queryOrderList',
   'order-detail': '/kapi/v2/hzkj/hzkj_ordercenter/hzkj_orders/queryOrderDetail',
@@ -52,9 +50,6 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 function exact(value) {
   if (typeof value !== 'string' || !value || value.length > 120 || value !== value.trim() || /[\s*%?\\]/u.test(value) || value.includes('[') || value.includes(']') || [...value].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) fail('invalid-request')
   return value
-}
-export function validRelationNumber(value){
-  try{exact(value);return true}catch{return false}
 }
 function id(value) {
   if (typeof value !== 'string' || !/^[1-9]\d{0,18}$/.test(value) || BigInt(value) > 9223372036854775807n) fail('invalid-request')
@@ -115,12 +110,7 @@ export function buildRequest(operation, options = {}, contract = '21E2') {
         [data.startModifytime,data.endModifytime]=timeBounds(options.startModifytime,options.endModifytime)
     } else if(operation.endsWith('relations')) {
       const key=operation==='bill-relations'?'orderNo':'stockOrderNo'
-      allowed.push(key,'billNos','level')
-      if(options.billNos!==undefined&&options[key]!==undefined)fail('invalid-request')
-      const numbers=options.billNos===undefined?[options[key]]:options.billNos
-      if(!Array.isArray(numbers)||!numbers.length||numbers.length>relationBatchSize||new Set(numbers).size!==numbers.length)fail('invalid-request')
-      data.billNos=Array.from(numbers,exact)
-      data.level=oneOf(options.level??'BILL',['BILL','ENTRY'])
+      allowed.push(key,'level');data.billNo=exact(options[key]);data.billType=operation==='bill-relations'?'platformOrder':'stock';data.level=oneOf(options.level??'BILL',['BILL','ENTRY'])
     } else {
       allowed.push('keyword','customerId','warehouseId','standardId','cursor','pageSize')
       for(const key of ['customerId','warehouseId','standardId'])if(options[key]!==undefined)data[key]=id(options[key])
@@ -280,30 +270,6 @@ function validIds(value) {
     return validIds(child)
   })
 }
-// LinkApi auto-detects document types. Its result order is not an identity guarantee.
-export function indexRelationDetails(data,numbers) {
-  const pending=new Set(numbers), results=new Map()
-  if(!Array.isArray(data?.details)||pending.size!==numbers.length||data.totalCount!==numbers.length||
-     data.details.length!==numbers.length||(data.complete!==undefined&&data.complete!==true))fail('invalid-response')
-  let successes=0
-  for(const item of data.details){
-    if(!pending.delete(item?.billNo)||typeof item.success!=='boolean')fail('invalid-response')
-    if(item.success)successes++
-    results.set(item.billNo,item)
-  }
-  if(data.successCount!==successes||data.failureCount!==numbers.length-successes)fail('invalid-response')
-  return results
-}
-
-export function relationDocument(item,number,kind){
-  if(!item?.success)fail('relation_item_failed')
-  const raw=item.data,stock=kind==='stock'
-  if(raw?.billNo!==number||raw.entity!==(stock?'hzkj_stock_order_new':'hzkj_orders')||
-     raw.billType!==(stock?'stock':'platformOrder')||raw.level!=='BILL'||
-     typeof raw.billId!=='string'||!/^[1-9]\d{0,18}$/.test(raw.billId)||!validIds(raw))fail('relation_root_or_shape_invalid')
-  return raw
-}
-
 function validate(json, body, operation) {
   if(object(json)&&json.status!==true&&['401','612'].includes(String(json.errorCode)))return 'authentication-error'
   if (!object(json) || json.status !== true || !['0', 0].includes(json.errorCode)) return 'business-error'
@@ -321,10 +287,8 @@ function validate(json, body, operation) {
     if(data.ids.some((v,i)=>i>0&&BigInt(v)<=BigInt(data.ids[i-1])))return 'invalid-response'
     return null
   }
-  if(operation.endsWith('relations')){
-    try{indexRelationDetails(data,body.billNos)}catch{return 'invalid-response'}
-    return null
-  }
+  // Relations are retained as source evidence only until their undocumented data schema is verified.
+  if(operation.endsWith('relations'))return object(data)?null:'invalid-response'
   if(operation==='current-inventory')return object(data)&&Array.isArray(data.items)&&validIds(data)?null:'invalid-response'
   if (!object(data) || !Array.isArray(data.rows) || data.pageNo !== body.pageNo || data.pageSize !== body.pageSize || !Number.isSafeInteger(data.totalCount) || data.totalCount < 0 || typeof data.lastPage !== 'boolean' || data.rows.length > data.pageSize || data.rows.length > data.totalCount) return 'invalid-response'
   if (data.rows.some(row => !object(row) || (operation==='purchase-material-return' ? typeof row.billno!=='string'||!row.billno.trim()||(body.data.billno!==undefined&&row.billno!==body.data.billno) : typeof row.id !== 'string' || !row.id) || !validIds(row))) return 'invalid-id'
@@ -343,9 +307,6 @@ export async function runQuery(config, options = {}, fetcher = fetch, responseLi
   interfacePolicy.assertActiveFopEndpoint(path)
   const report = { operation, success: false, httpStatus: null, rowCount: null, errorCategory: null }
   const failure = (category, raw = null) => ({ report: { ...report, errorCategory: category }, rows: [], raw })
-  const traceBatch=operation.endsWith('relations')||(operation==='dispatch'&&parameters.ids!==undefined)||
-    (operation==='bill-ids'&&parameters.billType==='shipment')
-  if(traceBatch)Object.assign(report,{requestId:randomUUID(),apiVersion:'v2',requestedCount:body.billNos?.length??parameters.ids?.length??null})
   const header = config.FOP_OPENAPI_TOKEN_HEADER || 'accessToken'
   if (!['access_token', 'accessToken', 'accesstoken'].includes(header) || typeof config.FOP_OPENAPI_IDENTITY !== 'string' || !config.FOP_OPENAPI_IDENTITY.trim() || /[\r\n]/.test(config.FOP_OPENAPI_IDENTITY)) return failure('configuration-error')
   let token, tokenTransportError
@@ -364,40 +325,33 @@ export async function runQuery(config, options = {}, fetcher = fetch, responseLi
   } catch { return failure(tokenTransportError || 'authentication-error') }
   if (config.FOP_QUERIES_PAUSED?.trim().toLowerCase() === 'true') fail('fop_queries_paused')
   let result
-  const started=Date.now()
   try {
     result = await boundedResponse(fetcher, `${base}${path}`, { method: 'POST', headers: {
       'Content-Type': 'application/json', Accept: 'application/json', [header]: token,
       'x-acgw-identity': config.FOP_OPENAPI_IDENTITY.trim(),
-      ...(traceBatch?{'Idempotency-Key':report.requestId}:{}),
     }, body: JSON.stringify(body) }, responseLimit)
-  } catch (error) { return failure(error.category??'network-error') }
-  finally { if(traceBatch)report.elapsedMs=Date.now()-started }
+  } catch (error) { return failure(error.category) }
   report.httpStatus = result.status
   if(result.status===429||result.status===503)report.retryAfterMs=result.retryAfterMs
   const raw = saveResponse ? result.raw : null
   if (!result.ok) {
     let errorCode
     try { errorCode = String(JSON.parse(result.raw)?.errorCode) } catch { /* no untrusted response text in reports */ }
-    if(traceBatch&&/^\d{1,10}$/.test(errorCode))report.errorCode=errorCode
     return failure(result.status===519&&errorCode==='2505'?'api-not-subscribed':result.status===401||result.status===519&&errorCode==='2508'?'authentication-error':'http-error',raw)
   }
   let json
   try { json = JSON.parse(result.raw) } catch { return failure('invalid-json', raw) }
-  if(traceBatch&&/^\d{1,10}$/.test(String(json?.errorCode)))report.errorCode=String(json.errorCode)
-  if(traceBatch&&json?.status!==true&&report.errorCode==='2505')return failure('api-not-subscribed',raw)
   const category = validate(json, body, operation)
   if (category) return failure(category, raw)
-  const rows=operation.endsWith('relations')?json.data.details:json.data.rows??json.data.items??[]
-  if(operation.endsWith('relations'))Object.assign(report,{successCount:json.data.successCount,failureCount:json.data.failureCount})
-  return { report: { ...report, success: true, rowCount: traceBatch&&operation==='bill-ids'?json.data.ids.length:rows.length }, rows, data:json.data, raw }
+  const rows=json.data.rows??json.data.items??[]
+  return { report: { ...report, success: true, rowCount: rows.length }, rows, data:json.data, raw }
 }
 
 const cliNames = {
   operation: 'operation', config: 'config', id: 'id', billno: 'billno', 'customer-id': 'customerId',
   'page-no': 'pageNo', 'page-size': 'pageSize', 'shop-id': 'shopId', 'sales-type': 'salesType',
   'start-date': 'startDate', 'end-date': 'endDate', 'order-number': 'orderNumber', 'order-status': 'orderStatus',
-  'reason-id': 'reasonId', 'org-number': 'orgNumber', 'org-id':'orgId', 'org-name':'orgName', 'bill-nos':'billNos',level:'level', keyword:'keyword', cursor:'cursor', 'warehouse-id':'warehouseId', 'standard-id':'standardId', modifytime:'modifytime', createtime:'createtime',
+  'reason-id': 'reasonId', 'org-number': 'orgNumber', 'org-id':'orgId', 'org-name':'orgName', level:'level', keyword:'keyword', cursor:'cursor', 'warehouse-id':'warehouseId', 'standard-id':'standardId', modifytime:'modifytime', createtime:'createtime',
   from:'from','to-exclusive':'toExclusive','start-modifytime':'startModifytime','end-modifytime':'endModifytime',
   'source-stock-billno':'sourceStockBillno','purchase-order-number':'purchaseOrderNumber','purchase-1688-order-number':'purchase1688OrderNumber',
   'source-bill-number':'sourceBillNumber','dispatch-number':'dispatchNumber','package-number':'packageNumber',
@@ -417,7 +371,7 @@ export function parseArgs(args) {
     if (['pageNo', 'pageSize'].includes(key)) {
       if (!/^[1-9]\d*$/.test(value)) fail('invalid-arguments')
       options[key] = Number(value)
-    } else options[key] = key==='billNos'?value.split(','):value
+    } else options[key] = value
   }
   if (!options.operation) fail('invalid-arguments')
   const { operation, config: _configPath, saveResponse: _saveResponse, ...parameters } = options
@@ -441,7 +395,6 @@ export function saveRawResponse(operation, raw) {
 async function main() {
   if (process.argv.slice(2).length === 1 && process.argv[2] === '--help') {
     console.log('Read-only FOP test queries. --operation <' + Object.keys(routes).join('|') + '>')
-    console.log('Relations: --bill-nos <number[,number...]> (1..20) [--level BILL|ENTRY]')
     console.log('Order/outbound detail: --id <int64>. RMA: --customer-id <int64>.')
     console.log('All lists: --org-number <company-code> [--billno <exact-number>] [--id <int64>].')
     console.log('Optional: --page-no 1..1000 --page-size 1..100 --config <private-env-file> --save-response')
